@@ -114,5 +114,10 @@ CPU tier in a widget, pass `use_gpu=False`.
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). Copyright (C) 2026 noblecloud <git@nble.cloud>. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
+## Acknowledgments
+
+Technique after Glisse and liquid-dom; see [docs/acknowledgments.md](docs/acknowledgments.md) for the full list of
+people, projects and tools this builds on.
+
 Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning
 Inc.; all trademarks belong to their owners.

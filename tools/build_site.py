@@ -31,6 +31,7 @@ PAGES = [  # (file, nav title)
 	('performance', 'Performance'),
 	('tools', 'Tools'),
 	('glass-merge', 'Research: how macOS merges glass'),
+	('acknowledgments', 'Acknowledgments'),
 ]
 
 FOOTER = '''<footer class="foot">

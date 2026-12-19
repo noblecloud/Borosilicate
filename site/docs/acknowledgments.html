@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acknowledgments - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a>
+<a href="acknowledgments.html" class=cur>Acknowledgments</a></aside>
+<main class="prose">
+<h1 id="acknowledgments">Acknowledgments</h1>
+<p>Borosilicate builds on other people's work and on a few good ideas we learned from.</p>
+<h2 id="technique">Technique</h2>
+<ul>
+<li><strong>Glisse</strong> (<a href="https://github.com/0kzh/glisse">0kzh/glisse</a>) and <strong>liquid-dom</strong>
+  (<a href="https://github.com/AndrewPrifer/liquid-dom">AndrewPrifer/liquid-dom</a>): the liquid-glass look — a lens-like bevel
+  that bends the backdrop by Snell's law — was studied after these projects. We learned the technique; none of their
+  code is in this repository.</li>
+<li><strong>Apple's</strong> <code>NSGlassEffectView</code> and <code>NSGlassEffectContainerView</code> set the bar for the look and for how nearby panes
+  merge. Borosilicate is independent and is not affiliated with, endorsed by or sponsored by Apple Inc. Our
+  black-box observations are written up in <a href="glass-merge.html">glass-merge</a>; no Apple code, shaders or assets were copied
+  or inspected.</li>
+<li>The polynomial <strong>smooth-min</strong> (<code>smin</code>) used to join panes is the standard construction described by Inigo Quilez.</li>
+</ul>
+<h2 id="tools">Tools</h2>
+<ul>
+<li><strong>Qt for Python (PySide6)</strong> by The Qt Company — the widget, window and OpenGL integration.</li>
+<li><strong>NumPy</strong>, <strong>Pillow</strong>, and <strong>scipy</strong> (optional tests) — the Python numerical and image stack.</li>
+<li><strong>PyO3</strong>, <strong>rayon</strong> and <strong>maturin</strong> — the optional Rust kernel.</li>
+<li><strong>GitHub Actions and Pages</strong> — tests and the site you are reading.</li>
+</ul>
+<h2 id="origin">Origin</h2>
+<p>Borosilicate began as the glass work in <a href="https://github.com/noblecloud/LevityDash">LevityDash</a>, a desktop weather
+dashboard, and was split out so it can be installed and used on its own.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes — generic for the good stuff.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
+<p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>
