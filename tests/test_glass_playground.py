@@ -4,31 +4,31 @@ import json
 import pytest
 
 pytest.importorskip('PySide6')
-from qtliquidglass import playground as gp  # noqa: E402
+from borosilicate import playground as gp  # noqa: E402
 
 
 def test_kernel_env_per_engine(monkeypatch):
-	for k in ('LEVITY_RUST', 'LEVITY_NATIVE'):
+	for k in ('BOROSILICATE_RUST', 'BOROSILICATE_NATIVE'):
 		monkeypatch.delenv(k, raising=False)
-	assert 'LEVITY_RUST' not in gp.kernelEnv('rust') and 'LEVITY_NATIVE' not in gp.kernelEnv('rust')
-	assert gp.kernelEnv('c')['LEVITY_RUST'] == '0' and 'LEVITY_NATIVE' not in gp.kernelEnv('c')
-	assert gp.kernelEnv('numpy')['LEVITY_NATIVE'] == '0'
+	assert 'BOROSILICATE_RUST' not in gp.kernelEnv('rust') and 'BOROSILICATE_NATIVE' not in gp.kernelEnv('rust')
+	assert gp.kernelEnv('c')['BOROSILICATE_RUST'] == '0' and 'BOROSILICATE_NATIVE' not in gp.kernelEnv('c')
+	assert gp.kernelEnv('numpy')['BOROSILICATE_NATIVE'] == '0'
 
 
 def test_launch_command_clears_inherited_switches(monkeypatch):
-	monkeypatch.setenv('LEVITY_NATIVE', '0')
-	monkeypatch.setenv('LEVITY_RUST', '0')
+	monkeypatch.setenv('BOROSILICATE_NATIVE', '0')
+	monkeypatch.setenv('BOROSILICATE_RUST', '0')
 	argv, env = gp.launchCommand('rust', state='/tmp/s.json', script='/x/gp.py', python='py')
 	assert argv == ['py', '/x/gp.py', '--engine', 'rust', '--state', '/tmp/s.json']
-	assert 'LEVITY_RUST' not in env and 'LEVITY_NATIVE' not in env
+	assert 'BOROSILICATE_RUST' not in env and 'BOROSILICATE_NATIVE' not in env
 	argv, env = gp.launchCommand('c', script='/x/gp.py', python='py')
-	assert env['LEVITY_RUST'] == '0' and 'LEVITY_NATIVE' not in env
+	assert env['BOROSILICATE_RUST'] == '0' and 'BOROSILICATE_NATIVE' not in env
 	argv, env = gp.launchCommand('numpy', shot='/tmp/a.png', script='/x/gp.py', python='py')
-	assert env['LEVITY_NATIVE'] == '0' and argv[-2:] == ['--shot', '/tmp/a.png']
+	assert env['BOROSILICATE_NATIVE'] == '0' and argv[-2:] == ['--shot', '/tmp/a.png']
 
 
 def test_style_survives_json():
-	style = gp.glass.decode({'style': 'liquid', 'look': 'apple', 'tint': (.18, .55, .66), 'tint-amount': .3})
+	style = gp.glass.decode({'style': 'liquid', 'look': 'thin', 'tint': (.18, .55, .66), 'tint-amount': .3})
 	import dataclasses
 	style = dataclasses.replace(style, edge=gp.glass.decodeEdge({'shape': 'chamfer', 'width': .3, 'angle': 40}))
 	back = gp.styleFromJson(json.loads(json.dumps(gp.styleToJson(style))))

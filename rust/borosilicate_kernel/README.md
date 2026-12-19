@@ -1,4 +1,4 @@
-# liquidglass
+# borosilicate_kernel
 
 Rust port of LevityDash's liquid-glass CPU kernels (`src/LevityDash/lib/native/kernels.c`), as a Python extension
 (PyO3, abi3, so one wheel per platform serves every Python from 3.9). GPL-3.0-or-later.
@@ -17,7 +17,7 @@ Both are optional: LevityDash falls back to the C kernels (system `cc`), then to
 
 ```bash
 pip install maturin
-cd rust/liquidglass
+cd rust/borosilicate_kernel
 maturin develop --release        # into the active virtualenv (set VIRTUAL_ENV, or use a .venv)
 maturin build --release          # a wheel in target/wheels, then pip install it
 ```
@@ -38,8 +38,8 @@ maturin build --release
 
 ## How LevityDash picks it
 
-`lib/native/__init__.py`: `native.rust()` imports `liquidglass` once and answers the module or None.
-`LEVITY_NATIVE=0` turns off every native path, `LEVITY_RUST=0` only this one. `glass._liquidNative` and
+`lib/native/__init__.py`: `native.rust()` imports `borosilicate_kernel` once and answers the module or None.
+`BOROSILICATE_NATIVE=0` turns off every native path, `BOROSILICATE_RUST=0` only this one. `glass._liquidNative` and
 `native.boxBlur` use Rust when it is there, else C, else numpy; `native.backend()` returns `'rust'`, `'c'` or `'numpy'`.
 
 Tests: `pytest tests/test_glass_rust.py` (skipped without the extension) compares faces with the numpy path

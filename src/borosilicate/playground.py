@@ -1,6 +1,6 @@
 """Glass playground: drag glass cards over a detailed black-and-white ground and tune them live.
 
-	python -m qtliquidglass.playground [--engine gpu|rust|c|numpy|native] [--state FILE] [--shot out.png]
+	python -m borosilicate.playground [--engine gpu|rust|c|numpy|native] [--state FILE] [--shot out.png]
 
 One engine per window: every card in a window is drawn by the same engine, so a window is a fair picture of that engine.
 `--engine` picks it (default the best there is: gpu when the GL layer can be made, else rust, c, numpy); native only on
@@ -8,7 +8,7 @@ request and only on macOS. The window title and the label at the top of the pane
 the same.
   * gpu: the GPU shader (glass_gpu): liquid and frost, one fragment pass per card, on a texture of the ground;
   * rust, c, numpy: the CPU face (glass.py) with the kernel native/ finds. The kernel is chosen by the
-    environment of the process (rust: nothing, c: LEVITY_RUST=0, numpy: LEVITY_NATIVE=0), so the child that "Open in..."
+    environment of the process (rust: nothing, c: BOROSILICATE_RUST=0, numpy: BOROSILICATE_NATIVE=0), so the child that "Open in..."
     starts gets exactly that, and the window warns when the kernel it got is not the one asked for (Rust not built, say);
   * native (macOS 26 and later, PyObjC): a real `NSGlassEffectView` (or the older `NSVisualEffectView` blur) laid over
     the Qt window. Our sliders and the edge controls do not apply to it and are disabled.
@@ -47,10 +47,10 @@ def kernelEnv(engine, env=None):
 	if engine in ('rust', 'gpu', 'native'):
 		return env
 	if engine == 'c':
-		env['LEVITY_RUST'] = '0'
-		env.pop('LEVITY_NATIVE', None)
+		env['BOROSILICATE_RUST'] = '0'
+		env.pop('BOROSILICATE_NATIVE', None)
 	elif engine == 'numpy':
-		env['LEVITY_NATIVE'] = '0'
+		env['BOROSILICATE_NATIVE'] = '0'
 	return env
 
 
@@ -99,13 +99,13 @@ ENGINE_LABELS = {
 }
 #: The looks the add menu offers: name -> (glass spec, squircle, radius).
 LOOKS = {
-	'apple': ({'style': 'liquid', 'look': 'apple'}, True, 40),
-	'apple wide': ({'style': 'liquid', 'look': 'apple', 'depth': .25}, True, 50),
-	'apple teal': ({'style': 'liquid', 'look': 'apple', 'tint': (.18, .55, .66), 'tint-amount': .3}, True, 40),
-	'round': ({'style': 'liquid', 'look': 'apple'}, False, 60),
+	'thin': ({'style': 'liquid', 'look': 'thin'}, True, 40),
+	'thin wide': ({'style': 'liquid', 'look': 'thin', 'depth': .25}, True, 50),
+	'thin teal': ({'style': 'liquid', 'look': 'thin', 'tint': (.18, .55, .66), 'tint-amount': .3}, True, 40),
+	'round': ({'style': 'liquid', 'look': 'thin'}, False, 60),
 	'liquid default': ({'style': 'liquid'}, False, 40),
 	'frost': ('frost', False, 40),
-	'metaball': ({'style': 'liquid', 'look': 'apple'}, True, 90),
+	'metaball': ({'style': 'liquid', 'look': 'thin'}, True, 90),
 }
 #: A metaball cluster: three round cards 8 px apart (offsets and sizes from an origin); merge turns them into one blob.
 METABALL_TRIO = ((0, 0, 170, 170), (178, 40, 130, 130), (70, 178, 104, 104))
@@ -230,7 +230,7 @@ def launchCommand(engine, state=None, shot=None, scale=0, script=None, python=No
 	if script is not None:
 		argv = [python, script, '--engine', engine]
 	else:
-		argv = [python, '-m', 'qtliquidglass.playground', '--engine', engine]
+		argv = [python, '-m', 'borosilicate.playground', '--engine', engine]
 	if state:
 		argv += ['--state', str(state)]
 	if shot:
@@ -239,8 +239,8 @@ def launchCommand(engine, state=None, shot=None, scale=0, script=None, python=No
 		argv += ['--scale', str(scale)]
 	env = kernelEnv(engine)
 	if engine == 'rust':
-		env.pop('LEVITY_RUST', None)
-		env.pop('LEVITY_NATIVE', None)
+		env.pop('BOROSILICATE_RUST', None)
+		env.pop('BOROSILICATE_NATIVE', None)
 	return argv, env
 
 
@@ -265,7 +265,7 @@ def glProbe():
 def availability(gl=(True, '')):
 	"""engine -> (usable here, why not). `gl` is `glProbe()`'s answer."""
 	out = {'gpu': (gl[0], gl[1])}
-	out['rust'] = (importlib.util.find_spec('liquidglass') is not None, 'the liquidglass Rust module is not built (rust/liquidglass)')
+	out['rust'] = (importlib.util.find_spec('borosilicate_kernel') is not None, 'the borosilicate_kernel Rust module is not built (rust/borosilicate_kernel)')
 	out['c'] = (bool(shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')) or glass.native.backend() == 'c', 'no C compiler for the kernels')
 	out['numpy'] = (True, '')
 	out['native'] = (sys.platform == 'darwin' and importlib.util.find_spec('objc') is not None, 'native glass needs macOS 26 and PyObjC')
@@ -856,7 +856,7 @@ class Playground(QWidget):
 		                 ('blending', self.nblending), ('state', self.nstate), ('native tint', tintRow), ('native opacity', self.nopacity)):
 			self.form.addRow(label, w)
 		self.nativeWidgets = [self.nkind, self.nstyle, self.nmaterial, self.nblending, self.nstate, self.ntint, self.ntintNone, self.nopacity]
-		note = QLabel('Apple exposes presets only: no blur or frost amount.')
+		note = QLabel('NSGlassEffectView exposes presets only: no blur or frost amount.')
 		note.setWordWrap(True)
 		note.setStyleSheet('color: #888')
 		self.form.addRow(note)

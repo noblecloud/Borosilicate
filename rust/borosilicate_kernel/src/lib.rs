@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// LevityDash liquid-glass kernels. Copyright (C) LevityDash contributors.
-// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General
-// Public License as published by the Free Software Foundation, either version 3 of the License, or (at your
-// option) any later version. It is distributed WITHOUT ANY WARRANTY; see <https://www.gnu.org/licenses/>.
+// Borosilicate glass kernels. Copyright 2026 the Borosilicate authors. Licensed under the GNU General Public License, Version 3 or later;
+// see LICENSE at the repository root.
 //
-// A port of src/LevityDash/lib/native/kernels.c (`glass_liquid`, `box_pass`): same formulas, f64 inside, the same
+// A port of src/borosilicate/native/kernels.c (`glass_liquid`, `box_pass`): same formulas, f64 inside, the same
 // clamps and bilinear reads, float32 rounding where the C rounds. Parallel over rows with rayon, GIL released.
 
 use numpy::{PyArray3, PyArrayDyn, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
@@ -254,7 +252,7 @@ fn box_blur<'py>(py: Python<'py>, a: PyReadonlyArrayDyn<'py, f32>, radius: i64) 
 }
 
 #[pymodule]
-fn liquidglass(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn borosilicate_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
 	m.add_function(wrap_pyfunction!(liquid_face, m)?)?;
 	m.add_function(wrap_pyfunction!(box_blur, m)?)?;
 	m.add("__version__", env!("CARGO_PKG_VERSION"))?;

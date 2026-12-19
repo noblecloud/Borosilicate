@@ -1,4 +1,4 @@
-"""QtLiquidGlass: liquid glass for Qt (PySide6) — glass panes over a backdrop, on GPU or CPU.
+"""Borosilicate: liquid glass for Qt (PySide6) — glass panes over a backdrop, on GPU or CPU.
 
 Public API:
     Glass, decode, render      model: glass specs, edges/Snell tables, CPU faces (numpy + optional C/Rust kernels)
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 __version__ = '0.1.0'
 
-from .model import (APPLE, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, Glass, LIQUID, SNELL_BASE, SNELL_INDEX,
+from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, Glass, LIQUID, SNELL_BASE, SNELL_INDEX,
                     SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable, pchip, render,
                     roundedRectDistance)
 from .widgets import GlassPane, GlassView
@@ -21,6 +21,6 @@ def example_playground(argv=None):
 	return main(argv)
 
 
-__all__ = ['APPLE', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'EDGES', 'Glass', 'GlassPane', 'GlassView', 'LIQUID',
+__all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'EDGES', 'Glass', 'GlassPane', 'GlassView', 'LIQUID',
            'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode', 'decodeEdge', 'edgeHeight',
            'edgeTable', 'example_playground', 'pchip', 'render', 'roundedRectDistance', '__version__']

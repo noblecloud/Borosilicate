@@ -6,7 +6,7 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-rust/liquidglass/target/
-rust/liquidglass/*.so
-rust/liquidglass/*.pyd
+rust/borosilicate_kernel/target/
+rust/borosilicate_kernel/*.so
+rust/borosilicate_kernel/*.pyd
 .pytest_cache/

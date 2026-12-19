@@ -447,7 +447,7 @@ def mergeK(mergeDistance, gap):
 
 
 def mergeGroups(rects, mergeDistance):
-	"""Connected components under Apple's proximity rule: both axis gaps below `mergeDistance` (Chebyshev).
+	"""Connected components under a proximity rule measured from macOS's glass containers: both axis gaps below `mergeDistance` (Chebyshev).
 	`rects` are (x, y, w, h) in the same units as `mergeDistance`. Returns lists of member indexes."""
 	n = len(rects)
 	parent = list(range(n))
@@ -678,11 +678,11 @@ class GpuGround(QOpenGLWidget):
 		self.vao.release()
 
 	def _mergeable(self, card):
-		"""A liquid GPU card joins a merge group; frost and CPU faces never do (Apple merges similar styles only)."""
+		"""A liquid GPU card joins a merge group; frost and CPU faces never do (macOS only merges similar styles too)."""
 		return self._mergeKey(card) is not None
 
 	def _mergeKey(self, card):
-		"""Cards merge only when they share a whole glass style (tint, lens, bevel, edge...). Apple also merges
+		"""Cards merge only when they share a whole glass style (tint, lens, bevel, edge...). macOS also merges
 		differing tints, but our group shader takes the look from one member, so keep it to matching looks; radius
 		and squircle are per member and may differ."""
 		if (self.merge and getattr(card, 'face', None) is None and hasattr(card, 'style') and hasattr(card, 'gl')

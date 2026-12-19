@@ -2,7 +2,7 @@
 
 	python glass_checker.py [--out /tmp/glass-checker.png] [--scale 2] [--bench]
 
-Needs only numpy and Pillow (scipy is optional). Loads the package's model and native kernels. LEVITY_NATIVE=0 forces the numpy path.
+Needs only numpy and Pillow (scipy is optional). Loads the package's model and native kernels. BOROSILICATE_NATIVE=0 forces the numpy path.
 """
 import argparse
 import pathlib
@@ -15,7 +15,7 @@ from PIL import Image
 
 
 def load():
-	"""The glass model module (qtliquidglass.model)."""
+	"""The glass model module (borosilicate.model)."""
 	from . import model
 	return model
 
@@ -86,13 +86,13 @@ def main():
 	out = np.ones((H, W, 4), np.float32)
 	out[..., :3] = ground
 	base = glass.decode('liquid')
-	apple = glass.decode({'style': 'liquid', 'look': 'apple'})
-	cards = [  # x, y, w, h, radius, glass, squircle; top row `look: apple`, bottom the same with a wider bevel
-		(40, 40, 300, 300, 40, apple, True), (380, 40, 440, 300, 60, replace(apple, tint=(.18, .55, .66), tintAmount=.3), True),
-		(860, 40, 200, 300, 100, apple, True), (1100, 40, 260, 300, 40, replace(apple, middleDispersion=3.0), True),
-		(40, 380, 300, 300, 40, replace(apple, depth=.35), False),
-		(380, 380, 440, 300, 60, replace(apple, depth=.25, tint=(.18, .55, .66), tintAmount=.3), True),
-		(860, 380, 200, 300, 100, replace(apple, depth=.2), True), (1100, 380, 260, 300, 40, glass.decode('frost'), False),
+	thin = glass.decode({'style': 'liquid', 'look': 'thin'})
+	cards = [  # x, y, w, h, radius, glass, squircle; top row `look: thin`, bottom the same with a wider bevel
+		(40, 40, 300, 300, 40, thin, True), (380, 40, 440, 300, 60, replace(thin, tint=(.18, .55, .66), tintAmount=.3), True),
+		(860, 40, 200, 300, 100, thin, True), (1100, 40, 260, 300, 40, replace(thin, middleDispersion=3.0), True),
+		(40, 380, 300, 300, 40, replace(thin, depth=.35), False),
+		(380, 380, 440, 300, 60, replace(thin, depth=.25, tint=(.18, .55, .66), tintAmount=.3), True),
+		(860, 380, 200, 300, 100, replace(thin, depth=.2), True), (1100, 380, 260, 300, 40, glass.decode('frost'), False),
 	]
 	total = 0.0
 	for x, y, w, h, r, g, sq in cards:

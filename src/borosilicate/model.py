@@ -1,10 +1,10 @@
-"""Qt-free glass model (QtLiquidGlass).
+"""Qt-free glass model (Borosilicate).
 
 Qt-free (numpy only). A card face is built from the ground behind it, once per card size, position and ground, and
 then drawn as one image, so a frame costs a blit. Only the ground is behind a card: other cards and graphs are not
 blurred into it. Every size is a share of the card's shorter side, so a face looks the same on any display.
 
-``frost`` blurs the ground, tints it and adds a rim and a sheen. ``liquid`` is Apple's liquid glass: a clear middle and a
+``frost`` blurs the ground, tints it and adds a rim and a sheen. ``liquid`` is clear glass with a lens edge: a clear middle and a
 rounded bevel at the rim that bends the ground through it by Snell's law, red, green and blue a little apart, with a thin
 lit rim and a reflection of what is just outside (see `_liquid`).
 """
@@ -27,9 +27,9 @@ STYLES = ('frost', 'liquid')
 #: What liquid glass starts from where its mapping says nothing.
 #: How far the haze leans to the light's colour (the rest stays the plain grey Neal picked, 12-06).
 HAZE_COLOR = 0.35
-#: `look: apple`: Snell refraction through a thin bevel (a 12th of the short side), clear, with the corners continuous
-#: (squircle, the border's default), as Apple's glass is cut. Anything the mapping also sets wins.
-APPLE = {'depth': 0.12, 'bend': 1.0, 'dispersion': 0.5, 'tintAmount': 0.08, 'haze': 0.12, 'blur': 0.003, 'shine': 0.8}
+#: `look: thin`: Snell refraction through a thin bevel (a 12th of the short side), clear, with the corners continuous
+#: (squircle, the border's default). Anything the mapping also sets wins.
+THIN = {'depth': 0.12, 'bend': 1.0, 'dispersion': 0.5, 'tintAmount': 0.08, 'haze': 0.12, 'blur': 0.003, 'shine': 0.8}
 LIQUID = {'tint': (1.0, 1.0, 1.0), 'tintAmount': 0.22, 'blur': 0.003, 'haze': 0.5}
 
 
@@ -45,7 +45,7 @@ class Glass:
 	bend: float = 1.0                                         # liquid: how hard the rim pulls, 0 to 1 (1 the most it can without folding)
 	dispersion: float = 0.6                                   # liquid: how much further red bends than blue
 	middleDispersion: float = 1.0                             # liquid: the colour split across the flat middle (each colour magnified a little differently), 1 as it was, 0 none, 2 twice
-	saturate: float = 1.5                                     # liquid: colour boost of what shows through, as Apple's glass does
+	saturate: float = 1.5                                     # liquid: colour boost of what shows through, like real tinted glass under light
 	zoom: float = 1.06                                         # liquid: over 1 the whole pane magnifies a little, as a lens
 	light: tuple[float, float] = (-0.672, -0.740)              # screen direction toward the light (y down); the rim facing it shines. Set from the sun by the card
 	color: tuple[float, float, float] = (1.0, 1.0, 1.0)       # the sky's light (`light.sky`): the rim shines in it and the haze leans to it
@@ -71,7 +71,7 @@ def snellProfile(n: int = SNELL_LUT, index: float = SNELL_INDEX, base: float = S
 	"""How far a ray that goes straight down through the bevel lands from where it went in, in bevel widths, at `n`
 	steps from the rim (0) to the flat (1).
 
-	The bevel's height is a convex squircle by default, h(x) = (1 - (1 - x)^4)^(1/4) (the surface Apple's glass is drawn with, and
+	The bevel's height is a convex squircle by default, h(x) = (1 - (1 - x)^4)^(1/4) (a continuous-curvature surface, and
 	kube.io's), as high as it is wide; `edge` picks another cross-section (`decodeEdge`). The ray meets the surface at angle a = atan(h'(x)) to the normal, enters glass of
 	`index` and bends to b = asin(sin a / index); it then runs through the glass under that point, `base + h(x)` thick,
 	and leaves `tan(a - b)` of that to the side, toward the middle. It is steepest at the rim and nil on the flat,
@@ -331,8 +331,8 @@ def decode(value: Any) -> Glass | None:
 		raise ValueError(f'glass style {style!r} is not one of {", ".join(STYLES)}')
 	# Liquid starts from Glisse's "clear" glass on a dark page (measured 12-05): barely frosted, washed with white (12% in its shader and 12% more from its CSS background).
 	fields = dict(LIQUID) if style == 'liquid' else {}
-	if style == 'liquid' and str(value.get('look', '')).casefold() == 'apple':
-		fields.update(APPLE)
+	if style == 'liquid' and str(value.get('look', '')).casefold() == 'thin':
+		fields.update(THIN)
 	if 'tint' in value:
 		fields['tint'] = _rgb(value['tint'])
 	for key, name in (('tint-amount', 'tintAmount'), ('blur', 'blur'), ('refraction', 'refraction'), ('shine', 'shine'),
@@ -370,17 +370,31 @@ def _rgb(value) -> tuple[float, float, float]:
 	return (r, g, b) if max(r, g, b) <= 1 else (r / 255, g / 255, b / 255)
 
 
+def _runningMean(a: np.ndarray, size: int, axis: int, mode: str = 'nearest') -> np.ndarray:
+	"""`scipy.ndimage.uniform_filter1d(a, size, axis, mode='nearest')` for odd `size`, in numpy (float32 out)."""
+	r = size // 2
+	a = np.moveaxis(np.asarray(a, dtype=np.float64), axis, 0)
+	padded = np.concatenate([np.repeat(a[:1], r, axis=0), a, np.repeat(a[-1:], r, axis=0)], axis=0)
+	c = np.cumsum(padded, axis=0)
+	c = np.concatenate([np.zeros_like(c[:1]), c], axis=0)
+	out = (c[size:] - c[:-size]) / size
+	return np.moveaxis(out, 0, axis).astype(np.float32)
+
+
 def boxBlur(a: np.ndarray, radius: float) -> np.ndarray:
 	"""Three passes of a separable box blur (close to a Gaussian), edges clamped.
 
 	`scipy.ndimage.uniform_filter1d` is the same running mean in C (3x faster than the cumulative sum this used to be,
 	and the result is bit for bit the same float32)."""
-	from scipy.ndimage import uniform_filter1d
 	r = max(1, int(radius))
 	if a.dtype == np.float32 and a.ndim in (2, 3):
 		fast = native.boxBlur(a, r)  # the same running mean in C (None without the kernels)
 		if fast is not None:
 			return fast
+	try:
+		from scipy.ndimage import uniform_filter1d
+	except ImportError:  # scipy is optional: the same clamped-edge running mean from a cumulative sum
+		uniform_filter1d = _runningMean
 	a = np.asarray(a, dtype=np.float32)
 	for axis in (0, 1):
 		for _ in range(3):
@@ -528,7 +542,7 @@ def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
 
 
 def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Optional[dict] = None):
-	"""Liquid glass, as Apple's is built (after Glisse, github.com/0kzh/glisse, and liquid-dom,
+	"""Liquid glass (technique after Glisse, github.com/0kzh/glisse, and liquid-dom,
 	github.com/AndrewPrifer/liquid-dom, both MIT; the technique, not their code).
 
 	A bevel `depth` wide runs round the rim, its height a convex squircle. A ray straight down through it is bent by
@@ -623,7 +637,7 @@ def _pool():
 
 
 def _liquidNative(big, soft, pad, w, h, sdf, glass: Glass, short, depth, zoom, geometry):
-	"""The rest of `_liquid` as one Rust call (`rust/liquidglass`) or C pass (`lib/native/kernels.c`, same formulas), or None without either."""
+	"""The rest of `_liquid` as one Rust call (`rust/borosilicate_kernel`) or C pass (`lib/native/kernels.c`, same formulas), or None without either."""
 	rust = native.rust()
 	library = None if rust is not None else native.lib()
 	if rust is None and library is None:

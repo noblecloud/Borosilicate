@@ -1,18 +1,18 @@
 """Qt widgets for liquid glass: `GlassPane` (one pane) and `GlassView` (a widget that draws panes over a backdrop).
 
 `GlassView` is self-contained: give it a backdrop image (or use the built-in grid) and add `GlassPane`s. It draws on
-the GPU (`qtliquidglass.gpu.GpuGround`, OpenGL 4.1 core) when a GL context can be made, and falls back to the CPU
-tier (`qtliquidglass.model.render`) otherwise. Panes are in logical widget coordinates; drag one with the mouse when
+the GPU (`borosilicate.gpu.GpuGround`, OpenGL 4.1 core) when a GL context can be made, and falls back to the CPU
+tier (`borosilicate.model.render`) otherwise. Panes are in logical widget coordinates; drag one with the mouse when
 `interactive` is on (default).
 
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import QRectF
-    from qtliquidglass import GlassView
+    from borosilicate import GlassView
 
     app = QApplication([])
     view = GlassView(merge=True)
-    view.addPane(QRectF(40, 40, 260, 200), {'style': 'liquid', 'look': 'apple'})
-    view.addPane(QRectF(318, 40, 200, 200), {'style': 'liquid', 'look': 'apple'})
+    view.addPane(QRectF(40, 40, 260, 200), {'style': 'liquid', 'look': 'thin'})
+    view.addPane(QRectF(318, 40, 200, 200), {'style': 'liquid', 'look': 'thin'})
     view.resize(900, 600)
     view.show()
     app.exec()

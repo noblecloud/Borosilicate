@@ -1,4 +1,4 @@
-"""The Rust liquid-glass kernels (rust/liquidglass) against the numpy path. Skipped when the extension is not built.
+"""The Rust liquid-glass kernels (rust/borosilicate_kernel) against the numpy path. Skipped when the extension is not built.
 
 glass.py is loaded by path, the way devtools/glass_checker.py does, so no app dependency (Qt, config) is imported.
 """
@@ -11,14 +11,14 @@ import numpy as np
 import pytest
 
 try:
-	liquidglass = pytest.importorskip('liquidglass')
+	borosilicate_kernel = pytest.importorskip('borosilicate_kernel')
 except Exception as error:  # noqa: BLE001 - a broken native build skips, not fails
-	pytest.skip(f'liquidglass is not importable: {error}', allow_module_level=True)
+	pytest.skip(f'borosilicate_kernel is not importable: {error}', allow_module_level=True)
 
 
 @pytest.fixture(scope='module')
 def glass():
-	from qtliquidglass import model
+	from borosilicate import model
 	return model
 
 
@@ -42,17 +42,17 @@ def _numpy(glass, monkeypatch, *a, **k):
 CARDS = [(40, 40, 300, 300, 40), (120, 80, 440, 250, 60), (500, 300, 200, 330, 100), (30, 20, 97, 61, 20)]
 
 
-@pytest.mark.parametrize('look', ['liquid', 'apple'])
+@pytest.mark.parametrize('look', ['liquid', 'thin'])
 @pytest.mark.parametrize('squircle', [False, True])
 @pytest.mark.parametrize('card', CARDS)
 def test_face_matches_numpy(glass, ground, monkeypatch, look, squircle, card):
-	g = glass.decode('liquid') if look == 'liquid' else glass.decode({'style': 'liquid', 'look': 'apple'})
+	g = glass.decode('liquid') if look == 'liquid' else glass.decode({'style': 'liquid', 'look': 'thin'})
 	g = replace(g, tint=(.18, .55, .66), tintAmount=.3, haze=.6 if look == 'liquid' else g.haze)
 	x, y, w, h, r = card
 	called = []
-	real = liquidglass.liquid_face
-	monkeypatch.setattr(liquidglass, 'liquid_face', lambda *a: called.append(1) or real(*a))
-	glass.native._rust.update(tried=True, mod=liquidglass)
+	real = borosilicate_kernel.liquid_face
+	monkeypatch.setattr(borosilicate_kernel, 'liquid_face', lambda *a: called.append(1) or real(*a))
+	glass.native._rust.update(tried=True, mod=borosilicate_kernel)
 	rust = glass.render(ground, x, y, w, h, r, g, squircle)
 	assert called, 'the Rust face was not used'
 	reference = _numpy(glass, monkeypatch, ground, x, y, w, h, r, g, squircle)
@@ -69,14 +69,14 @@ def test_box_blur_matches_scipy(shape, radius):
 	for axis in (0, 1):
 		for _ in range(3):
 			ref = uniform_filter1d(ref, 2 * radius + 1, axis=axis, mode='nearest')
-	out = liquidglass.box_blur(a, radius)
+	out = borosilicate_kernel.box_blur(a, radius)
 	assert out.dtype == np.float32 and out.shape == a.shape
 	assert np.abs(out - ref).max() <= 1e-5
 
 
 def test_backend_names(glass):
-	glass.native._rust.update(tried=True, mod=liquidglass)
+	glass.native._rust.update(tried=True, mod=borosilicate_kernel)
 	assert glass.native.backend() == 'rust'
 	glass.native._rust.update(tried=True, mod=None)
 	assert glass.native.backend() in ('c', 'numpy')
-	glass.native._rust.update(tried=True, mod=liquidglass)
+	glass.native._rust.update(tried=True, mod=borosilicate_kernel)

@@ -2,7 +2,7 @@
 
 The C source sits beside this file and is compiled once with the system C compiler (`cc`, which a Mac has with the
 command line tools) into the user's cache folder, then loaded with `ctypes`, which releases the GIL for the whole call.
-Nothing here is required: `lib()` answers None when there is no compiler, the build fails or `LEVITY_NATIVE=0`, and
+Nothing here is required: `lib()` answers None when there is no compiler, the build fails or `BOROSILICATE_NATIVE=0`, and
 every caller keeps its numpy path. numba is not an option (no Intel Mac wheels), and a compiled wheel would need a
 build per platform.
 
@@ -29,7 +29,7 @@ _lock = threading.Lock()
 
 
 def _enabled() -> bool:
-	return os.environ.get('LEVITY_NATIVE', '1').lower() not in ('0', 'false', 'off', 'no')
+	return os.environ.get('BOROSILICATE_NATIVE', '1').lower() not in ('0', 'false', 'off', 'no')
 
 
 def _cacheDir() -> Path:
@@ -37,7 +37,7 @@ def _cacheDir() -> Path:
 		base = Path.home() / 'Library' / 'Caches'
 	else:
 		base = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-	return base / 'qtliquidglass' / 'native'
+	return base / 'borosilicate' / 'native'
 
 
 def _build() -> Optional[ctypes.CDLL]:
@@ -127,13 +127,13 @@ _rust = {'tried': False, 'mod': None}
 
 
 def rust():
-	"""The `liquidglass` Rust extension (rust/liquidglass), or None: not installed, `LEVITY_RUST=0` or `LEVITY_NATIVE=0`."""
+	"""The `borosilicate_kernel` Rust extension (rust/borosilicate_kernel), or None: not installed, `BOROSILICATE_RUST=0` or `BOROSILICATE_NATIVE=0`."""
 	if not _rust['tried']:
 		_rust['tried'] = True
-		if _enabled() and os.environ.get('LEVITY_RUST', '1').lower() not in ('0', 'false', 'off', 'no'):
+		if _enabled() and os.environ.get('BOROSILICATE_RUST', '1').lower() not in ('0', 'false', 'off', 'no'):
 			try:
-				import liquidglass
-				_rust['mod'] = liquidglass
+				import borosilicate_kernel
+				_rust['mod'] = borosilicate_kernel
 			except Exception:  # noqa: BLE001 - not built for this platform: the C kernels or numpy carry on
 				_rust['mod'] = None
 	return _rust['mod']

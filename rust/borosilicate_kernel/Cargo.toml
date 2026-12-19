@@ -1,12 +1,12 @@
 [package]
-name = "liquidglass"
+name = "borosilicate_kernel"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Liquid-glass CPU kernels for LevityDash (Rust port of lib/native/kernels.c)"
+description = "Glass CPU kernels for Borosilicate (Rust port of the C kernels)"
 
 [lib]
-name = "liquidglass"
+name = "borosilicate_kernel"
 crate-type = ["cdylib"]
 
 [dependencies]

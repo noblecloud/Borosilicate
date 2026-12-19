@@ -3,11 +3,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "QtLiquidGlass"
+name = "borosilicate"
 version = "0.1.0"
-description = "Liquid glass for Qt (PySide6): glass panes over a backdrop, with a GPU shader and a CPU fallback"
+description = "Refractive glass panes for Qt (PySide6): a GPU shader with Rust, C and numpy fallbacks"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 dependencies = [
 	"numpy>=1.24",
 	"Pillow>=9",
@@ -19,14 +21,14 @@ native = ["pyobjc-framework-Cocoa"]
 test = ["pytest"]
 
 [project.scripts]
-qtliquidglass-playground = "qtliquidglass.playground:main"
-qtliquidglass-checker = "qtliquidglass.checker:main"
+borosilicate-playground = "borosilicate.playground:main"
+borosilicate-checker = "borosilicate.checker:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-qtliquidglass = ["native/kernels.c"]
+borosilicate = ["native/kernels.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

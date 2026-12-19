@@ -238,7 +238,7 @@ empty, and WindowServer cannot be frame-debugged for shader/asset inspection (an
   has a dimmer rim/specular, which a low mask threshold picks up as a slightly larger outline) rather than geometry —
   untested.
 
-## Merge design for our shader (implemented in `src/qtliquidglass/gpu.py`)
+## Merge design for our shader (implemented in `src/borosilicate/gpu.py`)
 
 `GpuGround.merge` (default `False`) and `GpuGround.mergeDistance` (default `80.0`, logical px, scaled by the device
 pixel ratio when used). Playground: checkbox **merge nearby panes** (default off, turned on automatically when the

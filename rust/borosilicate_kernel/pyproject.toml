@@ -3,13 +3,13 @@ requires = ["maturin>=1.5,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "liquidglass"
+name = "borosilicate_kernel"
 version = "0.1.0"
-description = "Liquid-glass CPU kernels for LevityDash"
+description = "Glass CPU kernels for Borosilicate"
 requires-python = ">=3.9"
-license = { text = "GPL-3.0-or-later" }
+license = "GPL-3.0-or-later"
 dependencies = ["numpy"]
 
 [tool.maturin]
-module-name = "liquidglass"
+module-name = "borosilicate_kernel"
 features = ["pyo3/extension-module"]

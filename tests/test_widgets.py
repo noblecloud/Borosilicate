@@ -6,7 +6,7 @@ pytest.importorskip('PySide6')
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
 
-from qtliquidglass import GlassPane, GlassView
+from borosilicate import GlassPane, GlassView
 
 
 @pytest.fixture(scope='module')
@@ -17,7 +17,7 @@ def app():
 def test_glass_view_adds_and_removes_panes(app):
 	view = GlassView(use_gpu=False)
 	view.resize(320, 240)
-	pane = view.addPane(QRectF(20, 20, 120, 80), {'style': 'liquid', 'look': 'apple'}, radius=16)
+	pane = view.addPane(QRectF(20, 20, 120, 80), {'style': 'liquid', 'look': 'thin'}, radius=16)
 	assert view.gpu_active is False and view.panes == [pane]
 	assert pane.rect == QRectF(20, 20, 120, 80) and pane.style.style == 'liquid' and pane.squircle is True
 	view.setBackdrop(None) if False else None
@@ -42,7 +42,7 @@ def test_glass_pane_rejects_off_style(app):
 def test_cpu_glassview_renders_without_error(app):
 	view = GlassView(use_gpu=False)
 	view.resize(240, 180)
-	view.addPane(QRectF(30, 30, 120, 90), {'style': 'liquid', 'look': 'apple'}, radius=20)
+	view.addPane(QRectF(30, 30, 120, 90), {'style': 'liquid', 'look': 'thin'}, radius=20)
 	view.show()
 	app.processEvents()
 	image = view.grab().toImage()
