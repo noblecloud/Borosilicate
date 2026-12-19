@@ -1,22 +1,55 @@
 # Borosilicate
 
-Liquid glass for Qt (PySide6): a glass pane that refracts the backdrop through a rounded bevel (Snell's law, per-channel
-dispersion, rim light, tint, blur) with a **GPU shader** (OpenGL 4.1 core) and a **CPU fallback** (numpy, plus optional
-C and Rust kernels). Ships a `GlassView` widget, an interactive playground, and the checker renderer.
+![Glass panes over a photo](site/assets/hero.png)
 
-Split out from LevityDash devtools so it can be installed and used on its own.
+Borosilicate draws refractive glass panes over a backdrop in Qt (PySide6). Each pane has a rounded bevel that bends
+the picture behind it by Snell's law, with per-channel dispersion, a lit rim, tint and blur. A GPU shader (OpenGL 4.1
+core) draws it in real time, and CPU kernels (Rust, C or numpy) draw the same look when there is no GPU context.
+Nearby panes can merge into one blob. The package has a `GlassView` widget, a Qt-free glass model, a playground and a
+checker renderer.
+
+> The name is a placeholder and may change. `import borosilicate` will change with it.
+
+## Features
+
+- Two styles: `liquid` (clear glass with a lens-like bevel) and `frost` (blurred, tinted, with a rim and a sheen).
+- A `look: thin` preset for a thin, clear bevel.
+- Bevel cross-sections you can choose: named shapes (`squircle`, `soft`, `circle`, `chamfer`, `ogee`, `lip`), a
+  superellipse exponent, or your own points joined by a monotone cubic. Any shape can be squeezed and scaled with
+  `width` and `height`.
+- Snell refraction computed from the bevel shape and a glass index of 1.5, with red, green and blue bent apart.
+- Pane merging: nearby liquid panes of the same style join into one smooth shape (GPU tier).
+- Panes refract the panes beneath them (GPU tier).
+- Panes drag with the mouse, or you can turn that off.
+- A Qt-free model (`Glass`, `decode`, `render`) that gives you a CPU face as a numpy array, to paint yourself.
+- Four rendering tiers with automatic fallback, and a playground to tune every setting live.
 
 ## Install
 
+There is no PyPI release yet. Install from a git checkout (or `pip install git+<repository URL>`):
+
 ```sh
-python3 -m venv .venv && .venv/bin/pip install -e .
-# optional native macOS glass engine in the playground:
-.venv/bin/pip install -e '.[native]'
+python3 -m venv .venv
+.venv/bin/pip install -e .
 ```
 
-For a checkout without installing: run `python examples/playground.py --engine gpu`.
+Optional extras:
 
-## Use from PySide6
+```sh
+.venv/bin/pip install -e '.[native]'   # macOS only: the playground's native engine (PyObjC)
+.venv/bin/pip install -e '.[test]'     # pytest
+```
+
+The optional Rust kernel speeds up the CPU tier:
+
+```sh
+pip install maturin
+cd rust/borosilicate_kernel && maturin develop --release
+```
+
+See [docs/performance.md](docs/performance.md).
+
+## Quick start
 
 ```python
 from PySide6.QtCore import QRectF
@@ -24,70 +57,55 @@ from PySide6.QtWidgets import QApplication
 from borosilicate import GlassView
 
 app = QApplication([])
-view = GlassView(merge=True)                         # optional backdrop=QImage('bg.png')
+view = GlassView(merge=True)          # optional: backdrop='photo.png'
 view.resize(900, 600)
-style = {'style': 'liquid', 'look': 'thin'}         # or 'frost', a Glass, or a spec dict
+style = {'style': 'liquid', 'look': 'thin'}
 view.addPane(QRectF(40, 40, 260, 200), style, radius=40)
-view.addPane(QRectF(318, 40, 200, 200), style, radius=40)   # within 80 px -> merges with merge=True
+view.addPane(QRectF(318, 40, 200, 200), style, radius=40)   # 18 px away: merges with the first
 view.show()
 app.exec()
 ```
 
-`GlassView` draws its own backdrop (a QImage/path, or the built-in checker grid when none is given) and the panes over
-it: GPU when an OpenGL 4.1 core context can be created, CPU otherwise (`use_gpu=False` to force CPU). Panes are in
-logical widget coordinates and can be dragged with the mouse (`interactive=False` to disable). Add panes with
-`addPane(rect, style, radius, squircle, name)`; remove with `removePane(pane)` / `clearPanes()`.
+With no backdrop, `GlassView` draws a built-in grid so you can see the refraction. Pass a path or a `QImage` to use a
+picture.
 
-Qt properties: `merge` (bool; smooth-min nearby liquid panes of the same style into one blob, off by default),
-`mergeDistance` (float, logical px, default 80), `interactive` (bool). Access them from Python or QSS
-(`qproperty-merge: true`).
+## Documentation
 
-Other API: `Glass`, `decode(spec)`, `render(ground, x, y, w, h, radius, glass, squircle)` (CPU face for your own
-painting), `edgeTable(edge)`, `decodeEdge`, `GlassPane`. `GlassView.gpu_active` says which tier drew it. Qt widgets
-share one `QApplication`; call `borosilicate.gpu.useCoreProfile()` before creating the app if you build other
-QOpenGLWidgets that need 4.1.
+- [Getting started](docs/getting-started.md)
+- [Glass styles and every setting](docs/styles.md)
+- [Edges: the bevel cross-section](docs/edges.md)
+- [Widgets: `GlassView` and `GlassPane`](docs/widgets.md)
+- [Merging panes](docs/merging.md), and the research behind it in [docs/glass-merge.md](docs/glass-merge.md)
+- [Performance and rendering tiers](docs/performance.md)
+- [Tools: playground, curve editor, checker](docs/tools.md)
+- [Examples](examples/README.md)
 
-## Playground
+## Rendering tiers
 
-```sh
-.venv/bin/python examples/playground.py --engine gpu      # or rust | c | numpy | native
-.venv/bin/python examples/playground.py --shot out.png    # render to a PNG
-```
+`GlassView` picks the best tier it can:
 
-One engine per window (`--engine`): GPU shader, CPU Rust/C/numpy kernels, and macOS native `NSGlassEffectView` (demo
-only). "Open in…" starts a second window with the same cards (`--state` JSON). Live sliders cover every glass
-parameter; the edge list and spline editor edit the bevel cross-section. The default layout includes a **metaball**
-cluster (three round liquid cards 8 px apart) and turns the merge checkbox on; the add-menu look **metaball** spawns
-another trio.
+1. **GPU**: an OpenGL 4.1 core fragment shader (`borosilicate.gpu`). Used when a core context can be created.
+2. **CPU, Rust**: the optional `borosilicate_kernel` extension.
+3. **CPU, C**: `native/kernels.c`, compiled on first use with the system C compiler.
+4. **CPU, numpy**: always available.
 
-The optional Rust kernel crate is in `rust/borosilicate_kernel/` (`cd rust/borosilicate_kernel && maturin develop`); without it the C
-kernel (a `cc` compiler, compiled on first use) or numpy is used.
+Tiers 2 to 4 compute the same face; the test suite checks the Rust kernel against numpy to within 1/255. Two environment variables change the CPU
+choice: `BOROSILICATE_NATIVE=0` turns off both Rust and C, and `BOROSILICATE_RUST=0` turns off only Rust. To force the
+CPU tier in a widget, pass `use_gpu=False`.
 
-## Tests
+## Status and limits
 
-```sh
-.venv/bin/pip install pytest
-.venv/bin/python -m pytest tests
-```
+- The GPU tier uses `QOpenGLWidget` with GLSL 4.1 core. On macOS Qt runs this on Metal underneath and it works on
+  Apple silicon. A Qt RHI port (`QRhiWidget` for Metal, Vulkan and D3D) is planned so it is not tied to OpenGL.
+- There is no `QGraphicsEffect`, QML module or `QProxyStyle` yet. `GlassView` and `GlassPane` are the supported widgets.
+- The CPU tier ignores the GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
+- Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass.
+- The `rain` spec key is read by `decode` but nothing draws it here.
+- Panes refract one backdrop image (the one you give `GlassView`), not other widgets or the desktop behind the window.
 
-`tests/test_glass_rust.py` is skipped unless the `borosilicate_kernel` Rust extension is importable.
+## Licence
 
-## Layout
+GPL-3.0-or-later, see [LICENSE](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
-- `src/borosilicate/model.py` — Qt-free glass model: `Glass`, `decode`, edges/Snell tables, CPU `render`
-- `src/borosilicate/native/` — C kernels + ctypes loader; `rust/borosilicate_kernel/` — Rust kernel crate
-- `src/borosilicate/gpu.py` — GPU shaders; per-card pass and merged groups via pairwise polynomial smooth-min
-  (`uK[64]`)
-- `src/borosilicate/widgets.py` — `GlassView`, `GlassPane`, image helpers
-- `src/borosilicate/checker.py` — detailed checker grid + standalone renderer (`examples/checker.py`)
-- `src/borosilicate/playground.py` + `curve_editor.py` — the interactive playground
-- `examples/` — playground and checker launchers
-- `docs/glass-merge.md` — how macOS merges glass panes and our merge design (from LevityDash task 25)
-
-## Status / limits
-
-- GPU tier currently uses `QOpenGLWidget` GLSL 4.1 core (macOS Metal via Qt's GL, works on Apple silicon); a Qt RHI
-  (`QRhiWidget` → Metal/Vulkan/D3D) renderer is the planned port so it is not tied to OpenGL.
-- No `QGraphicsEffect`, QML module or `QProxyStyle` yet — `GlassView`/`GlassPane` are the supported widgets.
-- CPU tier ignores GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
-- Name: Borosilicate (`import borosilicate`); licence not yet finalized.
+Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning
+Inc.; all trademarks belong to their owners.

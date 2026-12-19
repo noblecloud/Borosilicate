@@ -25,7 +25,7 @@ __all__ = ('Glass', 'decode', 'render', 'STYLES')
 STYLES = ('frost', 'liquid')
 
 #: What liquid glass starts from where its mapping says nothing.
-#: How far the haze leans to the light's colour (the rest stays the plain grey Neal picked, 12-06).
+#: How far the haze leans to the light's colour (the rest stays a plain grey).
 HAZE_COLOR = 0.35
 #: `look: thin`: Snell refraction through a thin bevel (a 12th of the short side), clear, with the corners continuous
 #: (squircle, the border's default). Anything the mapping also sets wins.
@@ -56,7 +56,7 @@ class Glass:
 	fill: float = 0.35                                        # GPU only (liquid): the fill rim, softer and wider than the key rim, on the sides away from the light, in `color`; share of the key's strength (0 off)
 	vibrancy: float = 0.0                                     # GPU only: 0..1 luma/chroma split of the backdrop: richer colour, the same brightness (0 off)
 	edgeBleed: float = 0.0                                    # GPU only: 0..1 colour of the backdrop just outside the pane bleeds into the rim (0 off)
-	rain: Any = field(default=None, compare=False)            # rain on the pane (`lib/ui/rainglass.py`): None, 'auto' (the live rain rate) or a fixed 0..1; not part of the face
+	rain: Any = field(default=None, compare=False)            # rain on the pane (accepted by `decode` but not drawn by Borosilicate: it came from LevityDash's rain layer, which is not in this repo): None, 'auto' or a fixed 0..1; not part of the face
 
 	def key(self) -> tuple:
 		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed)
@@ -316,7 +316,7 @@ _SNELL = snellProfile()
 def decode(value: Any) -> Glass | None:
 	"""``frost``, ``liquid``, or a mapping with ``style`` and any of ``tint``, ``tint-amount``, ``blur``, ``refraction``, ``shine``. ``None``/``false``/``off`` is no glass.
 
-	``blur-rim``, ``blur-falloff``, ``fill``, ``vibrancy`` and ``edge-bleed`` are read by the GPU tier only (`devtools/glass_gpu.py`);
+	``blur-rim``, ``blur-falloff``, ``fill``, ``vibrancy`` and ``edge-bleed`` are read by the GPU tier only (`borosilicate.gpu`);
 	the CPU face ignores them, so it is unchanged."""
 	if value in (None, False, 0, '', 'off', 'none', 'false'):
 		return None
@@ -419,7 +419,7 @@ def roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) -
 
 
 def _roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) -> np.ndarray:
-	"""Signed distance to a rounded rectangle, negative inside. `squircle` swaps the circle at each corner for a flatter curve (about the shape of `corners.py`)."""
+	"""Signed distance to a rounded rectangle, negative inside. `squircle` swaps the circle at each corner for a flatter curve (a continuous-curvature corner)."""
 	if squircle:
 		radius = min(radius*1.25, min(w, h)/2)
 	ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -637,7 +637,7 @@ def _pool():
 
 
 def _liquidNative(big, soft, pad, w, h, sdf, glass: Glass, short, depth, zoom, geometry):
-	"""The rest of `_liquid` as one Rust call (`rust/borosilicate_kernel`) or C pass (`lib/native/kernels.c`, same formulas), or None without either."""
+	"""The rest of `_liquid` as one Rust call (`rust/borosilicate_kernel`) or C pass (`src/borosilicate/native/kernels.c`, same formulas), or None without either."""
 	rust = native.rust()
 	library = None if rust is not None else native.lib()
 	if rust is None and library is None:

@@ -118,7 +118,7 @@ int box_pass(const float *in, float *out, int H, int W, int C, int axis, int r)
 	return 0;
 }
 
-/* ---- goo text effect kernels (lib/ui/goonative) ---- */
+/* ---- distance-transform helpers (not used by the glass kernels) ---- */
 #include <stdint.h>
 #include <string.h>
 #define INF 1e20

@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from PySide6.QtCore import Property, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import model
@@ -83,6 +83,25 @@ class GlassPane:
 		return f'GlassPane({self.rect!r}, style={self.style.style!r}, radius={self.radius!r})'
 
 
+class _Overlay(QWidget):
+	"""A transparent child of a `GlassView` that calls its painter function; ignores the mouse."""
+
+	def __init__(self, view, paint):
+		super().__init__(view)
+		self._paint = paint
+		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+		self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+		self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+		self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing
+		                       | QPainter.RenderHint.SmoothPixmapTransform)
+		self._paint(painter)
+		painter.end()
+
+
 class GlassView(QWidget):
 	"""A widget that draws `GlassPane`s over a backdrop image (or the built-in grid), on the GPU when possible.
 
@@ -105,6 +124,7 @@ class GlassView(QWidget):
 		self._cpuGround: np.ndarray | None = None
 		self._cpuCache: dict = {}
 		self._gl = None
+		self._overlay = None
 		self._drag = None
 		self._interactive = bool(interactive)
 		self._merge = bool(merge)
@@ -173,6 +193,37 @@ class GlassView(QWidget):
 		self._cpuCache.clear()
 		self._changed()
 
+	def setOverlay(self, paint):
+		"""Draw your own content (text, icons, controls) on top of the panes.
+
+		`paint(painter)` is called with a `QPainter` (antialiased) in logical widget coordinates every time the view
+		repaints, after the backdrop and every pane, on both the GPU and CPU tier. The overlay ignores the mouse, so
+		panes stay draggable. Pass `None` to remove it. Call `view.update()` to repaint after your state changes."""
+		if getattr(self, '_overlay', None) is not None:
+			self._overlay.deleteLater()
+			self._overlay = None
+		if paint is not None:
+			self._overlay = _Overlay(self, paint)
+			self._overlay.setGeometry(self.rect())
+			self._overlay.show()
+			self._overlay.raise_()
+
+	def grabImage(self, scale: float = 1.0) -> QImage:
+		"""Render the whole view (backdrop, panes and overlay) to a `QImage`, `scale` times the widget size in pixels.
+		Works offscreen, for screenshots; the view is shown first if it is not."""
+		if not self.isVisible():
+			self.show()
+		from PySide6.QtWidgets import QApplication
+		for _ in range(4):
+			QApplication.processEvents()
+		pixmap = self.grab()
+		image = pixmap.toImage()
+		want = (round(self.width() * scale), round(self.height() * scale))
+		if (image.width(), image.height()) != want:
+			image = image.scaled(*want, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		image.setDevicePixelRatio(1.0)
+		return image
+
 	def setBackdrop(self, source):
 		"""Set the backdrop from a QImage or image path; scaled to the widget's device pixels."""
 		self._source = _loadImage(source)
@@ -240,6 +291,9 @@ class GlassView(QWidget):
 
 	def resizeEvent(self, event):
 		super().resizeEvent(event)
+		if getattr(self, '_overlay', None) is not None:
+			self._overlay.setGeometry(self.rect())
+			self._overlay.raise_()
 		self._refreshBackdrop()
 
 	def paintEvent(self, event):

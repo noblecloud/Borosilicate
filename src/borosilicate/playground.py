@@ -6,8 +6,8 @@ One engine per window: every card in a window is drawn by the same engine, so a 
 `--engine` picks it (default the best there is: gpu when the GL layer can be made, else rust, c, numpy); native only on
 request and only on macOS. The window title and the label at the top of the panel name it, and every card's badge says
 the same.
-  * gpu: the GPU shader (glass_gpu): liquid and frost, one fragment pass per card, on a texture of the ground;
-  * rust, c, numpy: the CPU face (glass.py) with the kernel native/ finds. The kernel is chosen by the
+  * gpu: the GPU shader (gpu.py): liquid and frost, one fragment pass per card, on a texture of the ground;
+  * rust, c, numpy: the CPU face (model.py) with the kernel native/ finds. The kernel is chosen by the
     environment of the process (rust: nothing, c: BOROSILICATE_RUST=0, numpy: BOROSILICATE_NATIVE=0), so the child that "Open in..."
     starts gets exactly that, and the window warns when the kernel it got is not the one asked for (Rust not built, say);
   * native (macOS 26 and later, PyObjC): a real `NSGlassEffectView` (or the older `NSVisualEffectView` blur) laid over
@@ -18,7 +18,7 @@ To compare engines, "Open in..." starts a new window of another engine with the 
 temporary `--state` JSON file); entries that cannot work here are disabled with the reason as a tooltip.
 Drag a card to move it, click to select it, and use the panel on the right. The metrics widget shows the engine's own
 numbers: GPU layer fps and paint time, or CPU face times. Needs PySide6 and numpy; Pillow for the ground; PyObjC for
-the native engine (`pip install pyobjc-framework-Cocoa`). Loads native/ and glass.py from beside this file, so no app
+the native engine (`pip install pyobjc-framework-Cocoa`). Loads native/ and model.py from beside this file, so no app
 config is touched.
 """
 import argparse
@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (QApplication, QPushButton, QCheckBox, QComboBox, 
                                QVBoxLayout)
 
 def kernelEnv(engine, env=None):
-	"""The environment a window of `engine` needs so lib/native picks that kernel: rust nothing, c without Rust, numpy without any native code."""
+	"""The environment a window of `engine` needs so borosilicate.native picks that kernel: rust nothing, c without Rust, numpy without any native code."""
 	env = dict(os.environ if env is None else env)
 	if engine in ('rust', 'gpu', 'native'):
 		return env
@@ -55,7 +55,7 @@ def kernelEnv(engine, env=None):
 
 
 def _applyEarlyEngine():
-	"""A window started by hand with `--engine c|numpy` gets the same kernel a launched child does: the environment is set before lib/native is first asked."""
+	"""A window started by hand with `--engine c|numpy` gets the same kernel a launched child does: the environment is set before borosilicate.native is first asked."""
 	if '--engine' in sys.argv:
 		i = sys.argv.index('--engine')
 		if i + 1 < len(sys.argv):

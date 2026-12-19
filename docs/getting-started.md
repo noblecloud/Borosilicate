@@ -1,0 +1,110 @@
+# Getting started
+
+## Install
+
+Python 3.10 or newer. Borosilicate needs PySide6 6.8+, numpy and Pillow, which `pip` installs for you.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -e .          # from a checkout
+```
+
+Optional parts:
+
+- `pip install -e '.[native]'` adds PyObjC for the playground's macOS `native` engine. It is not needed for the library.
+- The Rust CPU kernel, see [performance](performance.md).
+- scipy is used if present for one blur; a numpy fallback is used without it.
+
+## A first window
+
+```python
+from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QApplication
+from borosilicate import GlassView
+
+app = QApplication([])
+view = GlassView()
+view.resize(900, 600)
+view.addPane(QRectF(60, 60, 300, 220), {'style': 'liquid', 'look': 'thin'}, radius=40)
+view.show()
+app.exec()
+```
+
+`GlassView` is a normal `QWidget`. Put it in a layout or make it your window. With no backdrop it draws a built-in
+grid of lines, which makes the bending at the pane's rim easy to see. Drag a pane with the left mouse button.
+
+## Adding panes
+
+```python
+pane = view.addPane(QRectF(x, y, w, h), style, radius=40.0, squircle=True, name='')
+```
+
+- The rectangle is in logical widget pixels (the same units as the rest of Qt), relative to the top left of the view.
+- `style` is a spec (see [styles](styles.md)): `'liquid'`, `'frost'`, a dict such as `{'style': 'liquid', 'look': 'thin'}`
+  or a `Glass` object.
+- `radius` is the corner radius in logical pixels. It is clamped to half the pane's short side.
+- `squircle=True` uses continuous-curvature corners. `False` uses plain circular arcs.
+- Panes are stacked in the order you add them, later ones on top.
+
+To change a pane, remove it with `view.removePane(pane)` and add a new one. `view.clearPanes()` removes all of them.
+(`GlassView` has no public call that repaints after you edit a pane's attributes in place.)
+
+## Choosing a backdrop
+
+```python
+view = GlassView(backdrop='photo.jpg')       # a path
+view.setBackdrop(QImage('photo.jpg'))        # or a QImage, later
+```
+
+The picture is stretched to the widget's size in device pixels (the aspect ratio is not kept), and is rebuilt on every
+resize. A path that cannot be read raises `ValueError`. If you want the picture cropped rather than stretched, crop it
+before you pass it in.
+
+The glass only refracts this one picture. It does not see other widgets, so draw everything you want refracted into
+the backdrop image. To use it as a layer over live content, render that content to a `QImage` and call `setBackdrop`
+when it changes.
+
+## GPU or CPU
+
+By default `GlassView` tries the GPU: it creates a `QOpenGLWidget` with an OpenGL 4.1 core context and draws every pane
+as a shader pass. If no such context can be created (no GPU, an old driver, a headless box), it falls back to the CPU
+tier, which builds each pane's face with numpy, C or Rust and draws it as an image.
+
+```python
+view = GlassView(use_gpu=False)      # force the CPU tier
+view.gpu_active                      # True when the GPU draws it
+```
+
+Differences you will notice:
+
+| | GPU | CPU |
+|---|---|---|
+| Dragging | per-pixel, no rebuild | a face is rebuilt for each new position |
+| Panes refract panes below them | yes | no, only the backdrop |
+| Merging | yes | no |
+| `blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed` | yes | ignored |
+
+On macOS ask for a 4.1 core context before the `QApplication` exists, or you may get a legacy context. If your own app
+creates other `QOpenGLWidget`s, call this first:
+
+```python
+from borosilicate.gpu import useCoreProfile
+useCoreProfile()
+app = QApplication([])
+```
+
+## HiDPI
+
+Pane rectangles and radii are in logical pixels. `GlassView` reads `devicePixelRatioF()` and builds the backdrop and the
+faces at that many device pixels per logical pixel, so a bevel looks the same on a 1x and a 2x screen. The look is
+defined in shares of the pane's short side (`depth`, `blur` and so on), so it also stays the same when a pane is
+resized.
+
+On a 2x screen a CPU face has four times the pixels, so it costs about four times as much to rebuild.
+
+## Next
+
+- [Styles](styles.md) for every setting.
+- [Edges](edges.md) for the bevel shape.
+- [Widgets](widgets.md) for the API.
+- [Examples](../examples/README.md).

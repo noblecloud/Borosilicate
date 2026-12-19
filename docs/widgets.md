@@ -1,0 +1,133 @@
+# Widgets: GlassView and GlassPane
+
+```python
+from borosilicate import GlassView, GlassPane
+```
+
+## GlassView
+
+`GlassView(QWidget)` draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
+the renderer.
+
+```python
+GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distance=80.0, interactive=True)
+```
+
+| argument | meaning |
+|---|---|
+| `backdrop` | A `QImage`, a path (`str` or `Path`) or `None`. `None` uses the built-in grid. A null image or an unreadable path raises `ValueError`; another type raises `TypeError`. |
+| `parent` | The parent widget. |
+| `use_gpu` | Try the OpenGL 4.1 core tier. If no context can be made, the CPU tier is used. `False` forces CPU. |
+| `merge` | Merge nearby liquid panes (GPU only). See [merging](merging.md). |
+| `merge_distance` | The merge distance in logical pixels. |
+| `interactive` | Allow dragging panes with the left mouse button. |
+
+The keyword arguments are keyword-only. Note the constructor spells it `merge_distance`, while the Qt property is
+`mergeDistance`.
+
+`GlassView` has a minimum size of 64 x 64 and an expanding size policy.
+
+### Methods
+
+| method | what it does |
+|---|---|
+| `addPane(rect, style='liquid', radius=40.0, squircle=True, name='')` | Adds a pane on top of the others and returns the `GlassPane`. `rect` is a `QRectF` in logical pixels. |
+| `removePane(pane)` | Removes a pane. Raises `ValueError` if it is not in the view. |
+| `clearPanes()` | Removes all panes. |
+| `setBackdrop(source)` | Sets the backdrop from a `QImage` or a path. |
+| `panes` (property) | A copy of the list of panes, bottom first. |
+| `gpu_active` (property) | `True` when the GPU tier is drawing. |
+
+### Qt properties
+
+These are declared with `Property`, so Qt and QSS can set them.
+
+| property | type | default |
+|---|---|---|
+| `merge` | `bool` | `False` |
+| `mergeDistance` | `float` | `80.0` |
+| `interactive` | `bool` | `True` |
+
+```python
+view.merge = True
+view.setProperty('mergeDistance', 100.0)
+```
+
+In a stylesheet, using `qproperty-`:
+
+```css
+GlassView {
+	qproperty-merge: true;
+	qproperty-mergeDistance: 100;
+	qproperty-interactive: false;
+}
+```
+
+A stylesheet that applies to the class sets these when the style is polished, so the widget must be created after the
+sheet is set on the application or an ancestor.
+
+### Signals
+
+`paneMoved(object)` is emitted while the user drags a pane, with the `GlassPane` as its argument. It fires on every
+mouse move, not once at the end.
+
+```python
+view.paneMoved.connect(lambda pane: print(pane.name, pane.rect))
+```
+
+### Coordinates and interaction
+
+- Pane rectangles, radii and the merge distance are in logical (device-independent) pixels, with the origin at the top
+  left of the view.
+- The backdrop is stretched to the view's size times its device pixel ratio.
+- Panes are stacked in the order they were added. A click picks the topmost pane under the cursor.
+- With `interactive` on, press and drag with the left button moves a pane. The pane keeps its offset from the cursor.
+  Panes can be dragged outside the view. Nothing clips or snaps them.
+- A press on empty space and every other button go to the normal `QWidget` handlers.
+- When the GPU is active, a transparent child widget (a `QOpenGLWidget`) fills the view and draws everything. It is
+  transparent to the mouse, so the view receives the events.
+
+### Using the CPU model on your own painter
+
+You do not have to use `GlassView`. The model is Qt-free, so you can build a pane's face as an array and paint it
+yourself:
+
+```python
+from borosilicate import decode, render
+from borosilicate.widgets import imageToArray, arrayToImage
+
+glass = decode({'style': 'liquid', 'look': 'thin'})
+ground = imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
+face = render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
+painter.drawImage(x, y, arrayToImage(face))
+```
+
+`render(ground, x, y, w, h, radius, glass, squircle=False)` takes pixel units. The face is `h` by `w` and sits at
+`(x, y)` on `ground`. The rim is mirrored where the pane is near the edge of the ground. The result is straight (not
+premultiplied) RGBA, with the pane's rounded shape in the alpha channel. The ground should be the size of what you
+draw into, in device pixels, and `radius` is in the same pixels.
+
+`render` is a CPU call and a large pane can take tens of milliseconds, so cache the face and rebuild it only when the
+size, position, style or the ground changes (`Glass.key()` is a hashable summary of the style). It uses the Rust, C or
+numpy kernel, see [performance](performance.md). The GPU-only keys have no effect here.
+
+### GPU context
+
+`borosilicate.gpu.useCoreProfile()` sets the default surface format to OpenGL 4.1 core. Call it before creating the
+`QApplication` if your app has other `QOpenGLWidget`s, or on macOS in general, where a 4.1 core context must be asked
+for up front. The GPU widget asks for 4.1 core on its own format too.
+
+## GlassPane
+
+`GlassPane(rect, style='liquid', radius=40.0, squircle=True, name='')` is one pane. `GlassView.addPane` creates it for
+you, and you rarely need to build one yourself.
+
+| attribute | meaning |
+|---|---|
+| `rect` | `QRectF`, logical pixels. Moved in place when the pane is dragged. |
+| `style` | The decoded `Glass`. `style` may be a spec or a `Glass`; a spec that decodes to `None` (`'off'`, `None`...) raises `ValueError`. |
+| `radius` | Corner radius in logical pixels, a float. Clamped to half the short side when drawn. |
+| `squircle` | `True` for continuous-curvature corners, `False` for circular arcs. |
+| `name` | A string you can use to tell panes apart. |
+
+`pane.geometry()` returns a copy of `rect`.

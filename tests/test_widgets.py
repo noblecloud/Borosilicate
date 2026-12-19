@@ -54,3 +54,16 @@ def test_cpu_glassview_renders_without_error(app):
 	app.processEvents()
 	after = view.grab().toImage().pixelColor(80, 70).rgb()
 	assert before != after
+
+
+def test_overlay_paints_over_panes_and_grab_image(app):
+	from PySide6.QtGui import QColor
+	view = GlassView(use_gpu=False)
+	view.resize(200, 120)
+	view.addPane(QRectF(20, 20, 100, 60), 'frost', radius=12)
+	view.setOverlay(lambda p: p.fillRect(150, 90, 30, 20, QColor('#ff0000')))
+	image = view.grabImage(2.0)
+	assert (image.width(), image.height()) == (400, 240)
+	assert image.pixelColor(330, 200).red() > 200 and image.pixelColor(330, 200).green() < 50
+	view.setOverlay(None)
+	assert view._overlay is None

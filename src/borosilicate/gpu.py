@@ -1,10 +1,10 @@
 """GPU liquid glass for the playground (dev only): the ground as a texture and every GPU card as one fragment shader pass.
 
 A card's face is worked out per pixel, per frame, on the GPU, so dragging it costs a uniform change and one draw: no
-rebuild, no frame of lag. The maths mirrors glass.py's `_liquid` (Snell pull, per-colour zoom and
+rebuild, no frame of lag. The maths mirrors model.py's `_liquid` (Snell pull, per-colour zoom and
 reach, middle dispersion, saturate, tint, haze, side light, rim light, hairline), with two simplifications: the bevel
 height and its way out come from the analytic distance field of a shape whose corner radius is at least the bevel
-width (the CPU smooths the same field with three box blurs), and the frost is read from the ground's mipmaps. A frost card has its own, shorter program (`FROST`: a mip-level gaussian blur, tint, contrast and a rim line, after `_frost` in glass.py). So it is
+width (the CPU smooths the same field with three box blurs), and the frost is read from the ground's mipmaps. A frost card has its own, shorter program (`FROST`: a mip-level gaussian blur, tint, contrast and a rim line, after the frost branch of `render` in model.py). So it is
 close to the CPU face, not identical.
 
 OpenGL 4.1 core (macOS's newest; on a Mac Qt runs it on Metal underneath), through QOpenGLWidget.
@@ -225,7 +225,7 @@ vec3 groundAt(vec2 s, float lod) {
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
 
-// lib/ui/glass.py's frost: the ground blurred (a box of radius blur * short side), mixed with the tint, a little more
+// model.py's frost: the ground blurred (a box of radius blur * short side), mixed with the tint, a little more
 // contrast, then a bright line hugging the rim that is strongest at the top. The blur is a 3x3 gaussian of taps over a
 // mip level of about half the box width, so it is smooth and costs nine reads.
 void main() {

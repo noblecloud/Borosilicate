@@ -1,0 +1,23 @@
+# Examples
+
+Each script is a short, runnable app using the public API. Run it for a window, or add `--shot out.png` to write a 2x PNG
+and exit (offscreen). Content on the glass (text, icons, controls) is drawn with `GlassView.setOverlay(paint)`;
+backdrops are generated with QPainter in `_common.py`, so there are no image files.
+
+| Example | What it shows |
+| --- | --- |
+| `media_player.py` | Now-playing card, round transport buttons and an up-next pill in liquid and frost glass over generated album art. |
+| `weather.py` | A weather widget: big temperature, hourly strip and a 6-day outlook over an evening sky. |
+| `settings.py` | A frosted sidebar beside a liquid-glass preferences sheet (slider, appearance picker, toggles). |
+| `toolbar_merge.py` | Round liquid buttons 10 px apart that melt into one blob with `merge=True` (GPU tier; drag them apart). |
+| `photo_viewer.py` | A landscape with a glass caption card, round action buttons and a thumbnail strip. |
+| `hero.py` | The website hero: giant type bent by merged glass lenses (GPU tier for merging). |
+| `playground.py`, `checker.py` | The developer playground and the checker-grid renderer. |
+
+```sh
+python examples/media_player.py
+python examples/toolbar_merge.py --shot toolbar.png   # merging needs an OpenGL 4.1 context
+```
+
+`media_player`, `weather`, `settings` and `photo_viewer` use the CPU tier (`use_gpu=False`) so their screenshots match
+anywhere; drop that argument to draw them on the GPU. Screenshots are 2x because `--shot` sets `QT_SCALE_FACTOR=2`.
