@@ -18,6 +18,12 @@ contains the `GlassView` widget, a Qt-free glass model, a playground and a check
 - Panes refract the panes beneath them (GPU tier).
 - Mouse dragging for panes, which you can turn off.
 - A Qt-free model (`Glass`, `decode`, `render`) that returns a pane face as a numpy array for your own painter.
+- `GlassEffect`, a `QGraphicsEffect` that turns any widget or `QGraphicsItem` into a glass pane (CPU face), over its
+  own pixels, a picture, the parent/scene behind it, or both with its content on top.
+- A QML module (`import Borosilicate 1.0`): the CPU `Glass` item (`QQuickPaintedItem`) and the GPU `GlassEffect`
+  (`ShaderEffect` with checked-in `.qsb` shaders).
+- `GlassStyle`, an experimental `QProxyStyle` that paints glass behind widgets marked with a `glass` dynamic property,
+  selectable from style sheets.
 - Four rendering tiers with automatic fallback, plus a playground for tuning every setting live.
 
 ## Install
@@ -77,6 +83,7 @@ regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index
 - [Glass styles and every setting](https://borosilicate.xyz/docs/styles.html)
 - [Edges: the bevel cross-section](https://borosilicate.xyz/docs/edges.html)
 - [Widgets: `GlassView` and `GlassPane`](https://borosilicate.xyz/docs/widgets.html)
+- [Effects, QML and styles: `GlassEffect`, the QML module and `GlassStyle`](https://borosilicate.xyz/docs/effects.html)
 - [Merging panes](https://borosilicate.xyz/docs/merging.html), and the research behind it in
   [docs/glass-merge.md](https://borosilicate.xyz/docs/glass-merge.html)
 - [Performance and rendering tiers](https://borosilicate.xyz/docs/performance.html)
@@ -112,7 +119,13 @@ CPU tier in a widget, pass `use_gpu=False` or `gpu_tier='cpu'`. Pick a GPU tier 
   `gpu_tier='opengl'` for the OpenGL tier. The RHI OpenGL backend needs an OpenGL 3.3+ core context; on macOS call
   `borosilicate.gpu.useCoreProfile()` before creating the `QApplication` if you force `BOROSILICATE_RHI_API=opengl`.
   The offscreen Qt platform has no QRhiWidget support, so offscreen tests run on the CPU tier.
-- There is no `QGraphicsEffect`, QML module or `QProxyStyle` yet. `GlassView` and `GlassPane` are the supported widgets.
+- The only `QProxyStyle` is the experimental `GlassStyle`; there is no C++ QML plugin or `QStylePlugin` (the QML
+  module is registered from Python when `borosilicate.qml` is imported).
+- `GlassEffect` uses the CPU tier and `backdrop='behind'` re-renders the parent or scene on every repaint. Its QML
+  counterpart `GlassEffect` is a `ShaderEffect` (GPU only; Qt Quick's software backend does not render it) and bakes
+  the squircle bevel.
+- `GlassStyle` only paints widgets whose background goes through `PE_Widget`, not top-level windows, and should be
+  installed on the application when style sheets are used.
 - The CPU tier ignores the GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
 - Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass (the CPU tier warns once when
   `merge=True`).

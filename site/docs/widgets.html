@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html" class=cur>Widgets</a>
+<a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
 <a href="performance.html">Performance</a>
 <a href="tools.html">Tools</a>
@@ -30,7 +31,8 @@
 <h2 id="glassview">GlassView</h2>
 <p><code>GlassView(QWidget)</code> draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
 the renderer.</p>
-<pre class="hl"><code><span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span> <span class="n">interactive</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<pre class="hl"><code><span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span> <span class="n">interactive</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+          <span class="n">gpu_tier</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 </code></pre>
 <table>
 <thead>
@@ -50,11 +52,11 @@ the renderer.</p>
 </tr>
 <tr>
 <td><code>use_gpu</code></td>
-<td>Try the OpenGL 4.1 core tier. If no context can be made, the CPU tier is used. <code>False</code> forces CPU.</td>
+<td>Try a GPU tier. The QRhiWidget tier (<code>'rhi'</code>) is preferred on macOS, then the OpenGL 4.1 core tier (<code>'opengl'</code>); on Windows/Linux <code>auto</code> uses the OpenGL fallback until RHI is verified there. If neither can start, the CPU tier is used. <code>False</code> forces CPU.</td>
 </tr>
 <tr>
 <td><code>merge</code></td>
-<td>Merge nearby liquid panes (GPU only). See <a href="merging.html">merging</a>.</td>
+<td>Merge nearby liquid panes (GPU tiers only). See <a href="merging.html">merging</a>.</td>
 </tr>
 <tr>
 <td><code>merge_distance</code></td>
@@ -63,6 +65,10 @@ the renderer.</p>
 <tr>
 <td><code>interactive</code></td>
 <td>Allow dragging panes with the left mouse button.</td>
+</tr>
+<tr>
+<td><code>gpu_tier</code></td>
+<td><code>'auto'</code> (default), <code>'rhi'</code> (QRhiWidget only), <code>'opengl'</code> (QOpenGLWidget only) or <code>'cpu'</code>. <code>None</code> reads <code>BOROSILICATE_GPU_TIER</code>. <code>BOROSILICATE_RHI_API</code> selects <code>metal</code>, <code>vulkan</code>, <code>opengl</code>, <code>d3d11</code>, <code>d3d12</code> or <code>null</code> for the RHI backend; an explicit value also opts <code>auto</code> into RHI. <code>'auto'</code> uses RHI on macOS; <code>gpu_tier='rhi'</code> forces it on any platform.</td>
 </tr>
 </tbody>
 </table>
@@ -104,7 +110,11 @@ the renderer.</p>
 </tr>
 <tr>
 <td><code>gpu_active</code> (property)</td>
-<td><code>True</code> when the GPU tier is drawing.</td>
+<td><code>True</code> when a GPU tier is drawing.</td>
+</tr>
+<tr>
+<td><code>gpu_tier</code> (property)</td>
+<td>The tier in use: <code>'rhi'</code>, <code>'opengl'</code> or <code>'cpu'</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -136,8 +146,8 @@ the renderer.</p>
 </tr>
 </tbody>
 </table>
-<p><code>merge</code> is GPU-only (no OpenGL 4.1 context means no merging); setting it on a CPU-tier view warns once with
-<code>RuntimeWarning</code> and the panes are drawn separately.</p>
+<p><code>merge</code> is GPU-only (no GPU tier means no merging); setting it on a CPU-tier view warns once with <code>RuntimeWarning</code>
+and the panes are drawn separately.</p>
 <pre class="hl"><code><span class="n">view</span><span class="o">.</span><span class="n">merge</span> <span class="o">=</span> <span class="kc">True</span>
 <span class="n">view</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'mergeDistance'</span><span class="p">,</span> <span class="mf">100.0</span><span class="p">)</span>
 </code></pre>
@@ -164,8 +174,9 @@ mouse move, not once at the end.</p>
 <li>With <code>interactive</code> on, press and drag with the left button moves a pane. The pane keeps its offset from the cursor.
   Panes can be dragged outside the view. Nothing clips or snaps them.</li>
 <li>A press on empty space and every other button go to the normal <code>QWidget</code> handlers.</li>
-<li>When the GPU is active, a transparent child widget (a <code>QOpenGLWidget</code>) fills the view and draws everything. It is
-  transparent to the mouse, so the view receives the events.</li>
+<li>When a GPU tier is active, a transparent child widget fills the view and draws everything: a <code>QRhiWidget</code> on the
+  <code>'rhi'</code> tier or a <code>QOpenGLWidget</code> on the <code>'opengl'</code> tier. It is transparent to the mouse, so the view receives the
+  events.</li>
 </ul>
 <h3 id="using-the-cpu-model-on-your-own-painter">Using the CPU model on your own painter</h3>
 <p>You do not have to use <code>GlassView</code>. The model is Qt-free, so you can build a pane's face as an array and paint it
@@ -186,9 +197,19 @@ draw into, in device pixels, and <code>radius</code> is in the same pixels.</p>
 size, position, style or the ground changes (<code>Glass.key()</code> is a hashable summary of the style). It uses the Rust, C or
 numpy kernel, see <a href="performance.html">performance</a>. The GPU-only keys have no effect here.</p>
 <h3 id="gpu-context">GPU context</h3>
-<p><code>borosilicate.gpu.useCoreProfile()</code> sets the default surface format to OpenGL 4.1 core. Call it before creating the
-<code>QApplication</code> if your app has other <code>QOpenGLWidget</code>s, or on macOS in general, where a 4.1 core context must be asked
-for up front. The GPU widget asks for 4.1 core on its own format too.</p>
+<p>The default GPU tier on macOS uses a <code>QRhiWidget</code> (<code>borosilicate.rhi</code>). <code>QRhiWidget</code> chooses Metal on macOS, Direct 3D
+11 on Windows and OpenGL elsewhere; set <code>BOROSILICATE_RHI_API</code> to <code>metal</code>, <code>vulkan</code>, <code>opengl</code>, <code>d3d11</code>, <code>d3d12</code> or
+<code>null</code> to choose the RHI backend, or <code>gpu_tier='rhi'</code> / <code>BOROSILICATE_GPU_TIER=rhi</code> to force RHI on Windows or Linux
+(where <code>auto</code> keeps the OpenGL fallback until CI verifies those backends). Its shaders are precompiled shader packs in
+<code>borosilicate/shaders/</code> (SPIR-V, MSL, HLSL and GLSL), rebuilt from the GLSL sources with
+<code>python tools/build_rhi_shaders.py</code> when <code>qsb</code> is installed.</p>
+<p>If the RHI tier cannot be chosen up front, <code>GlassView</code> falls back to the <code>QOpenGLWidget</code> tier (<code>borosilicate.gpu</code>).
+If a QRhiWidget is created but fails at startup, the view falls back to the CPU tier instead of putting a
+<code>QOpenGLWidget</code> in the same window, because macOS does not mix the Metal layer and a late OpenGL context.
+<code>borosilicate.gpu.useCoreProfile()</code> sets the default surface format to OpenGL 4.1 core. Call it before creating the
+<code>QApplication</code> if your app has other <code>QOpenGLWidget</code>s, or to force the RHI OpenGL backend on macOS, where a 4.1 core
+context must be asked for up front. The GPU widget asks for 4.1 core on its own format too. The offscreen Qt platform
+does not support <code>QRhiWidget</code>, so use <code>gpu_tier='cpu'</code> or expect the automatic fallback there.</p>
 <h2 id="glasspane">GlassPane</h2>
 <p><code>GlassPane(rect, style='liquid', radius=40.0, squircle=True, name='')</code> is one pane. <code>GlassView.addPane</code> creates it for
 you, and you rarely need to build one yourself.</p>
@@ -226,6 +247,8 @@ you, and you rarely need to build one yourself.</p>
 <p>To change a pane in place use <code>pane.setRect(rect)</code>, <code>pane.setStyle(style)</code>, <code>pane.setRadius(radius)</code>,
 <code>pane.setSquircle(squircle)</code> (each returns the pane and repaints); direct writes to <code>pane.rect</code> and the others need
 <code>view.refresh()</code>.</p>
+<p>For glass on ordinary widgets and scene items, QML and style sheets, see <a href="effects.html">Effects, QML and styles</a>:
+<code>GlassEffect</code>, the QML module and <code>GlassStyle</code>.</p>
 </main></div>
 <footer class="foot">
 <div class="wrap">

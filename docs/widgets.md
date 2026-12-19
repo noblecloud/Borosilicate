@@ -154,3 +154,6 @@ you, and you rarely need to build one yourself.
 To change a pane in place use `pane.setRect(rect)`, `pane.setStyle(style)`, `pane.setRadius(radius)`,
 `pane.setSquircle(squircle)` (each returns the pane and repaints); direct writes to `pane.rect` and the others need
 `view.refresh()`.
+
+For glass on ordinary widgets and scene items, QML and style sheets, see [Effects, QML and styles](effects.md):
+`GlassEffect`, the QML module and `GlassStyle`.

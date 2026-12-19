@@ -12,6 +12,8 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 | `toolbar_merge.py` | Round liquid buttons 10 px apart that melt into one blob with `merge=True` (GPU tier; drag them apart). |
 | `photo_viewer.py` | A landscape with a glass caption card, round action buttons and a thumbnail strip. |
 | `hero.py` | The website hero: giant type bent by glass lenses (CPU tier). |
+| `effect.py` | `GlassEffect` (a `QGraphicsEffect`) on ordinary widgets: `backdrop="behind"`, a fixed image, and `"self"`. |
+| `qml_glass.py` | The QML module: the CPU `Glass` item and, with `--gpu`, the `GlassEffect` ShaderEffect (`qml_glass.qml`). |
 | `playground.py`, `checker.py` | The developer playground and the checker-grid renderer. |
 
 ```sh
@@ -21,3 +23,5 @@ python examples/toolbar_merge.py --shot toolbar.png   # merging needs an OpenGL 
 
 `media_player`, `weather`, `settings` and `photo_viewer` use the CPU tier (`use_gpu=False`) so their screenshots match
 anywhere; drop that argument to draw them on the GPU. Screenshots are 2x because `--shot` sets `QT_SCALE_FACTOR=2`.
+`qml_glass.py --gpu` needs a GPU Qt Quick backend (on macOS run with `QT_QPA_PLATFORM=cocoa`, and `QSG_RENDER_LOOP=basic`
+for `--shot`, since `grabWindow` hangs in the threaded render loop).

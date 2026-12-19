@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html">Widgets</a>
+<a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
 <a href="performance.html" class=cur>Performance</a>
 <a href="tools.html">Tools</a>
@@ -38,8 +39,13 @@
 <tbody>
 <tr>
 <td>GPU</td>
-<td>An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). <code>borosilicate.gpu</code>.</td>
-<td><code>use_gpu=True</code> (the default) and a 4.1 core context can be created.</td>
+<td>A fragment shader on Qt's RHI, one pass per pane (one per group when merging). <code>borosilicate.rhi</code> (<code>QRhiWidget</code>).</td>
+<td><code>use_gpu=True</code> (the default), <code>gpu_tier='auto'</code> or <code>'rhi'</code>, and <code>QRhiWidget</code> can start on the platform's API. <code>auto</code> uses RHI on macOS and when <code>BOROSILICATE_RHI_API</code> is set; Windows/Linux stay on the OpenGL fallback until their RHI backends pass CI.</td>
+</tr>
+<tr>
+<td>GPU, OpenGL fallback</td>
+<td>An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). <code>borosilicate.gpu</code> (<code>QOpenGLWidget</code>).</td>
+<td>RHI is unavailable/unverified up front, or <code>gpu_tier='opengl'</code>, and a 4.1 core context can be created.</td>
 </tr>
 <tr>
 <td>CPU, Rust</td>
@@ -79,6 +85,14 @@ same source gives the same pixels on every machine. The compiled library is cach
 </thead>
 <tbody>
 <tr>
+<td><code>BOROSILICATE_GPU_TIER</code></td>
+<td><code>auto</code> (default: RHI on macOS or with <code>BOROSILICATE_RHI_API</code>, then OpenGL fallback, then CPU), <code>rhi</code>, <code>opengl</code> or <code>cpu</code>. A constructor <code>gpu_tier=</code> takes precedence.</td>
+</tr>
+<tr>
+<td><code>BOROSILICATE_RHI_API</code></td>
+<td>RHI backend for the <code>QRhiWidget</code> tier: <code>metal</code>, <code>vulkan</code>, <code>opengl</code>, <code>d3d11</code>, <code>d3d12</code> or <code>null</code>. Default is the platform's choice (Metal on macOS, Direct 3D 11 on Windows, OpenGL elsewhere). An explicit value also opts <code>auto</code> into RHI on Windows/Linux for testing. The RHI OpenGL backend needs an OpenGL 3.3+ core context.</td>
+</tr>
+<tr>
 <td><code>BOROSILICATE_NATIVE=0</code></td>
 <td>Turns off every native CPU kernel, Rust and C. numpy is used. Also <code>false</code>, <code>off</code>, <code>no</code>.</td>
 </tr>
@@ -92,8 +106,10 @@ same source gives the same pixels on every machine. The compiled library is cach
 </tr>
 </tbody>
 </table>
-<p>Set them before <code>borosilicate</code> is first imported, because the choice is made once.</p>
-<p>They only choose among the CPU kernels. To force the CPU tier instead of the GPU, pass <code>use_gpu=False</code> to <code>GlassView</code>.</p>
+<p>Set the native-kernel variables before <code>borosilicate</code> is first imported, because that choice is made once. They only
+choose among the CPU kernels. To force the CPU tier instead of a GPU tier, pass <code>use_gpu=False</code> or <code>gpu_tier='cpu'</code>
+to <code>GlassView</code>. The RHI shaders live in <code>src/borosilicate/shaders/</code>; <code>python tools/build_rhi_shaders.py</code> rebuilds the
+<code>.qsb</code> packs when <code>qsb</code> is on <code>PATH</code>.</p>
 <h2 id="building-the-rust-kernel">Building the Rust kernel</h2>
 <p>You need a Rust toolchain (<code>rustup</code> is enough).</p>
 <pre class="hl"><code>pip<span class="w"> </span>install<span class="w"> </span>maturin

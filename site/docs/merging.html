@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html">Widgets</a>
+<a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html" class=cur>Merging</a>
 <a href="performance.html">Performance</a>
 <a href="tools.html">Tools</a>
@@ -32,8 +33,8 @@ apart. Borosilicate calls this <strong>merging</strong>.</p>
 <span class="n">view</span><span class="o">.</span><span class="n">merge</span> <span class="o">=</span> <span class="kc">True</span>
 <span class="n">view</span><span class="o">.</span><span class="n">mergeDistance</span> <span class="o">=</span> <span class="mf">64.0</span>
 </code></pre>
-<p>Merging is <strong>off by default</strong> and works on the <strong>GPU tier only</strong>. With <code>use_gpu=False</code>, or when no OpenGL 4.1 core
-context could be made, <code>merge</code> is accepted and does nothing.</p>
+<p>Merging is <strong>off by default</strong> and works on the <strong>GPU tiers only</strong> (both the RHI tier and the OpenGL fallback). With
+<code>use_gpu=False</code>, <code>gpu_tier='cpu'</code>, or when no GPU tier can start, <code>merge</code> is accepted and does nothing.</p>
 <h2 id="which-panes-merge">Which panes merge</h2>
 <p>Panes merge when all of these hold:</p>
 <ul>

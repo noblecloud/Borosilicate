@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html">Widgets</a>
+<a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
 <a href="performance.html">Performance</a>
 <a href="tools.html">Tools</a>
@@ -76,12 +77,20 @@ before you pass it in.</p>
 the backdrop image. To use it as a layer over live content, render that content to a <code>QImage</code> and call <code>setBackdrop</code>
 when it changes.</p>
 <h2 id="gpu-or-cpu">GPU or CPU</h2>
-<p>By default <code>GlassView</code> tries the GPU: it creates a <code>QOpenGLWidget</code> with an OpenGL 4.1 core context and draws every pane
-as a shader pass. If no such context can be created (no GPU, an old driver, a headless box), it falls back to the CPU
-tier, which builds each pane's face with numpy, C or Rust and draws it as an image.</p>
+<p>The GPU tier uses Qt's RHI (<code>QRhiWidget</code>: Metal, Vulkan, Direct 3D or OpenGL) and falls back to the OpenGL 4.1
+<code>QOpenGLWidget</code> shader when QRhiWidget is unavailable. If a QRhiWidget was created but fails at startup, the view
+falls back to the CPU tier rather than mixing backends in one window. If no GPU tier can start (no GPU, an old driver,
+a headless box), it falls back to the CPU tier, which builds each pane's face with numpy, C or Rust and draws it as
+an image. <code>GlassView</code> picks the tier automatically; <code>gpu_tier=</code> or <code>BOROSILICATE_GPU_TIER</code> overrides it. Automatic
+selection uses RHI on macOS; Windows and Linux use the OpenGL fallback until their RHI backends pass CI (set
+<code>BOROSILICATE_RHI_API</code> or <code>gpu_tier='rhi'</code> to opt in).</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>      <span class="c1"># force the CPU tier</span>
 <span class="n">view</span><span class="o">.</span><span class="n">gpu_active</span>                      <span class="c1"># True when the GPU draws it</span>
+<span class="n">view</span><span class="o">.</span><span class="n">gpu_tier</span>                        <span class="c1"># 'rhi', 'opengl' or 'cpu'</span>
 </code></pre>
+<p>Pick a tier explicitly with the <code>gpu_tier</code> argument (<code>'auto'</code>, <code>'rhi'</code>, <code>'opengl'</code>, <code>'cpu'</code>) or the
+<code>BOROSILICATE_GPU_TIER</code> environment variable. <code>BOROSILICATE_RHI_API</code> chooses an RHI backend (<code>metal</code>, <code>vulkan</code>,
+<code>opengl</code>, <code>d3d11</code>, <code>d3d12</code>).</p>
 <p>Differences you will notice:</p>
 <table>
 <thead>
@@ -114,12 +123,15 @@ tier, which builds each pane's face with numpy, C or Rust and draws it as an ima
 </tr>
 </tbody>
 </table>
-<p>On macOS ask for a 4.1 core context before the <code>QApplication</code> exists, or you may get a legacy context. If your own app
-creates other <code>QOpenGLWidget</code>s, call this first:</p>
+<p>On macOS the OpenGL fallback widget needs a 4.1 core context; ask for one before the <code>QApplication</code> exists, or you
+may get a legacy context. If your own app creates other <code>QOpenGLWidget</code>s, call this first:</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.gpu</span><span class="w"> </span><span class="kn">import</span> <span class="n">useCoreProfile</span>
 <span class="n">useCoreProfile</span><span class="p">()</span>
 <span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
 </code></pre>
+<p>If you force the RHI tier on OpenGL (<code>gpu_tier='opengl'</code> is the OpenGL widget tier; <code>BOROSILICATE_RHI_API=opengl</code>
+chooses OpenGL for the RHI backend), the RHI OpenGL backend also needs an OpenGL 3.3+ core context; on macOS the same
+<code>useCoreProfile()</code> call provides it. The default Metal RHI backend does not need it.</p>
 <h2 id="hidpi">HiDPI</h2>
 <p>Pane rectangles and radii are in logical pixels. <code>GlassView</code> reads <code>devicePixelRatioF()</code> and builds the backdrop and the
 faces at that many device pixels per logical pixel, so a bevel looks the same on a 1x and a 2x screen. The look is
