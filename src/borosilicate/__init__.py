@@ -2,7 +2,7 @@
 
 Public API:
     Glass, decode, render      model: glass specs, edges/Snell tables, CPU faces (numpy + optional C/Rust kernels)
-    GlassPane, GlassView       widgets: add glass panes to a widget; GPU (OpenGL 4.1) with CPU fallback
+    GlassPane, GlassView       widgets: add glass panes to a widget; GPU (Qt RHI, OpenGL 4.1 fallback) with CPU fallback
     example_playground()       launch the interactive playground window
 """
 from __future__ import annotations

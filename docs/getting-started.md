@@ -68,14 +68,23 @@ when it changes.
 
 ## GPU or CPU
 
-By default `GlassView` tries the GPU: it creates a `QOpenGLWidget` with an OpenGL 4.1 core context and draws every pane
-as a shader pass. If no such context can be created (no GPU, an old driver, a headless box), it falls back to the CPU
-tier, which builds each pane's face with numpy, C or Rust and draws it as an image.
+The GPU tier uses Qt's RHI (`QRhiWidget`: Metal, Vulkan, Direct 3D or OpenGL) and falls back to the OpenGL 4.1
+`QOpenGLWidget` shader when QRhiWidget is unavailable. If a QRhiWidget was created but fails at startup, the view
+falls back to the CPU tier rather than mixing backends in one window. If no GPU tier can start (no GPU, an old driver,
+a headless box), it falls back to the CPU tier, which builds each pane's face with numpy, C or Rust and draws it as
+an image. `GlassView` picks the tier automatically; `gpu_tier=` or `BOROSILICATE_GPU_TIER` overrides it. Automatic
+selection uses RHI on macOS; Windows and Linux use the OpenGL fallback until their RHI backends pass CI (set
+`BOROSILICATE_RHI_API` or `gpu_tier='rhi'` to opt in).
 
 ```python
 view = GlassView(use_gpu=False)      # force the CPU tier
 view.gpu_active                      # True when the GPU draws it
+view.gpu_tier                        # 'rhi', 'opengl' or 'cpu'
 ```
+
+Pick a tier explicitly with the `gpu_tier` argument (`'auto'`, `'rhi'`, `'opengl'`, `'cpu'`) or the
+`BOROSILICATE_GPU_TIER` environment variable. `BOROSILICATE_RHI_API` chooses an RHI backend (`metal`, `vulkan`,
+`opengl`, `d3d11`, `d3d12`).
 
 Differences you will notice:
 
@@ -86,14 +95,18 @@ Differences you will notice:
 | Merging | yes | no |
 | `blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed` | yes | ignored |
 
-On macOS ask for a 4.1 core context before the `QApplication` exists, or you may get a legacy context. If your own app
-creates other `QOpenGLWidget`s, call this first:
+On macOS the OpenGL fallback widget needs a 4.1 core context; ask for one before the `QApplication` exists, or you
+may get a legacy context. If your own app creates other `QOpenGLWidget`s, call this first:
 
 ```python
 from borosilicate.gpu import useCoreProfile
 useCoreProfile()
 app = QApplication([])
 ```
+
+If you force the RHI tier on OpenGL (`gpu_tier='opengl'` is the OpenGL widget tier; `BOROSILICATE_RHI_API=opengl`
+chooses OpenGL for the RHI backend), the RHI OpenGL backend also needs an OpenGL 3.3+ core context; on macOS the same
+`useCoreProfile()` call provides it. The default Metal RHI backend does not need it.
 
 ## HiDPI
 

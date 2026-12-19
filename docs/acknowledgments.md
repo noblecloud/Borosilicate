@@ -17,7 +17,7 @@ The polynomial smooth-min (`smin`) used to join panes is the standard constructi
 
 ## Tools
 
-- Qt for Python (PySide6), by The Qt Company: the widget, window and OpenGL integration.
+- Qt for Python (PySide6), by The Qt Company: the widget, window, OpenGL and RHI integration.
 - NumPy, Pillow and scipy (optional tests): the numerical and image stack.
 - PyO3, rayon and maturin: the optional Rust kernel.
 - GitHub Actions and Pages: tests and the site you are reading.

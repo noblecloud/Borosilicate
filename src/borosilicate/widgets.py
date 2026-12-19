@@ -1,9 +1,12 @@
 """Qt widgets for liquid glass: `GlassPane` (one pane) and `GlassView` (a widget that draws panes over a backdrop).
 
 `GlassView` is self-contained: give it a backdrop image (or use the built-in grid) and add `GlassPane`s. It draws on
-the GPU (`borosilicate.gpu.GpuGround`, OpenGL 4.1 core) when a GL context can be made, and falls back to the CPU
-tier (`borosilicate.model.render`) otherwise. Panes are in logical widget coordinates; drag one with the mouse when
-`interactive` is on (default).
+the GPU when a context can be made, preferring the `QRhiWidget` tier (`borosilicate.rhi`: Metal, Vulkan, Direct 3D or
+OpenGL through Qt's RHI) and falling back to the OpenGL 4.1 `QOpenGLWidget` tier (`borosilicate.gpu`), then to the CPU
+tier (`borosilicate.model.render`). `gpu_tier='auto'` picks the RHI tier on macOS (Metal, verified) and when
+`BOROSILICATE_RHI_API` explicitly selects an RHI API; other platforms use the OpenGL fallback until their RHI backends
+are verified. Choose the tier with `gpu_tier=` or `BOROSILICATE_GPU_TIER` (`auto`, `rhi`, `opengl`, `cpu`). Panes are
+in logical widget coordinates; drag one with the mouse when `interactive` is on (default).
 
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import QRectF
@@ -19,6 +22,9 @@ tier (`borosilicate.model.render`) otherwise. Panes are in logical widget coordi
 """
 from __future__ import annotations
 
+import os
+import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -143,16 +149,20 @@ class GlassView(QWidget):
 
 	Args:
 		backdrop: QImage, path or None (None uses the built-in glass-checker grid).
-		use_gpu: draw with the OpenGL 4.1 GPU tier when a core context can be created; otherwise the CPU tier.
-		merge: smooth-min nearby liquid panes of the same style into one blob (GPU tier; off by default).
+		use_gpu: draw on a GPU tier when one can be made; `False` forces the CPU tier.
+		merge: smooth-min nearby liquid panes of the same style into one blob (GPU tiers; off by default).
 		merge_distance: proximity / smooth-min distance in logical px.
 		interactive: allow dragging panes with the left mouse button.
+		gpu_tier: `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`.
+			`auto` uses RHI on macOS and when `BOROSILICATE_RHI_API` names an API; other platforms use the OpenGL
+			fallback. `None` reads `BOROSILICATE_GPU_TIER`; `BOROSILICATE_RHI_API` picks an RHI API (`metal`,
+			`vulkan`, `opengl`, `d3d11`, `d3d12`).
 	"""
 
 	paneMoved = Signal(object)
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, merge: bool = False,
-	             merge_distance: float = 80.0, interactive: bool = True):
+	             merge_distance: float = 80.0, interactive: bool = True, gpu_tier: str | None = None):
 		super().__init__(parent)
 		self._panes: list[GlassPane] = []
 		self._source: QImage | None = None
@@ -166,15 +176,73 @@ class GlassView(QWidget):
 		self._merge = bool(merge)
 		self._mergeDistance = float(merge_distance)
 		self._use_gpu = bool(use_gpu)
+		self._gpu_tier_request = gpu_tier
+		self._gpu_tier = 'cpu'
+		self._gpu_failure = None
 		self._mergeWarned = False
 		self.setMinimumSize(64, 64)
 		self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-		if self._use_gpu and self._glUsable():
-			self._makeGl()
+		if self._use_gpu:
+			self._selectGpuTier()
 		if merge:
 			self._warnCpuMerge()
 		if backdrop is not None:
 			self.setBackdrop(backdrop)
+
+	@staticmethod
+	def _normaliseTier(value) -> str:
+		text = '' if value is None else str(value).strip().lower()
+		if not text:
+			return 'auto'
+		text = {'gl': 'opengl', 'gpu': 'auto', 'on': 'auto', 'off': 'cpu', 'none': 'cpu'}.get(text, text)
+		if text not in ('auto', 'rhi', 'opengl', 'cpu'):
+			raise ValueError(f'unknown gpu_tier {value!r}; use auto, rhi, opengl or cpu')
+		return text
+
+	def _requestedTier(self) -> str:
+		raw = self._gpu_tier_request
+		if raw is None:
+			raw = os.environ.get('BOROSILICATE_GPU_TIER')
+		return self._normaliseTier(raw)
+
+	@staticmethod
+	def _rhiAutoAllowed() -> bool:
+		"""Auto may choose RHI only on the verified platform (macOS/Metal) or when the caller opts into an
+		explicit RHI API with BOROSILICATE_RHI_API for testing. Windows/Linux stay on the OpenGL fallback
+		until their RHI backends pass CI; gpu_tier='rhi' still forces RHI anywhere."""
+		return sys.platform == 'darwin' or bool(os.environ.get('BOROSILICATE_RHI_API', '').strip())
+
+	def _selectGpuTier(self):
+		tier = self._requestedTier()
+		if tier == 'cpu':
+			self._gpu_tier = 'cpu'
+			return
+		try_rhi = tier == 'rhi' or (tier == 'auto' and self._rhiAutoAllowed())
+		if try_rhi and self._rhiUsable():
+			try:
+				self._makeRhi()
+				self._gpu_tier = 'rhi'
+				return
+			except ValueError:
+				raise
+			except Exception as error:
+				self._gpu_failure = str(error)
+				self._gl = None
+			if tier == 'rhi':
+				self._gpu_tier = 'cpu'
+				return
+		elif tier == 'rhi':
+			self._gpu_tier = 'cpu'
+			return
+		if tier in ('auto', 'opengl') and self._glUsable():
+			try:
+				self._makeGl()
+				self._gpu_tier = 'opengl'
+				return
+			except Exception as error:
+				self._gpu_failure = str(error)
+				self._gl = None
+		self._gpu_tier = 'cpu'
 
 	@staticmethod
 	def _glUsable() -> bool:
@@ -192,16 +260,75 @@ class GlassView(QWidget):
 		except Exception:  # noqa: BLE001 - no GL here: CPU tier carries on
 			return False
 
+	@staticmethod
+	def _rhiUsable() -> bool:
+		try:
+			from .rhi import RhiGround
+			return RhiGround.available()
+		except Exception:
+			return False
+
 	def _makeGl(self):
 		from .gpu import GpuGround
-		self._gl = GpuGround(self._buildBackdrop(), self._paneItems, self.devicePixelRatioF())
-		self._gl.setParent(self)
-		self._gl.setGeometry(self.rect())
-		self._gl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-		self._gl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-		self._gl.merge = self._merge
-		self._gl.mergeDistance = self._mergeDistance
-		self._gl.show()
+		image = self._buildBackdrop()
+		view = GpuGround(image, self._paneItems, self.devicePixelRatioF())
+		try:
+			view.setParent(self)
+			view.setGeometry(self.rect())
+			view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+			view.merge = self._merge
+			view.mergeDistance = self._mergeDistance
+			view.show()
+		except Exception:
+			view.deleteLater()
+			raise
+		self._gl = view
+		self._gpu_tier = 'opengl'
+
+	def _makeRhi(self):
+		from .rhi import RhiGround
+		image = self._buildBackdrop()
+		view = RhiGround(image, self._paneItems, self.devicePixelRatioF())
+		try:
+			view.setParent(self)
+			view.setGeometry(self.rect())
+			view.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+			view.merge = self._merge
+			view.mergeDistance = self._mergeDistance
+			view.failed.connect(self._rhiFailed, Qt.ConnectionType.QueuedConnection)
+			view.show()
+		except Exception:
+			view.deleteLater()
+			raise
+		self._gl = view
+		self._gpu_tier = 'rhi'
+
+	def _rhiFailed(self, reason):
+		if self._gpu_tier != 'rhi' or self._gl is None:
+			return
+		self._gpu_failure = reason or getattr(self._gl, 'error', '')
+		view = self._gl
+		self._gl = None
+		try:
+			view.failed.disconnect(self._rhiFailed)
+		except Exception:
+			pass
+		view.hide()
+		view.setParent(None)
+		view.deleteLater()
+		self._gpu_tier = 'cpu'
+		# A window that already holds a QRhiWidget must not also host a QOpenGLWidget: on macOS the
+		# Metal layer and a late NSOpenGLContext collide. Fall back to CPU here; choosing the OpenGL
+		# tier is still automatic when QRhiWidget is unavailable up front, or via gpu_tier='opengl'.
+		self._warnCpuMerge()
+		self.update()
+
+	@property
+	def gpu_tier(self) -> str:
+		"""The GPU tier in use: `'rhi'`, `'opengl'` or `'cpu'`."""
+		return self._gpu_tier
 
 	def _paneItems(self):
 		return self._panes
@@ -249,8 +376,7 @@ class GlassView(QWidget):
 	def _warnCpuMerge(self):
 		if self._gl is None and self._merge and not self._mergeWarned:
 			self._mergeWarned = True
-			import warnings
-			warnings.warn('GlassView merge=True has no effect on the CPU tier (no OpenGL 4.1 context); '
+			warnings.warn('GlassView merge=True has no effect on the CPU tier (no GPU tier is available); '
 			              'panes are drawn separately', RuntimeWarning, stacklevel=3)
 
 	def setOverlay(self, paint):

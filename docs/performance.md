@@ -6,7 +6,8 @@
 
 | tier | what | used when |
 |---|---|---|
-| GPU | An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). `borosilicate.gpu`. | `use_gpu=True` (the default) and a 4.1 core context can be created. |
+| GPU | A fragment shader on Qt's RHI, one pass per pane (one per group when merging). `borosilicate.rhi` (`QRhiWidget`). | `use_gpu=True` (the default), `gpu_tier='auto'` or `'rhi'`, and `QRhiWidget` can start on the platform's API. `auto` uses RHI on macOS and when `BOROSILICATE_RHI_API` is set; Windows/Linux stay on the OpenGL fallback until their RHI backends pass CI. |
+| GPU, OpenGL fallback | An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). `borosilicate.gpu` (`QOpenGLWidget`). | RHI is unavailable/unverified up front, or `gpu_tier='opengl'`, and a 4.1 core context can be created. |
 | CPU, Rust | `borosilicate_kernel`, a PyO3 extension. Rows are spread over every core and the GIL is released. | The extension is installed, and `BOROSILICATE_NATIVE` and `BOROSILICATE_RUST` are not set to off. |
 | CPU, C | `native/kernels.c`, built once with the system C compiler (`CC`, else `cc`, `clang` or `gcc`) into the user cache folder and loaded with `ctypes`. The call releases the GIL, and rows run on up to 4 threads. | No Rust extension, a C compiler is found, and `BOROSILICATE_NATIVE` is not off. |
 | CPU, numpy | The reference implementation in `model.py`. | Always. |
@@ -31,13 +32,16 @@ print(native.backend())           # 'rust', 'c' or 'numpy'
 
 | variable | effect |
 |---|---|
+| `BOROSILICATE_GPU_TIER` | `auto` (default: RHI on macOS or with `BOROSILICATE_RHI_API`, then OpenGL fallback, then CPU), `rhi`, `opengl` or `cpu`. A constructor `gpu_tier=` takes precedence. |
+| `BOROSILICATE_RHI_API` | RHI backend for the `QRhiWidget` tier: `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null`. Default is the platform's choice (Metal on macOS, Direct 3D 11 on Windows, OpenGL elsewhere). An explicit value also opts `auto` into RHI on Windows/Linux for testing. The RHI OpenGL backend needs an OpenGL 3.3+ core context. |
 | `BOROSILICATE_NATIVE=0` | Turns off every native CPU kernel, Rust and C. numpy is used. Also `false`, `off`, `no`. |
 | `BOROSILICATE_RUST=0` | Turns off only the Rust kernel. C is used if available. |
 | `CC` | The C compiler for the C kernel. |
 
-Set them before `borosilicate` is first imported, because the choice is made once.
-
-They only choose among the CPU kernels. To force the CPU tier instead of the GPU, pass `use_gpu=False` to `GlassView`.
+Set the native-kernel variables before `borosilicate` is first imported, because that choice is made once. They only
+choose among the CPU kernels. To force the CPU tier instead of a GPU tier, pass `use_gpu=False` or `gpu_tier='cpu'`
+to `GlassView`. The RHI shaders live in `src/borosilicate/shaders/`; `python tools/build_rhi_shaders.py` rebuilds the
+`.qsb` packs when `qsb` is on `PATH`.
 
 ## Building the Rust kernel
 
