@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Performance and rendering tiers - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html" class=cur>Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="performance-and-rendering-tiers">Performance and rendering tiers</h1>
+<h2 id="the-tiers">The tiers</h2>
+<p><code>GlassView</code> draws with the first of these that works.</p>
+<table>
+<thead>
+<tr>
+<th>tier</th>
+<th>what</th>
+<th>used when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPU</td>
+<td>An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). <code>borosilicate.gpu</code>.</td>
+<td><code>use_gpu=True</code> (the default) and a 4.1 core context can be created.</td>
+</tr>
+<tr>
+<td>CPU, Rust</td>
+<td><code>borosilicate_kernel</code>, a PyO3 extension. Rows are spread over every core and the GIL is released.</td>
+<td>The extension is installed, and <code>BOROSILICATE_NATIVE</code> and <code>BOROSILICATE_RUST</code> are not set to off.</td>
+</tr>
+<tr>
+<td>CPU, C</td>
+<td><code>native/kernels.c</code>, built once with the system C compiler (<code>CC</code>, else <code>cc</code>, <code>clang</code> or <code>gcc</code>) into the user cache folder and loaded with <code>ctypes</code>. The call releases the GIL, and rows run on up to 4 threads.</td>
+<td>No Rust extension, a C compiler is found, and <code>BOROSILICATE_NATIVE</code> is not off.</td>
+</tr>
+<tr>
+<td>CPU, numpy</td>
+<td>The reference implementation in <code>model.py</code>.</td>
+<td>Always.</td>
+</tr>
+</tbody>
+</table>
+<p>All CPU tiers compute the same face: the Rust and C code are ports of the numpy <code>_liquid</code> function (<code>box blur</code>, the
+Snell pull, dispersion, tint, haze, light). The tests check Rust against numpy to within 1/255 of a channel.</p>
+<p>The C kernel is built on a background thread started at import, so the first face does not wait for the compiler. Until
+it is done, the numpy path is used. On macOS the build is skipped unless the command line tools are installed
+(<code>xcode-select -p</code>), because <code>cc</code> would otherwise open an install dialog. The build uses <code>-O3</code> and no fast-math, so the
+same source gives the same pixels on every machine. The compiled library is cached under
+<code>~/.cache/borosilicate/native</code> (<code>$XDG_CACHE_HOME</code>) or <code>~/Library/Caches/borosilicate/native</code> on macOS.</p>
+<p>To see which kernel is in use:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">native</span>   <span class="c1"># same as borosilicate.native</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">native</span><span class="o">.</span><span class="n">backend</span><span class="p">())</span>           <span class="c1"># 'rust', 'c' or 'numpy'</span>
+</code></pre>
+<h2 id="environment-variables">Environment variables</h2>
+<table>
+<thead>
+<tr>
+<th>variable</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BOROSILICATE_NATIVE=0</code></td>
+<td>Turns off every native CPU kernel, Rust and C. numpy is used. Also <code>false</code>, <code>off</code>, <code>no</code>.</td>
+</tr>
+<tr>
+<td><code>BOROSILICATE_RUST=0</code></td>
+<td>Turns off only the Rust kernel. C is used if available.</td>
+</tr>
+<tr>
+<td><code>CC</code></td>
+<td>The C compiler for the C kernel.</td>
+</tr>
+</tbody>
+</table>
+<p>Set them before <code>borosilicate</code> is first imported, because the choice is made once.</p>
+<p>They only choose among the CPU kernels. To force the CPU tier instead of the GPU, pass <code>use_gpu=False</code> to <code>GlassView</code>.</p>
+<h2 id="building-the-rust-kernel">Building the Rust kernel</h2>
+<p>You need a Rust toolchain (<code>rustup</code> is enough).</p>
+<pre class="hl"><code>pip<span class="w"> </span>install<span class="w"> </span>maturin
+<span class="nb">cd</span><span class="w"> </span>rust/borosilicate_kernel
+maturin<span class="w"> </span>develop<span class="w"> </span>--release<span class="w">     </span><span class="c1"># installs into the active virtualenv</span>
+</code></pre>
+<p><code>maturin build --release</code> writes a wheel to <code>target/wheels</code>. More targets and wheels are in
+<a href="https://github.com/OWNER/borosilicate/blob/main/rust/borosilicate_kernel/README.md">the crate's README</a>.</p>
+<h2 id="guidance">Guidance</h2>
+<ul>
+<li>Use the GPU tier when you can. Dragging a pane there changes a uniform and draws once, with no face to rebuild.</li>
+<li>On the CPU tier a face is rebuilt whenever the pane's size, position, style or radius changes, or the backdrop does.
+  While dragging, that is every mouse move. If drags feel slow on the CPU tier, use smaller panes or turn <code>interactive</code> off.</li>
+<li>Cost on the CPU grows with the pane's area in device pixels, so a 2x screen costs about four times as much as 1x.</li>
+<li>The Rust and C kernels exist because the numpy face needs many passes over the pixels. Both spread the work over
+  cores. To time your own machine, run <code>borosilicate-checker --bench</code>, which prints milliseconds per face for the
+  kernel in use, and compare with <code>BOROSILICATE_NATIVE=0</code>.</li>
+<li>Merging draws a group of panes in one pass, which does less work than one pass per pane when several panes sit close
+  together.</li>
+</ul>
+<h2 id="numbers-from-the-research-notes">Numbers from the research notes</h2>
+<p><a href="glass-merge.html">glass-merge.md</a> records frame times for the GPU tier, with their context: a 1180 x 820 playground
+window on an M2 Pro (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed
+<code>grabFramebuffer</code> calls (so a readback is included, about 9 ms at one pane). With merging off the grab median was
+9.46 ms at 1 pane, 11.30 ms at 2, 16.02 ms at 5 and 16.39 ms at 10; with merging on 9.11, 9.53, 8.43 and 13.00 ms.
+<code>paintGL</code>'s own CPU submit time was 0.5 to 1.5 ms across those. These numbers are for that machine and test only; they
+are not a guarantee, and no CPU benchmarks are published here. Run the playground to see the numbers on your machine
+(its metrics widget shows frame time or face time for the engine you pick).</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

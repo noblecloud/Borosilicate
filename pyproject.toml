@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 native = ["pyobjc-framework-Cocoa"]
 test = ["pytest"]
+docs = ["markdown>=3.5", "pygments>=2.15"]
 
 [project.scripts]
 borosilicate-playground = "borosilicate.playground:main"

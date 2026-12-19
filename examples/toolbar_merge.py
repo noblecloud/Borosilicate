@@ -53,7 +53,7 @@ x0 = (W - (len(TOOLS) * D + (len(TOOLS) - 1) * GAP)) / 2 - 60
 style = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.16, 'blur': 0.01}
 for i in range(len(TOOLS)):
 	view.addPane(QRectF(x0 + i * (D + GAP), Y, D, D), style, radius=D / 2, squircle=False)
-view.addPane(QRectF(x0 + 5 * (D + GAP) + 50, Y, D, D), style, radius=D / 2, squircle=False)   # 60 px further: just outside the merge distance
+view.addPane(QRectF(x0 + 5 * (D + GAP) + 80, Y, D, D), style, radius=D / 2, squircle=False)   # a 90 px gap: outside the 80 px merge distance, stays separate
 # two more further up that does not merge, for contrast
 view.addPane(QRectF(W / 2 - 60, 300, 120, 120), style, radius=60, squircle=False)
 view.addPane(QRectF(W / 2 - 60 + 150, 330, 60, 60), style, radius=30, squircle=False)

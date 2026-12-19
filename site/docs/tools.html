@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html" class=cur>Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="tools">Tools</h1>
+<p>Borosilicate ships three tools. All of them need a display, or <code>QT_QPA_PLATFORM=offscreen</code> for <code>--shot</code> and the
+checker.</p>
+<h2 id="playground">Playground</h2>
+<p>An interactive window to drag glass panes over a detailed black-and-white grid and tune every setting live.</p>
+<pre class="hl"><code>borosilicate-playground<span class="w">                       </span><span class="c1"># the best engine available</span>
+borosilicate-playground<span class="w"> </span>--engine<span class="w"> </span>gpu<span class="w">          </span><span class="c1"># or rust | c | numpy | native</span>
+borosilicate-playground<span class="w"> </span>--shot<span class="w"> </span>out.png<span class="w">        </span><span class="c1"># render the window to a PNG and exit</span>
+python<span class="w"> </span>-m<span class="w"> </span>borosilicate.playground<span class="w">             </span><span class="c1"># the same, without the script</span>
+python<span class="w"> </span>examples/playground.py<span class="w">                 </span><span class="c1"># from a checkout without installing</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>option</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--engine {gpu,rust,c,numpy,native}</code></td>
+<td>The engine for this window. Default: the best that works (<code>gpu</code> when a GL layer can be made, else <code>rust</code>, <code>c</code>, <code>numpy</code>). <code>native</code> is only used on request.</td>
+</tr>
+<tr>
+<td><code>--state FILE</code></td>
+<td>A JSON file of panes from another window. This is how "Open in..." hands its panes over.</td>
+</tr>
+<tr>
+<td><code>--shot FILE</code></td>
+<td>Wait about 2.5 seconds, save a screenshot of the window to <code>FILE</code>, print the engine and kernel, and quit.</td>
+</tr>
+<tr>
+<td><code>--scale N</code></td>
+<td>The ground's pixel ratio, an integer. Default: the screen's.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>One engine per window.</strong> Every pane in a window is drawn by the same engine, so the window is a fair picture of that
+engine. The title and the panel label name it, and each pane has a badge.</p>
+<ul>
+<li><code>gpu</code>: the OpenGL 4.1 shader.</li>
+<li><code>rust</code>, <code>c</code>, <code>numpy</code>: the CPU face with that kernel. The engine is chosen by setting <code>BOROSILICATE_RUST=0</code>
+  (<code>c</code>) or <code>BOROSILICATE_NATIVE=0</code> (<code>numpy</code>) for that process. The window warns when it got a different kernel from the
+  one asked for, for example when Rust is not built.</li>
+<li><code>native</code>: a real macOS <code>NSGlassEffectView</code> laid over the window, for comparison. It needs macOS 26 or later and
+  PyObjC (<code>pip install -e '.[native]'</code>). Our sliders do not apply to it. It is a demo only and is untested.</li>
+</ul>
+<p>An engine that cannot run here is disabled with the reason in a tooltip. If you ask for <code>gpu</code> or <code>native</code> by name and
+it cannot run, the program exits with status 2 instead of showing another engine.</p>
+<p>The window has a slider for every glass setting, a list of edge shapes with width and height sliders (and angle for a
+chamfer), and the curve editor below. "Open in..." starts a second window with the same panes on another engine, to
+compare. The add menu offers looks: <code>thin</code>, <code>thin wide</code>, <code>thin teal</code>, <code>round</code>, <code>liquid default</code>, <code>frost</code> and
+<code>metaball</code>. The default layout has three round panes close together and turns on the merge checkbox, so the merge shows
+on launch. The panel also has <code>merge nearby panes</code> and <code>merge distance</code> (0 to 160 px). Click a pane to select it, drag
+to move it. The metrics widget shows GPU frame time or CPU face time for the engine.</p>
+<h2 id="curve-editor">Curve editor</h2>
+<p><code>borosilicate.curve_editor.CurveEditor</code>, shown in the playground. It edits a custom bevel cross-section visually.</p>
+<ul>
+<li>The plot is <code>h(x)</code>: the bevel's height from the rim (left) to the flat (right), as <code>decodeEdge</code> reads it. The faint
+  line is the Snell table that comes out of it, scaled to its peak, so you see where the light bends.</li>
+<li>Drag a point to move it. Its <code>x</code> stays between its neighbours and its height never falls.</li>
+<li>Double-click empty space to add a point. Double-click a point, or right-click it, to remove it.</li>
+<li>A named shape is shown as it is. Your first edit turns it into points.</li>
+<li>With <code>width</code> and <code>height</code> set, the shape is drawn squeezed into its place in the bevel. Points stay in the shape's own
+  0 to 1 space.</li>
+<li><strong>Copy edge</strong> puts <code>edge: [[x, h], ...]</code> on the clipboard, ready for a spec.</li>
+</ul>
+<p>The widget emits <code>changed(edge, finished)</code>: the decoded edge, and whether the drag has ended (<code>False</code> while moving, so
+a pane can rebuild cheaply).</p>
+<h2 id="checker-renderer">Checker renderer</h2>
+<p>Draws glass panes over a detailed test grid to a PNG, with no window, to judge a lens by eye or to time a face.</p>
+<pre class="hl"><code>borosilicate-checker<span class="w"> </span>--out<span class="w"> </span>/tmp/glass-checker.png<span class="w"> </span>--scale<span class="w"> </span><span class="m">2</span><span class="w"> </span>--bench
+python<span class="w"> </span>examples/checker.py<span class="w"> </span>...<span class="w">           </span><span class="c1"># from a checkout without installing</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>option</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--out FILE</code></td>
+<td>Where to write the PNG. Default <code>/tmp/glass-checker.png</code>.</td>
+</tr>
+<tr>
+<td><code>--scale N</code></td>
+<td>Pixel ratio; the grid and panes scale together. Default 2.</td>
+</tr>
+<tr>
+<td><code>--bench</code></td>
+<td>Also time five renders of one face and print milliseconds.</td>
+</tr>
+</tbody>
+</table>
+<p>It needs only numpy and Pillow, and uses the CPU tier (it does not start a <code>QApplication</code>). It writes a 1400 x 720
+picture (times the scale) with eight panes: four <code>look: thin</code> on top, and below them a wider bevel, a tinted pane and a
+frost pane. <code>BOROSILICATE_NATIVE=0</code> forces numpy.</p>
+<p>The grid is available from Python: <code>borosilicate.checker.grid(w, h, step=40, major=5, line=2)</code> returns an H x W x 3
+float array with rules, fine rules, circles, a ruler, a grey ramp, a checker patch and coordinates. <code>GlassView</code> uses it
+as its default backdrop.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

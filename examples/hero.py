@@ -1,6 +1,4 @@
-"""The README / website hero: big type and colour behind lenses of liquid glass that bend it.
-
-Uses the GPU tier (merge needs it) when an OpenGL 4.1 context exists, else the CPU tier.
+"""The website hero: one giant word behind lenses of glass that bend it (CPU tier, no merging).
 
     python examples/hero.py [--shot out.png]
 """
@@ -13,10 +11,9 @@ W, H = 1600, 900
 app = c.app('--shot' in sys.argv)
 from borosilicate import GlassView
 
-CARD = QRectF(120, 560, 640, 240)
-LENSES = [QRectF(330, 90, 330, 330), QRectF(640, 200, 220, 220), QRectF(560, 390, 110, 110),   # one merged blob over GLASS
-          QRectF(1000, 400, 260, 260)]                                                                     # a lone lens over LIQUID
-PILL = QRectF(1010, 700, 420, 84)
+CARD = QRectF(110, 575, 700, 240)
+LENSES = [QRectF(225, 110, 230, 230), QRectF(715, 130, 210, 210), QRectF(1110, 150, 180, 180)]   # straddling letter edges
+PILL = QRectF(1010, 700, 460, 84)
 
 
 def backdrop():
@@ -29,8 +26,7 @@ def backdrop():
 		p.drawLine(QPointF(x, 0), QPointF(x, H))
 	for y in range(0, H + 1, 50):
 		p.drawLine(QPointF(0, y), QPointF(W, y))
-	c.text(p, 90, 300, 'GLASS', 250, QFont.Weight.Black, '#ffffff', alpha=.96)          # type for the lenses to bend
-	c.text(p, 1580, 640, 'LIQUID', 250, QFont.Weight.Black, '#ffffff', align='r', alpha=.96)
+	c.text(p, 800, 250, 'REFRACT', 250, QFont.Weight.Black, '#ffffff', align='c', alpha=.92, tracking=26)   # type for the lenses to bend
 	p.end()
 	return img
 
@@ -38,14 +34,14 @@ def backdrop():
 def paint(p):
 	x = CARD.x() + 44
 	c.text(p, x, CARD.y() + 62, 'Borosilicate', 54, QFont.Weight.Bold)
-	c.text(p, x, CARD.y() + 116, 'Liquid glass for Qt: Snell refraction, dispersion,', 21, alpha=.88)
-	c.text(p, x, CARD.y() + 146, 'frost and metaball merging. GPU shader or CPU.', 21, alpha=.88)
+	c.text(p, x, CARD.y() + 116, 'Refractive glass panes for Qt: Snell refraction,', 21, alpha=.88)
+	c.text(p, x, CARD.y() + 146, 'dispersion, frost and merging. GPU shader or CPU.', 21, alpha=.88)
 	c.text(p, x, CARD.y() + 198, 'from borosilicate import GlassView', 18, QFont.Weight.Medium, '#9fe8ff', alpha=.95)
 	for i, name in enumerate(('play', 'heart', 'search')):
-		c.icon(p, name, PILL.x() + 80 + i * 130, PILL.center().y(), 28, '#f2ffffff')
+		c.icon(p, name, PILL.x() + 80 + i * 150, PILL.center().y(), 28, '#f2ffffff')
 
 
-view = GlassView(merge=True, merge_distance=70)
+view = GlassView(use_gpu=False)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 clear = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.05, 'blur': 0.004, 'depth': 0.30, 'dispersion': 0.8}

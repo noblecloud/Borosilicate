@@ -1,0 +1,147 @@
+{{HEAD}}
+<main>
+<section class="hero">
+<div class="wrap">
+<h1>Refractive glass panes for Qt</h1>
+<p class="lede">Borosilicate bends the picture behind a rounded pane by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; Rust, C and numpy kernels draw the same look when there is no GPU context.</p>
+<p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
+<!-- REPLACE: repository URL -->
+<a class="btn ghost" href="{{REPO}}">GitHub</a></p>
+<img class="heroimg" src="assets/hero.png" alt="Large type behind three round glass lenses that bend the letters, a dark glass card and a frosted toolbar pill" width="1600" height="900">
+<pre class="install"><code>python3 -m venv .venv
+.venv/bin/pip install -e .     # from a checkout; no PyPI release yet</code></pre>
+</div>
+</section>
+
+<section id="features" class="wrap">
+<h2>Features</h2>
+<div class="grid">
+<div class="card"><h3>GPU shader, CPU fallbacks</h3><p>An OpenGL 4.1 core fragment shader draws every pane. Without a context it falls back to Rust, then C, then numpy kernels that build the same face.</p></div>
+<div class="card"><h3>Liquid and frost</h3><p><code>liquid</code> is clear glass with a lens-like bevel; <code>frost</code> blurs, tints and adds a rim and sheen. <code>look: thin</code> gives a thin, clear bevel.</p></div>
+<div class="card"><h3>Snell refraction, dispersion</h3><p>The bevel's cross-section is turned into refraction at a glass index of 1.5, with red, green and blue bent apart.</p></div>
+<div class="card"><h3>Tint, haze, blur, rim light</h3><p>Every look is a handful of settings given as shares of the pane's short side, so it stays the same when a pane is resized.</p></div>
+<div class="card"><h3>Custom bevel edges</h3><p>Named shapes (<code>squircle</code>, <code>circle</code>, <code>chamfer</code>, <code>ogee</code>, <code>lip</code>), an exponent, or your own spline points; squeeze or scale any shape with <code>width</code> and <code>height</code>.</p></div>
+<div class="card"><h3>Pane merging <span class="tag">GPU</span></h3><p>Nearby liquid panes join into one smooth blob, and part again as you drag them. Merging works on the GPU tier only.</p></div>
+<div class="card"><h3>A widget with Qt properties</h3><p><code>GlassView</code> is a normal <code>QWidget</code> whose options are Qt properties, so stylesheets can set them with <code>qproperty-</code>.</p></div>
+<div class="card"><h3>CPU <code>render()</code></h3><p>The model is Qt-free. Build a pane's face as a numpy array and paint it with your own <code>QPainter</code>.</p></div>
+<div class="card"><h3>HiDPI</h3><p>Rectangles and radii are logical pixels; faces are built at the widget's device pixel ratio.</p></div>
+</div>
+<p class="note">The CPU tier ignores a few GPU-only settings and does not merge panes. Borosilicate is licensed GPL-3.0-or-later. See <a href="docs/performance.html">performance</a> for what each tier does.</p>
+</section>
+
+<section id="quickstart" class="wrap">
+<h2>Quick start</h2>
+<pre><code class="language-python">from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QApplication
+from borosilicate import GlassView
+
+app = QApplication([])
+view = GlassView(merge=True)          # optional: backdrop='photo.png'
+view.resize(900, 600)
+style = {'style': 'liquid', 'look': 'thin'}
+view.addPane(QRectF(40, 40, 260, 200), style, radius=40)
+view.addPane(QRectF(318, 40, 200, 200), style, radius=40)   # 18 px away: merges with the first
+view.show()
+app.exec()</code></pre>
+<p>With no backdrop, <code>GlassView</code> draws a built-in grid so you can see the refraction. Pass a path or a <code>QImage</code> to use a picture. Drag a pane with the mouse.</p>
+</section>
+
+<section id="examples" class="wrap">
+<h2>Examples</h2>
+<p>Each is a short runnable script in <code>examples/</code>; add <code>--shot out.png</code> for a 2x screenshot. Everything on the glass (text, icons) is drawn with <code>setOverlay(paint)</code>, and the backdrops are painted in code.</p>
+
+<article class="ex">
+<img src="assets/examples/media-player.png" alt="A now-playing card with album art, progress bar and round transport buttons over a sunset" loading="lazy">
+<div><h3>Media player</h3><p>A now-playing card, round transport buttons and an up-next pill, in liquid and frost glass over generated album art.</p>
+<pre><code class="language-python">view = GlassView(use_gpu=False)
+view.setBackdrop(backdrop())
+style = {'style': 'liquid', 'look': 'thin', 'tint': '#1a0b3a',
+         'tint-amount': 0.22, 'blur': 0.02}
+view.addPane(CARD, style, radius=44, name='card')
+for r in (PLAY, *SKIP):      # round buttons: radius = half the width
+    view.addPane(r, {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff',
+                     'tint-amount': 0.12}, radius=r.width() / 2, squircle=False)
+view.addPane(QRectF(330, 646, 540, 64), {'style': 'frost', 'tint': '#1a0b3a',
+             'tint-amount': .3, 'blur': .25}, radius=32)
+view.setOverlay(paint)       # text, icons, progress bar</code></pre></div>
+</article>
+
+<article class="ex flip">
+<img src="assets/examples/weather.png" alt="A weather widget with a large temperature, an hourly strip and a six-day outlook over an evening sky" loading="lazy">
+<div><h3>Weather</h3><p>Three tinted liquid cards: a big temperature, an hourly strip and a 6-day outlook over an evening sky.</p>
+<pre><code class="language-python">view = GlassView(use_gpu=False)
+view.setBackdrop(backdrop())
+dusk = {'style': 'liquid', 'look': 'thin', 'tint': '#0e1a40',
+        'tint-amount': 0.30, 'blur': 0.02}
+for r in (MAIN, HOURS, WEEK):
+    view.addPane(r, dusk, radius=40)
+view.setOverlay(paint)</code></pre></div>
+</article>
+
+<article class="ex">
+<img src="assets/examples/settings.png" alt="A frosted sidebar beside a liquid-glass preferences sheet with a slider, appearance picker and toggles" loading="lazy">
+<div><h3>Settings</h3><p>A frosted sidebar beside a liquid-glass preferences sheet. Two styles in one view.</p>
+<pre><code class="language-python">view = GlassView(use_gpu=False)
+view.addPane(SIDE, {'style': 'frost', 'tint': '#ffffff',
+                    'tint-amount': 0.25, 'blur': 0.12}, radius=36)
+view.addPane(SHEET, {'style': 'liquid', 'look': 'thin', 'tint': '#2a1f5c',
+                     'tint-amount': 0.34, 'blur': 0.03}, radius=36)
+view.setOverlay(paint)</code></pre></div>
+</article>
+
+<article class="ex flip">
+<img src="assets/examples/toolbar-merge.png" alt="Round glass buttons ten pixels apart melting into one blob, with two separate lenses above" loading="lazy">
+<div><h3>Toolbar merge <span class="tag">GPU</span></h3><p>Round buttons 10 px apart melt into one blob with <code>merge=True</code>; a pane just outside <code>merge_distance</code> stays separate. This one needs an OpenGL 4.1 context.</p>
+<pre><code class="language-python">view = GlassView(merge=True, merge_distance=80)
+style = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff',
+         'tint-amount': 0.16, 'blur': 0.01}
+for i in range(len(TOOLS)):          # D = diameter, GAP = 10
+    view.addPane(QRectF(x0 + i * (D + GAP), Y, D, D), style,
+                 radius=D / 2, squircle=False)
+view.setOverlay(paint)</code></pre></div>
+</article>
+
+<article class="ex">
+<img src="assets/examples/photo-viewer.png" alt="A landscape photo with a glass caption card, round action buttons and a thumbnail strip" loading="lazy">
+<div><h3>Photo viewer</h3><p>A landscape with a glass caption card, round action buttons and a thumbnail strip, all sharing one style.</p>
+<pre><code class="language-python">view = GlassView(use_gpu=False)
+view.setBackdrop(backdrop())
+bar = {'style': 'liquid', 'look': 'thin', 'tint': '#0a1226',
+       'tint-amount': 0.30, 'blur': 0.02}
+view.addPane(CAPTION, bar, radius=36)
+view.addPane(STRIP, bar, radius=40)
+for r in BTNS:
+    view.addPane(r, bar, radius=28, squircle=False)
+view.setOverlay(paint)</code></pre></div>
+</article>
+</section>
+
+<section id="own-painter" class="wrap">
+<h2>Paint it yourself</h2>
+<p>You do not have to use <code>GlassView</code>. The model is Qt-free, so a pane's face is an array you can paint on any surface.</p>
+<pre><code class="language-python">from borosilicate import decode, render
+from borosilicate.widgets import imageToArray, arrayToImage
+
+glass = decode({'style': 'liquid', 'look': 'thin'})
+ground = imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
+face = render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
+painter.drawImage(x, y, arrayToImage(face))</code></pre>
+</section>
+
+<section id="docs" class="wrap">
+<h2>Documentation</h2>
+<ul class="links">
+<li><a href="docs/getting-started.html">Getting started</a> install, first window, backdrops, HiDPI</li>
+<li><a href="docs/styles.html">Styles</a> every setting, tint formats</li>
+<li><a href="docs/edges.html">Edges</a> the bevel cross-section</li>
+<li><a href="docs/widgets.html">Widgets</a> <code>GlassView</code> and <code>GlassPane</code></li>
+<li><a href="docs/merging.html">Merging</a> which panes merge and how far</li>
+<li><a href="docs/performance.html">Performance</a> rendering tiers and the Rust kernel</li>
+<li><a href="docs/tools.html">Tools</a> playground, curve editor, checker</li>
+<li><a href="docs/glass-merge.html">Research: how macOS merges glass</a></li>
+</ul>
+</section>
+</main>
+{{FOOTER}}
+</body>
+</html>

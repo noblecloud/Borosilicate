@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Widgets: GlassView and GlassPane - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html" class=cur>Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="widgets-glassview-and-glasspane">Widgets: GlassView and GlassPane</h1>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassView</span><span class="p">,</span> <span class="n">GlassPane</span>
+</code></pre>
+<h2 id="glassview">GlassView</h2>
+<p><code>GlassView(QWidget)</code> draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
+the renderer.</p>
+<pre class="hl"><code><span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span> <span class="n">interactive</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>argument</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>backdrop</code></td>
+<td>A <code>QImage</code>, a path (<code>str</code> or <code>Path</code>) or <code>None</code>. <code>None</code> uses the built-in grid. A null image or an unreadable path raises <code>ValueError</code>; another type raises <code>TypeError</code>.</td>
+</tr>
+<tr>
+<td><code>parent</code></td>
+<td>The parent widget.</td>
+</tr>
+<tr>
+<td><code>use_gpu</code></td>
+<td>Try the OpenGL 4.1 core tier. If no context can be made, the CPU tier is used. <code>False</code> forces CPU.</td>
+</tr>
+<tr>
+<td><code>merge</code></td>
+<td>Merge nearby liquid panes (GPU only). See <a href="merging.html">merging</a>.</td>
+</tr>
+<tr>
+<td><code>merge_distance</code></td>
+<td>The merge distance in logical pixels.</td>
+</tr>
+<tr>
+<td><code>interactive</code></td>
+<td>Allow dragging panes with the left mouse button.</td>
+</tr>
+</tbody>
+</table>
+<p>The keyword arguments are keyword-only. Note the constructor spells it <code>merge_distance</code>, while the Qt property is
+<code>mergeDistance</code>.</p>
+<p><code>GlassView</code> has a minimum size of 64 x 64 and an expanding size policy.</p>
+<h3 id="methods">Methods</h3>
+<table>
+<thead>
+<tr>
+<th>method</th>
+<th>what it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>addPane(rect, style='liquid', radius=40.0, squircle=True, name='')</code></td>
+<td>Adds a pane on top of the others and returns the <code>GlassPane</code>. <code>rect</code> is a <code>QRectF</code> in logical pixels.</td>
+</tr>
+<tr>
+<td><code>removePane(pane)</code></td>
+<td>Removes a pane. Raises <code>ValueError</code> if it is not in the view.</td>
+</tr>
+<tr>
+<td><code>clearPanes()</code></td>
+<td>Removes all panes.</td>
+</tr>
+<tr>
+<td><code>setBackdrop(source)</code></td>
+<td>Sets the backdrop from a <code>QImage</code> or a path.</td>
+</tr>
+<tr>
+<td><code>panes</code> (property)</td>
+<td>A copy of the list of panes, bottom first.</td>
+</tr>
+<tr>
+<td><code>gpu_active</code> (property)</td>
+<td><code>True</code> when the GPU tier is drawing.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="qt-properties">Qt properties</h3>
+<p>These are declared with <code>Property</code>, so Qt and QSS can set them.</p>
+<table>
+<thead>
+<tr>
+<th>property</th>
+<th>type</th>
+<th>default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>merge</code></td>
+<td><code>bool</code></td>
+<td><code>False</code></td>
+</tr>
+<tr>
+<td><code>mergeDistance</code></td>
+<td><code>float</code></td>
+<td><code>80.0</code></td>
+</tr>
+<tr>
+<td><code>interactive</code></td>
+<td><code>bool</code></td>
+<td><code>True</code></td>
+</tr>
+</tbody>
+</table>
+<pre class="hl"><code><span class="n">view</span><span class="o">.</span><span class="n">merge</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="n">view</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'mergeDistance'</span><span class="p">,</span> <span class="mf">100.0</span><span class="p">)</span>
+</code></pre>
+<p>In a stylesheet, using <code>qproperty-</code>:</p>
+<pre class="hl"><code><span class="nt">GlassView</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">qproperty-merge</span><span class="p">:</span><span class="w"> </span><span class="n">true</span><span class="p">;</span>
+<span class="w">    </span><span class="n">qproperty-mergeDistance</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">;</span>
+<span class="w">    </span><span class="n">qproperty-interactive</span><span class="p">:</span><span class="w"> </span><span class="n">false</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre>
+<p>A stylesheet that applies to the class sets these when the style is polished, so the widget must be created after the
+sheet is set on the application or an ancestor.</p>
+<h3 id="signals">Signals</h3>
+<p><code>paneMoved(object)</code> is emitted while the user drags a pane, with the <code>GlassPane</code> as its argument. It fires on every
+mouse move, not once at the end.</p>
+<pre class="hl"><code><span class="n">view</span><span class="o">.</span><span class="n">paneMoved</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="k">lambda</span> <span class="n">pane</span><span class="p">:</span> <span class="nb">print</span><span class="p">(</span><span class="n">pane</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">pane</span><span class="o">.</span><span class="n">rect</span><span class="p">))</span>
+</code></pre>
+<h3 id="coordinates-and-interaction">Coordinates and interaction</h3>
+<ul>
+<li>Pane rectangles, radii and the merge distance are in logical (device-independent) pixels, with the origin at the top
+  left of the view.</li>
+<li>The backdrop is stretched to the view's size times its device pixel ratio.</li>
+<li>Panes are stacked in the order they were added. A click picks the topmost pane under the cursor.</li>
+<li>With <code>interactive</code> on, press and drag with the left button moves a pane. The pane keeps its offset from the cursor.
+  Panes can be dragged outside the view. Nothing clips or snaps them.</li>
+<li>A press on empty space and every other button go to the normal <code>QWidget</code> handlers.</li>
+<li>When the GPU is active, a transparent child widget (a <code>QOpenGLWidget</code>) fills the view and draws everything. It is
+  transparent to the mouse, so the view receives the events.</li>
+</ul>
+<h3 id="using-the-cpu-model-on-your-own-painter">Using the CPU model on your own painter</h3>
+<p>You do not have to use <code>GlassView</code>. The model is Qt-free, so you can build a pane's face as an array and paint it
+yourself:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">decode</span><span class="p">,</span> <span class="n">render</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.widgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">imageToArray</span><span class="p">,</span> <span class="n">arrayToImage</span>
+
+<span class="n">glass</span> <span class="o">=</span> <span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
+<span class="n">ground</span> <span class="o">=</span> <span class="n">imageToArray</span><span class="p">(</span><span class="n">backdrop_qimage</span><span class="p">)</span>            <span class="c1"># H x W x 3 float32, 0..1</span>
+<span class="n">face</span> <span class="o">=</span> <span class="n">render</span><span class="p">(</span><span class="n">ground</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">h</span><span class="p">,</span> <span class="n">radius</span><span class="p">,</span> <span class="n">glass</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>   <span class="c1"># H x W x 4 float32, straight RGBA</span>
+<span class="n">painter</span><span class="o">.</span><span class="n">drawImage</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">arrayToImage</span><span class="p">(</span><span class="n">face</span><span class="p">))</span>
+</code></pre>
+<p><code>render(ground, x, y, w, h, radius, glass, squircle=False)</code> takes pixel units. The face is <code>h</code> by <code>w</code> and sits at
+<code>(x, y)</code> on <code>ground</code>. The rim is mirrored where the pane is near the edge of the ground. The result is straight (not
+premultiplied) RGBA, with the pane's rounded shape in the alpha channel. The ground should be the size of what you
+draw into, in device pixels, and <code>radius</code> is in the same pixels.</p>
+<p><code>render</code> is a CPU call and a large pane can take tens of milliseconds, so cache the face and rebuild it only when the
+size, position, style or the ground changes (<code>Glass.key()</code> is a hashable summary of the style). It uses the Rust, C or
+numpy kernel, see <a href="performance.html">performance</a>. The GPU-only keys have no effect here.</p>
+<h3 id="gpu-context">GPU context</h3>
+<p><code>borosilicate.gpu.useCoreProfile()</code> sets the default surface format to OpenGL 4.1 core. Call it before creating the
+<code>QApplication</code> if your app has other <code>QOpenGLWidget</code>s, or on macOS in general, where a 4.1 core context must be asked
+for up front. The GPU widget asks for 4.1 core on its own format too.</p>
+<h2 id="glasspane">GlassPane</h2>
+<p><code>GlassPane(rect, style='liquid', radius=40.0, squircle=True, name='')</code> is one pane. <code>GlassView.addPane</code> creates it for
+you, and you rarely need to build one yourself.</p>
+<table>
+<thead>
+<tr>
+<th>attribute</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rect</code></td>
+<td><code>QRectF</code>, logical pixels. Moved in place when the pane is dragged.</td>
+</tr>
+<tr>
+<td><code>style</code></td>
+<td>The decoded <code>Glass</code>. <code>style</code> may be a spec or a <code>Glass</code>; a spec that decodes to <code>None</code> (<code>'off'</code>, <code>None</code>...) raises <code>ValueError</code>.</td>
+</tr>
+<tr>
+<td><code>radius</code></td>
+<td>Corner radius in logical pixels, a float. Clamped to half the short side when drawn.</td>
+</tr>
+<tr>
+<td><code>squircle</code></td>
+<td><code>True</code> for continuous-curvature corners, <code>False</code> for circular arcs.</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>A string you can use to tell panes apart.</td>
+</tr>
+</tbody>
+</table>
+<p><code>pane.geometry()</code> returns a copy of <code>rect</code>.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

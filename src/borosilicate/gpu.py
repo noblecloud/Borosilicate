@@ -69,6 +69,26 @@ void main() {
 }
 """
 
+# The bevel height, as model._geometry builds it: clip(-sdf / depth) smoothed by three box passes of radius
+# max(1.5, 0.22 depth) (int-truncated), which is a Gaussian of sigma sqrt(r (r + 1)). Without the smoothing the height
+# has a kink where the bevel meets the flat middle and at the rim, and the Snell bend folds the ground along it into
+# hard lines and colour fringes.
+BEVEL = """
+float bevelHeight(float d, float depth) {
+    float r = max(1.0, floor(max(1.5, depth * 0.22)));
+    float sigma = sqrt(r * (r + 1.0));
+    float acc = 0.0;
+    float wsum = 0.0;
+    for (int i = -4; i <= 4; i++) {
+        float z = float(i) * 0.6;
+        float w = exp(-0.5 * z * z);
+        acc += w * clamp(-(d + sigma * z) / depth, 0.0, 1.0);
+        wsum += w;
+    }
+    return acc / wsum;
+}
+"""
+
 GLASS = """#version 410 core
 uniform sampler2D uGround;
 uniform vec2 uView;        // framebuffer size, device px (the ground fills it)
@@ -99,6 +119,7 @@ vec3 groundAt(vec2 s, float lod) {
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
+//@bevel
 
 // Snell through the bevel (glass.snellProfile, per card: glass.edgeTable): landing offset in bevel widths at x (0 rim .. 1 flat).
 float snell(float x) {
@@ -134,7 +155,7 @@ void main() {
     vec2 grad = vec2(boxDistance(f + vec2(e, 0.0), half_, turn, uShape.y) - boxDistance(f - vec2(e, 0.0), half_, turn, uShape.y),
                      boxDistance(f + vec2(0.0, e), half_, turn, uShape.y) - boxDistance(f - vec2(0.0, e), half_, turn, uShape.y));
     vec2 o = grad / max(length(grad), 1e-6);           // the way out through the rim
-    float x = smoothstep(0.0, 1.0, clamp(-d0 / depth, 0.0, 1.0)) * 0.15 + clamp(-d0 / depth, 0.0, 1.0) * 0.85;
+    float x = bevelHeight(d0, depth);
     vec2 q = abs(f) - half_ + turn;
     float into = smoothstep(0.0, 0.5 * turn, min(q.x, q.y));
 
@@ -145,8 +166,11 @@ void main() {
     float dispersion = uSplit.x;
     // blur: the base amount, plus `blur-rim` more toward the rim (the soft sample is then mixed in there too)
     float rimW = exp(min(sdfN, 0.0) / max(1.0, uExtra.y * shortSide));
-    float blurW = max(1.0, uSplit.w * shortSide + uExtra.x * 0.05 * shortSide * rimW);
-    float softLod = max(0.0, log2(blurW) - 1.0);
+    // the CPU's soft picture is three box passes of radius max(1, blur * short / 2): a Gaussian of sigma sqrt(r (r + 1)),
+    // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
+    float boxR = max(1.0, floor(uSplit.w * shortSide * 0.5));
+    float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
+    float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
@@ -224,6 +248,7 @@ vec3 groundAt(vec2 s, float lod) {
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
+//@bevel
 
 // model.py's frost: the ground blurred (a box of radius blur * short side), mixed with the tint, a little more
 // contrast, then a bright line hugging the rim that is strongest at the top. The blur is a 3x3 gaussian of taps over a
@@ -304,6 +329,7 @@ vec3 groundAt(vec2 s, float lod) {
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
+//@bevel
 
 float smin(float a, float b, float k) {
     if (k <= 0.0) return min(a, b);
@@ -346,9 +372,34 @@ float snell(float x) {
 
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
-    vec2 half_ = uCard.zw * 0.5;
-    vec2 f = px - uCard.xy - half_;
     float shortSide = uShort;
+    // Position relative to the pane it belongs to, not to the group's bounding box: zoom, dispersion and the key light
+    // are all scaled about a pane's own centre (as in GLASS and the CPU tier). Measured from the box's centre, a pane
+    // far from it shifted each colour by a different amount and the card fringed along the line where the nearest
+    // member changes. The centre is a soft-min over the members (weights from the sharp fields), so it moves smoothly
+    // across a neck, and is exactly the pane's own centre for a lone pane.
+    float dm[8];
+    float dmin = 1e9;
+    for (int i = 0; i < 8; i++) {
+        if (i >= uCount) break;
+        dm[i] = memberField(px, i, 0);
+        dmin = min(dmin, dm[i]);
+    }
+    vec2 cen = vec2(0.0);
+    vec2 size = vec2(0.0);
+    float wsum = 0.0;
+    float tau = max(1.0, 0.3 * shortSide);
+    for (int i = 0; i < 8; i++) {
+        if (i >= uCount) break;
+        float w = exp(-(dm[i] - dmin) / tau);
+        cen += w * (uRects[i].xy + uRects[i].zw * 0.5);
+        size += w * uRects[i].zw;
+        wsum += w;
+    }
+    cen /= wsum;
+    size /= wsum;
+    vec2 half_ = size * 0.5;
+    vec2 f = px - cen;
     float sdf = groupField(px, 0);
     float cover = clamp(0.5 - sdf, 0.0, 1.0);
     if (cover <= 0.0) discard;
@@ -364,7 +415,7 @@ void main() {
     vec2 grad = vec2(groupField(px + vec2(1.0, 0.0), 1) - groupField(px - vec2(1.0, 0.0), 1),
                      groupField(px + vec2(0.0, 1.0), 1) - groupField(px - vec2(0.0, 1.0), 1));
     vec2 o = grad / max(length(grad), 1e-6);
-    float x = smoothstep(0.0, 1.0, clamp(-d0 / depth, 0.0, 1.0)) * 0.15 + clamp(-d0 / depth, 0.0, 1.0) * 0.85;
+    float x = bevelHeight(d0, depth);
     float into = 0.0;
     for (int i = 0; i < 8; i++) {
         if (i >= uCount) break;
@@ -382,15 +433,18 @@ void main() {
     float zoom = max(0.25, uLens.z);
     float dispersion = uSplit.x;
     float rimW = exp(min(sdfN, 0.0) / max(1.0, uExtra.y * shortSide));
-    float blurW = max(1.0, uSplit.w * shortSide + uExtra.x * 0.05 * shortSide * rimW);
-    float softLod = max(0.0, log2(blurW) - 1.0);
+    // the CPU's soft picture is three box passes of radius max(1, blur * short / 2): a Gaussian of sigma sqrt(r (r + 1)),
+    // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
+    float boxR = max(1.0, floor(uSplit.w * shortSide * 0.5));
+    float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
+    float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
         float k = 1.0 - float(c);
         float zk = zoom * (1.0 + 0.03 * uSplit.y * dispersion * k * (1.0 - into));
         float reach = pull * (1.0 + 0.08 * dispersion * k * (1.0 - into));
-        vec2 s = uCard.xy + half_ + f / zk - o * reach;
+        vec2 s = cen + f / zk - o * reach;
         vec3 v = mix(groundAt(s, 0.0), blur13(s, 0.5 * blurW, softLod), softMix);
         v = vibrant(v, uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
@@ -400,7 +454,7 @@ void main() {
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
     shown = mix(shown, uTint.rgb, uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     vec2 light = normalize(uLook.zw);
-    float side = dot(f, light) / (0.5 * length(uCard.zw));
+    float side = dot(f, light) / (0.5 * length(size));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
     if (uExtra.w > 0.0) {
         float out_ = 0.03 * shortSide + 3.0;
@@ -408,7 +462,7 @@ void main() {
         shown = mix(shown, vibrant(beyond, uExtra.z), clamp(uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
     if (uLook.x > 0.0) {
-        float top = clamp(0.5 - f.y / uCard.w, 0.0, 1.0);
+        float top = clamp(0.5 - f.y / size.y, 0.0, 1.0);
         shown = mix(shown, vec3(0.62), uLook.x * (0.16 * x * x + 0.10 * top * x));
     }
     if (uLook.y > 0.0) {
@@ -551,14 +605,41 @@ class GpuGround(QOpenGLWidget):
 			self.texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
 			self.scene = self.copy = None
 			self.ok = True
+			self.context().aboutToBeDestroyed.connect(self._release)  # the context is current again then, so textures can go
+			import atexit, weakref
+			ref = weakref.ref(self)
+			# a script that exits without closing the view never emits aboutToBeDestroyed before the textures are collected
+			atexit.register(lambda: ref() is not None and ref()._release())
 		except Exception as error:  # a missing GL is a message on the card, not a crash
 			self.error = str(error)
+
+	def _release(self):
+		"""Free every GL object while the widget's context is current (QOpenGLTexture.destroy needs one)."""
+		if not self.faces and getattr(self, 'texture', None) is None:
+			return
+		try:
+			if self.context() is None:
+				return
+		except RuntimeError:  # the C++ widget is already gone
+			return
+		self.makeCurrent()
+		try:
+			for _key, texture in list(self.faces.values()):
+				texture.destroy()
+			self.faces = {}
+			texture = getattr(self, 'texture', None)
+			if texture is not None:
+				texture.destroy()
+				self.texture = None
+			self.scene = self.copy = None
+		finally:
+			self.doneCurrent()
 
 	def _program(self, source):
 		program = QOpenGLShaderProgram(self)
 		if not program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, VERTEX):
 			raise RuntimeError(program.log())
-		if not program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, source.replace('//@blur13', BLUR13)):
+		if not program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, source.replace('//@blur13', BLUR13).replace('//@bevel', BEVEL)):
 			raise RuntimeError(program.log())
 		if not program.link():
 			raise RuntimeError(program.log())

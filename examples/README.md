@@ -11,7 +11,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 | `settings.py` | A frosted sidebar beside a liquid-glass preferences sheet (slider, appearance picker, toggles). |
 | `toolbar_merge.py` | Round liquid buttons 10 px apart that melt into one blob with `merge=True` (GPU tier; drag them apart). |
 | `photo_viewer.py` | A landscape with a glass caption card, round action buttons and a thumbnail strip. |
-| `hero.py` | The website hero: giant type bent by merged glass lenses (GPU tier for merging). |
+| `hero.py` | The website hero: giant type bent by glass lenses (CPU tier). |
 | `playground.py`, `checker.py` | The developer playground and the checker-grid renderer. |
 
 ```sh

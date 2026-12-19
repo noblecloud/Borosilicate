@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edges: the bevel cross-section - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html" class=cur>Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="edges-the-bevel-cross-section">Edges: the bevel cross-section</h1>
+<p>A liquid pane has a bevel running round its rim. The <strong>edge</strong> is the shape of that bevel seen in cross-section: how
+high the glass stands at each distance from the rim. It decides how the picture behind the pane is bent. The <code>edge</code>
+key of a <a href="styles.html">glass spec</a> sets it. Frost has no bevel, so <code>edge</code> does nothing there.</p>
+<p>In the code and in this page, <code>x</code> runs from 0 at the rim to 1 where the bevel ends and the flat middle starts, and
+<code>h(x)</code> is the height, from 0 at the rim to 1 on the flat. Both are in bevel widths, and the bevel's width is <code>depth</code>
+(a share of the pane's short side).</p>
+<h2 id="ways-to-write-an-edge">Ways to write an edge</h2>
+<p><code>borosilicate.decodeEdge(value)</code> turns any of these into a hashable form and raises <code>ValueError</code> for a bad one.</p>
+<h3 id="a-name">A name</h3>
+<p><code>EDGES</code> lists the names. Case and surrounding spaces are ignored.</p>
+<table>
+<thead>
+<tr>
+<th>name</th>
+<th>shape</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>squircle</code></td>
+<td>The default. Steep at the rim, then an even roll onto the flat. Exponent 4.</td>
+</tr>
+<tr>
+<td><code>soft</code></td>
+<td>A gentler squircle. Exponent 3.</td>
+</tr>
+<tr>
+<td><code>circle</code></td>
+<td>A quarter circle. Exponent 2.</td>
+</tr>
+<tr>
+<td><code>chamfer</code></td>
+<td>A straight ramp, then flat. 35% of the bevel at 45 degrees (<code>CHAMFER_WIDTH</code>, <code>CHAMFER_ANGLE</code>).</td>
+</tr>
+<tr>
+<td><code>ogee</code></td>
+<td>An S: lies flat at the rim, steepens, flattens again (smoothstep).</td>
+</tr>
+<tr>
+<td><code>lip</code></td>
+<td>A quick step at the rim, then a long shallow ramp. Points <code>(0, 0) (0.12, 0.45) (0.4, 0.62) (1, 1)</code>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="an-exponent">An exponent</h3>
+<p>A number <code>n</code> of 1 or more gives the superellipse <code>h(x) = (1 - (1 - x)^n)^(1/n)</code>. 4 is the squircle, 2 a circle, 1 a
+straight ramp. Larger numbers give a steeper rim and a longer flat. Below 1, or not a finite number, raises
+<code>ValueError</code>.</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="mi">3</span><span class="p">}</span>        <span class="c1"># the same shape as 'soft'</span>
+<span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="mi">6</span><span class="p">}</span>        <span class="c1"># a steeper rim</span>
+</code></pre>
+<h3 id="custom-points">Custom points</h3>
+<p>A list of <code>[x, h]</code> pairs, each between 0 and 1, joined by a monotone cubic (PCHIP, as in <code>borosilicate.pchip</code>) through
+<code>(0, 0)</code> and <code>(1, 1)</code>, which are always added.</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="p">[[</span><span class="mf">0.1</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.4</span><span class="p">,</span> <span class="mf">0.8</span><span class="p">]]}</span>
+</code></pre>
+<p>Rules: <code>x</code> values must differ, heights must not fall as <code>x</code> rises, and there must be at least one point. Points are
+sorted for you. Points at <code>x = 0</code> or <code>x = 1</code> are replaced by the fixed ends. PCHIP never overshoots, so the curve
+stays between your points' heights. The <a href="tools.html">curve editor</a> edits these visually.</p>
+<h3 id="width-and-height-on-any-shape">Width and height on any shape</h3>
+<p>Give a mapping to squeeze a shape into the first part of the bevel and change its height:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="p">{</span><span class="s1">'shape'</span><span class="p">:</span> <span class="s1">'circle'</span><span class="p">,</span> <span class="s1">'width'</span><span class="p">:</span> <span class="mf">0.6</span><span class="p">,</span> <span class="s1">'height'</span><span class="p">:</span> <span class="mf">1.5</span><span class="p">}}</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>key</th>
+<th>meaning</th>
+<th>range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>shape</code></td>
+<td>A name, an exponent, <code>chamfer</code> or <code>custom</code>.</td>
+<td>required, unless <code>points</code> is given</td>
+</tr>
+<tr>
+<td><code>points</code></td>
+<td><code>[[x, h], ...]</code> for <code>shape: custom</code>. Giving <code>points</code> alone also works.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>width</code></td>
+<td>The share of the bevel the shape covers. After it the glass is flat. Default 1.</td>
+<td>above 0, at most 1</td>
+</tr>
+<tr>
+<td><code>height</code></td>
+<td>The height at the end of the shape, in bevel widths. Default 1.</td>
+<td>above 0, at most 10</td>
+</tr>
+</tbody>
+</table>
+<p>The shape is drawn in its own unit box and then scaled: <code>h(x) = height * s(x / width)</code> for <code>x &lt; width</code>, and <code>height</code>
+(flat) after. Width 1 and height 1 is the plain shape, and decodes to it unchanged. Unknown keys raise <code>ValueError</code>,
+and <code>points</code> with a named shape other than <code>custom</code> raises it too.</p>
+<h3 id="chamfer">Chamfer</h3>
+<p>A chamfer is a ramp of a given angle across the first <code>width</code> of the bevel, then flat at its top.</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="p">{</span><span class="s1">'shape'</span><span class="p">:</span> <span class="s1">'chamfer'</span><span class="p">,</span> <span class="s1">'width'</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">,</span> <span class="s1">'angle'</span><span class="p">:</span> <span class="mi">30</span><span class="p">}}</span>       <span class="c1"># ramp over half the bevel, 30 degrees</span>
+<span class="p">{</span><span class="s1">'edge'</span><span class="p">:</span> <span class="p">{</span><span class="s1">'shape'</span><span class="p">:</span> <span class="s1">'chamfer'</span><span class="p">,</span> <span class="s1">'width'</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">,</span> <span class="s1">'height'</span><span class="p">:</span> <span class="mf">0.4</span><span class="p">}}</span>      <span class="c1"># the same, set by its height instead</span>
+</code></pre>
+<ul>
+<li><code>width</code>: 0 to 1, default 0.35.</li>
+<li><code>angle</code>: degrees from the flat, above 0 and under 90, default 45. Heights are in bevel widths like <code>x</code>, so the slope
+  is <code>tan(angle)</code> and the top is <code>width * tan(angle)</code>. That is under 1 for a shallow or short ramp and over 1 for a
+  steep long one.</li>
+<li><code>height</code> replaces <code>angle</code>: <code>angle = atan2(height, width)</code>. Giving both raises <code>ValueError</code>.</li>
+</ul>
+<h2 id="how-the-edge-becomes-refraction">How the edge becomes refraction</h2>
+<p>For each pane the edge goes through <code>snellProfile</code>. A ray travelling straight down through the bevel meets the surface
+at an angle <code>a = atan(h'(x))</code> to the normal, where <code>h'</code> is the slope. It enters glass of index 1.5 and bends to
+<code>b = asin(sin(a) / 1.5)</code>. It then runs through the glass under that point, which is <code>0.3 + h(x)</code> bevel widths thick
+(<code>SNELL_BASE</code> is the slab under the bevel), and leaves <code>tan(a - b)</code> of that thickness to the side, toward the middle.
+The result is the table of <strong>landing offsets</strong>, in bevel widths, at 257 steps from the rim to the flat
+(<code>SNELL_LUT</code>). It is large where the surface is steep (the rim) and zero on the flat.</p>
+<p>When a face is drawn, each pixel inside the bevel reads its offset from this table, multiplies it by <code>bend * depth</code>,
+and samples the backdrop that far in from where it is, along the way in from the rim. Red, green and blue each get a
+slightly different reach (<code>dispersion</code>).</p>
+<p>So the edge is the whole of the lens: a steeper, taller rim pulls the picture harder at the very edge, and a gentle
+bevel spreads a small bend over a wide band. Nothing is fitted; the refraction follows from the shape and the index.</p>
+<p>The functions are public:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">edgeTable</span><span class="p">,</span> <span class="n">edgeHeight</span><span class="p">,</span> <span class="n">decodeEdge</span>
+
+<span class="n">table</span> <span class="o">=</span> <span class="n">edgeTable</span><span class="p">(</span><span class="s1">'circle'</span><span class="p">)</span>              <span class="c1"># 257 floats, read only, cached per edge</span>
+<span class="n">h</span> <span class="o">=</span> <span class="n">edgeHeight</span><span class="p">(</span><span class="s1">'squircle'</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mf">0.5</span><span class="p">,</span> <span class="mi">1</span><span class="p">])</span>  <span class="c1"># the height at x</span>
+<span class="n">decodeEdge</span><span class="p">({</span><span class="s1">'shape'</span><span class="p">:</span> <span class="s1">'chamfer'</span><span class="p">,</span> <span class="s1">'width'</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">,</span> <span class="s1">'angle'</span><span class="p">:</span> <span class="mi">30</span><span class="p">})</span>   <span class="c1"># ('chamfer', 0.5, 30.0)</span>
+</code></pre>
+<p>The CPU kernels read the table from their parameters. The GPU tier uploads it as a uniform array. Both draw the same
+edge.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

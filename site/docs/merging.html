@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merging panes - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html" class=cur>Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="merging-panes">Merging panes</h1>
+<p>When two glass panes are close, you can have them melt into one shape, with a neck that thins and breaks as they move
+apart. Borosilicate calls this <strong>merging</strong>.</p>
+<pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">merge</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mf">80.0</span><span class="p">)</span>
+<span class="c1"># or later:</span>
+<span class="n">view</span><span class="o">.</span><span class="n">merge</span> <span class="o">=</span> <span class="kc">True</span>
+<span class="n">view</span><span class="o">.</span><span class="n">mergeDistance</span> <span class="o">=</span> <span class="mf">64.0</span>
+</code></pre>
+<p>Merging is <strong>off by default</strong> and works on the <strong>GPU tier only</strong>. With <code>use_gpu=False</code>, or when no OpenGL 4.1 core
+context could be made, <code>merge</code> is accepted and does nothing.</p>
+<h2 id="which-panes-merge">Which panes merge</h2>
+<p>Panes merge when all of these hold:</p>
+<ul>
+<li>They are <code>liquid</code> panes. Frost panes never merge.</li>
+<li>They have the same style: the whole <code>Glass</code> (<code>Glass.key()</code>: tint, lens, bevel, edge and the rest), not just the style
+  name. Radius and <code>squircle</code> may differ per pane.</li>
+<li>They are next to each other in stacking order. A pane of another style between them breaks the run, so the
+  stacking order is kept.</li>
+<li>Both gaps between their rectangles, horizontal and vertical, are under <code>mergeDistance</code> (in logical pixels). Panes
+  that touch or overlap count as a gap of 0.</li>
+</ul>
+<p>Panes linked this way, directly or through others, form a group. A group is drawn in one pass: the shape is a smooth
+union of the member rounded rectangles, and the bevel, refraction, dispersion and rim light follow the merged outline.
+A pane with no neighbour is drawn as before and is unchanged by turning merging on.</p>
+<p>A group has up to <strong>8 panes per pass</strong>. A larger group is split into chunks of eight in stacking order, with a
+<code>RuntimeWarning</code>, and the join between chunks can show a seam.</p>
+<h2 id="mergedistance"><code>mergeDistance</code></h2>
+<p><code>mergeDistance</code> is the distance, in logical pixels, under which two panes are linked and across which the shape is
+smoothed. The default is 80. Larger values merge from further away and make a thicker neck. 0 turns merging off in
+effect (no gap is under 0).</p>
+<p>A pair with gap <code>g</code> is joined with a smoothing width <code>k = min(M, M^2 / (2 (M - g)))</code>, where <code>M</code> is <code>mergeDistance</code>.
+Panes with a gap under <code>M / 2</code> always have a bridge. Between <code>M / 2</code> and <code>M</code> the width is capped, and at <code>M</code> it drops
+to 0, so the outline can pop as a pane crosses that distance. There is no fade or hysteresis yet.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. The
+  smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.</li>
+<li>Frost panes and CPU faces never merge.</li>
+<li>Each group still copies the whole viewport once to refract it.</li>
+</ul>
+<h2 id="more">More</h2>
+<p><a href="glass-merge.html">glass-merge.md</a> has the research: how macOS merges glass panes, what was measured, and the design and
+frame times of this implementation.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glass styles - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html" class=cur>Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="glass-styles">Glass styles</h1>
+<p>A glass style says how one pane looks: its tint, blur, bevel and light. You give it to <code>GlassView.addPane</code>, <code>GlassPane</code>
+or <code>borosilicate.decode</code> as a <strong>spec</strong>: a string, a dict, or a ready-made <code>Glass</code>.</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">decode</span>
+
+<span class="n">decode</span><span class="p">(</span><span class="s1">'liquid'</span><span class="p">)</span>                                    <span class="c1"># a string: just the style</span>
+<span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>         <span class="c1"># a dict</span>
+<span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#2a8cb0'</span><span class="p">,</span> <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">,</span> <span class="s1">'depth'</span><span class="p">:</span> <span class="mf">0.2</span><span class="p">})</span>
+</code></pre>
+<p><code>decode</code> returns a frozen <code>Glass</code> dataclass, or <code>None</code> for <code>None</code>, <code>False</code>, <code>0</code>, <code>''</code>, <code>'off'</code>, <code>'none'</code> or <code>'false'</code>
+(<code>addPane</code> raises <code>ValueError</code> for those). <code>True</code> gives the default <code>Glass()</code> (a frost pane). Anything that is not a
+string or a dict raises <code>ValueError</code>. Keys the decoder does not know are ignored without a warning.</p>
+<p>Spec keys use dashes (<code>tint-amount</code>). <code>Glass</code> fields use camelCase (<code>tintAmount</code>). To change one field of a decoded
+style, use <code>dataclasses.replace</code>:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">replace</span>
+<span class="n">thin</span> <span class="o">=</span> <span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
+<span class="n">wide</span> <span class="o">=</span> <span class="n">replace</span><span class="p">(</span><span class="n">thin</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mf">0.25</span><span class="p">)</span>
+</code></pre>
+<p>All sizes are shares of the pane's <strong>short side</strong>, so a style looks the same on any pane size and on any screen.</p>
+<h2 id="the-two-styles">The two styles</h2>
+<p><strong><code>liquid</code></strong> is clear glass with a lens edge. A bevel runs round the rim. A ray going straight down through the bevel
+is bent by Snell's law (glass index 1.5), so the rim shows the picture from further inside the pane, squeezed. Red,
+green and blue are bent by different amounts (dispersion), the colour is boosted, and a thin lit rim and a hairline
+edge are added. The flat middle shows the backdrop only a little blurred, and slightly magnified.</p>
+<p><strong><code>frost</code></strong> blurs the backdrop, mixes in the tint, raises the contrast a little and adds a bright line along the rim,
+strongest at the top. It has no bevel, so the lens settings and <code>edge</code> do nothing for it.</p>
+<p>The default style when a dict has no <code>style</code> key is <code>frost</code>.</p>
+<h2 id="look-thin"><code>look: thin</code></h2>
+<p><code>{'style': 'liquid', 'look': 'thin'}</code> is a preset for liquid glass: refraction through a thin bevel (a twelfth of the
+short side), clear, with a light tint. It sets these fields, and any key you also write wins over it:</p>
+<table>
+<thead>
+<tr>
+<th>field</th>
+<th>value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>depth</code></td>
+<td>0.12</td>
+</tr>
+<tr>
+<td><code>bend</code></td>
+<td>1.0</td>
+</tr>
+<tr>
+<td><code>dispersion</code></td>
+<td>0.5</td>
+</tr>
+<tr>
+<td><code>tintAmount</code></td>
+<td>0.08</td>
+</tr>
+<tr>
+<td><code>haze</code></td>
+<td>0.12</td>
+</tr>
+<tr>
+<td><code>blur</code></td>
+<td>0.003</td>
+</tr>
+<tr>
+<td><code>shine</code></td>
+<td>0.8</td>
+</tr>
+</tbody>
+</table>
+<p><code>look</code> is read for <code>liquid</code> only, and <code>thin</code> is the only value. The constants are <code>borosilicate.THIN</code> and
+<code>borosilicate.LIQUID</code>.</p>
+<p>Plain <code>liquid</code> starts from <code>LIQUID</code>: <code>tint</code> white, <code>tint-amount</code> 0.22, <code>blur</code> 0.003, <code>haze</code> 0.5, and the field defaults
+below.</p>
+<h2 id="spec-keys-and-glass-fields">Spec keys and <code>Glass</code> fields</h2>
+<p>Defaults in the table are those of the <code>Glass</code> dataclass. A <code>liquid</code> spec also starts from <code>LIQUID</code> (or <code>THIN</code>), as
+noted in the last column.</p>
+<table>
+<thead>
+<tr>
+<th>spec key</th>
+<th>field</th>
+<th>type</th>
+<th>default</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>style</code></td>
+<td><code>style</code></td>
+<td><code>'frost'</code> or <code>'liquid'</code></td>
+<td><code>'frost'</code></td>
+<td>Which style. Case is ignored. Anything else raises <code>ValueError</code>.</td>
+</tr>
+<tr>
+<td><code>look</code></td>
+<td></td>
+<td><code>'thin'</code></td>
+<td>none</td>
+<td>Preset, liquid only. See above.</td>
+</tr>
+<tr>
+<td><code>tint</code></td>
+<td><code>tint</code></td>
+<td>colour</td>
+<td><code>(0.04, 0.07, 0.13)</code>; liquid: white</td>
+<td>The colour the pane is stained with. See colour formats below.</td>
+</tr>
+<tr>
+<td><code>tint-amount</code></td>
+<td><code>tintAmount</code></td>
+<td>float</td>
+<td>0.20; liquid: 0.22</td>
+<td>0 is clear, 1 is solid tint. In liquid the stain is a little lighter toward the flat middle.</td>
+</tr>
+<tr>
+<td><code>blur</code></td>
+<td><code>blur</code></td>
+<td>float</td>
+<td>0.045; liquid: 0.003</td>
+<td>Blur radius as a share of the short side. For liquid it softens the flat middle only.</td>
+</tr>
+<tr>
+<td><code>refraction</code></td>
+<td><code>refraction</code></td>
+<td>float</td>
+<td>0.20</td>
+<td>Old knob, liquid only: how far the rim pushes the picture inward, as a share of the short side. <code>decode</code> turns it into <code>bend = refraction / depth</code> when you do not give <code>bend</code>. Prefer <code>bend</code>.</td>
+</tr>
+<tr>
+<td><code>shine</code></td>
+<td><code>shine</code></td>
+<td>float</td>
+<td>1.0</td>
+<td>Strength of the rim light and sheen. 0 turns it off.</td>
+</tr>
+<tr>
+<td><code>depth</code></td>
+<td><code>depth</code></td>
+<td>float</td>
+<td>0.35; thin: 0.12</td>
+<td>Liquid: width of the bevel, a share of the short side. Wider means more of the pane bends. At least 2 px.</td>
+</tr>
+<tr>
+<td><code>bend</code></td>
+<td><code>bend</code></td>
+<td>float</td>
+<td>1.0</td>
+<td>Liquid: how hard the rim pulls the picture, 0 to 1. Values above 1 are used as 1.</td>
+</tr>
+<tr>
+<td><code>dispersion</code></td>
+<td><code>dispersion</code></td>
+<td>float</td>
+<td>0.6; thin: 0.5</td>
+<td>Liquid: how far red is bent compared with blue. 0 is no colour split.</td>
+</tr>
+<tr>
+<td><code>middle-dispersion</code></td>
+<td><code>middleDispersion</code></td>
+<td>float</td>
+<td>1.0</td>
+<td>Liquid: the colour split across the flat middle (each colour is magnified a little differently). 0 is none, 2 is twice the default.</td>
+</tr>
+<tr>
+<td><code>saturate</code></td>
+<td><code>saturate</code></td>
+<td>float</td>
+<td>1.5</td>
+<td>Liquid: colour boost of what shows through. 1 is none.</td>
+</tr>
+<tr>
+<td><code>zoom</code></td>
+<td><code>zoom</code></td>
+<td>float</td>
+<td>1.06</td>
+<td>Liquid: magnification of the whole pane. Values below 0.25 are used as 0.25.</td>
+</tr>
+<tr>
+<td><code>haze</code></td>
+<td><code>haze</code></td>
+<td>float</td>
+<td>0.0; liquid: 0.5; thin: 0.12</td>
+<td>Liquid: a grey milky veil over the middle and toward the top. The bevel stays clear.</td>
+</tr>
+<tr>
+<td><code>edge</code></td>
+<td><code>edge</code></td>
+<td>edge</td>
+<td><code>'squircle'</code></td>
+<td>Liquid: the bevel's cross-section. See <a href="edges.html">edges</a>.</td>
+</tr>
+<tr>
+<td><code>blur-rim</code></td>
+<td><code>blurRim</code></td>
+<td>float</td>
+<td>0.0</td>
+<td><strong>GPU only.</strong> Extra blur toward the rim. 0 is none; 1 is about 5% of the short side more at the rim.</td>
+</tr>
+<tr>
+<td><code>blur-falloff</code></td>
+<td><code>blurFalloff</code></td>
+<td>float</td>
+<td>0.15</td>
+<td><strong>GPU only.</strong> How far in from the rim the extra blur and the fill rim reach, a share of the short side.</td>
+</tr>
+<tr>
+<td><code>fill</code></td>
+<td><code>fill</code></td>
+<td>float</td>
+<td>0.35</td>
+<td><strong>GPU only, liquid.</strong> A softer, wider rim in <code>color</code> on the sides away from the light, as a share of the key rim's strength. 0 is off.</td>
+</tr>
+<tr>
+<td><code>vibrancy</code></td>
+<td><code>vibrancy</code></td>
+<td>float</td>
+<td>0.0</td>
+<td><strong>GPU only.</strong> 0 to 1. Splits the backdrop into luma and chroma: richer colour at the same brightness.</td>
+</tr>
+<tr>
+<td><code>edge-bleed</code></td>
+<td><code>edgeBleed</code></td>
+<td>float</td>
+<td>0.0</td>
+<td><strong>GPU only, liquid.</strong> 0 to 1. Colour of the backdrop just outside the pane bleeds into the rim.</td>
+</tr>
+<tr>
+<td><code>rain</code></td>
+<td><code>rain</code></td>
+<td><code>None</code>, <code>'auto'</code>, 0..1</td>
+<td><code>None</code></td>
+<td>Accepted and stored, but <strong>not drawn by Borosilicate</strong> (see below).</td>
+</tr>
+</tbody>
+</table>
+<p>Every numeric key must be a number that is zero or more; a negative value raises <code>ValueError</code>. A non-number raises
+whatever <code>float()</code> raises. <code>blur-rim</code> and <code>blur-falloff</code> also act on frost on the GPU. <code>vibrancy</code> also acts on frost.</p>
+<p>Two fields have no spec key. Set them with <code>dataclasses.replace</code> on a decoded <code>Glass</code>:</p>
+<table>
+<thead>
+<tr>
+<th>field</th>
+<th>type</th>
+<th>default</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>light</code></td>
+<td><code>(x, y)</code></td>
+<td><code>(-0.672, -0.740)</code></td>
+<td>The screen direction toward the light (y down). The rim facing it shines most; there is a weaker echo on the opposite side. It is normalised when used.</td>
+</tr>
+<tr>
+<td><code>color</code></td>
+<td><code>(r, g, b)</code> 0..1</td>
+<td><code>(1, 1, 1)</code></td>
+<td>The colour of the light: the rim shines in it, and the haze and the fill rim lean to it.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="which-keys-each-tier-reads">Which keys each tier reads</h3>
+<ul>
+<li>CPU frost: <code>tint</code>, <code>tint-amount</code>, <code>blur</code>, <code>shine</code>.</li>
+<li>CPU liquid: everything above except the GPU-only keys and <code>refraction</code> (which only feeds <code>bend</code> in <code>decode</code>).</li>
+<li>GPU liquid: everything except <code>refraction</code> and <code>rain</code>.</li>
+<li>GPU frost: <code>tint</code>, <code>tint-amount</code>, <code>blur</code>, <code>shine</code>, <code>blur-rim</code>, <code>blur-falloff</code>, <code>vibrancy</code>.</li>
+</ul>
+<p>The CPU tier ignores GPU-only keys and its output is the same with or without them.</p>
+<h3 id="the-rain-key">The <code>rain</code> key</h3>
+<p><code>rain</code> came from the application this library was split out of, where a layer drew drops on the pane. That layer is not
+part of this repository. <code>decode</code> accepts <code>True</code>, <code>'auto'</code> or a number from 0 to 1 (anything else outside that raises
+<code>ValueError</code>) and stores it in <code>Glass.rain</code>, but no tier draws it, and it is not part of the face (it does not change
+<code>Glass.key()</code> or equality).</p>
+<h2 id="colour-formats-for-tint">Colour formats for <code>tint</code></h2>
+<ul>
+<li>A hex string, with or without <code>#</code>: <code>'#2a8cb0'</code>, <code>'2a8cb0'</code>. The short forms <code>'#abc'</code> and <code>'#abcd'</code> double each digit.
+  A fourth channel (alpha) is read but dropped, so use <code>tint-amount</code> for strength.</li>
+<li>A sequence of three numbers (extra entries are dropped). If the largest is 1 or less they are 0..1 floats, for
+  example <code>(0.18, 0.55, 0.66)</code>. If any is above 1 all three are read as 0..255 integers, for example <code>(46, 140, 168)</code>.
+  Note that <code>(1, 1, 1)</code> is white, and <code>(1, 0, 0)</code> is red, not near black.</li>
+</ul>
+<p>Colour names such as <code>'teal'</code> are not accepted. A bad string raises <code>ValueError</code> from <code>int()</code>.</p>
+<h2 id="examples">Examples</h2>
+<p>A clear pane with a coloured stain and a wide bevel:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#2a8cb0'</span><span class="p">,</span> <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">,</span> <span class="s1">'depth'</span><span class="p">:</span> <span class="mf">0.2</span><span class="p">}</span>
+</code></pre>
+<p>Strong colour fringes:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">,</span> <span class="s1">'dispersion'</span><span class="p">:</span> <span class="mf">1.2</span><span class="p">,</span> <span class="s1">'middle-dispersion'</span><span class="p">:</span> <span class="mf">3.0</span><span class="p">}</span>
+</code></pre>
+<p>A milky pane that refracts less:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'depth'</span><span class="p">:</span> <span class="mf">0.25</span><span class="p">,</span> <span class="s1">'bend'</span><span class="p">:</span> <span class="mf">0.6</span><span class="p">,</span> <span class="s1">'haze'</span><span class="p">:</span> <span class="mf">0.8</span><span class="p">}</span>
+</code></pre>
+<p>A chamfered edge (see <a href="edges.html">edges</a>):</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">,</span> <span class="s1">'edge'</span><span class="p">:</span> <span class="p">{</span><span class="s1">'shape'</span><span class="p">:</span> <span class="s1">'chamfer'</span><span class="p">,</span> <span class="s1">'width'</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">,</span> <span class="s1">'angle'</span><span class="p">:</span> <span class="mi">30</span><span class="p">}}</span>
+</code></pre>
+<p>Frost, darker and softer:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'frost'</span><span class="p">,</span> <span class="s1">'blur'</span><span class="p">:</span> <span class="mf">0.08</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#101820'</span><span class="p">,</span> <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.45</span><span class="p">}</span>
+</code></pre>
+<p>GPU only: more blur at the rim, richer colour, colour bleeding in from outside:</p>
+<pre class="hl"><code><span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">,</span> <span class="s1">'blur-rim'</span><span class="p">:</span> <span class="mf">0.6</span><span class="p">,</span> <span class="s1">'vibrancy'</span><span class="p">:</span> <span class="mf">0.4</span><span class="p">,</span> <span class="s1">'edge-bleed'</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">}</span>
+</code></pre>
+<p>A different light, from the lower right and warm:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">replace</span>
+<span class="n">glass</span> <span class="o">=</span> <span class="n">replace</span><span class="p">(</span><span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">}),</span> <span class="n">light</span><span class="o">=</span><span class="p">(</span><span class="mf">0.7</span><span class="p">,</span> <span class="mf">0.7</span><span class="p">),</span> <span class="n">color</span><span class="o">=</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.9</span><span class="p">,</span> <span class="mf">0.75</span><span class="p">))</span>
+</code></pre>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<!-- REPLACE: repository URL -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html" class=cur>Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a></aside>
+<main class="prose">
+<h1 id="getting-started">Getting started</h1>
+<h2 id="install">Install</h2>
+<p>Python 3.10 or newer. Borosilicate needs PySide6 6.8+, numpy and Pillow, which <code>pip</code> installs for you.</p>
+<pre class="hl"><code>python3<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv
+.venv/bin/pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.<span class="w">          </span><span class="c1"># from a checkout</span>
+</code></pre>
+<p>Optional parts:</p>
+<ul>
+<li><code>pip install -e '.[native]'</code> adds PyObjC for the playground's macOS <code>native</code> engine. It is not needed for the library.</li>
+<li>The Rust CPU kernel, see <a href="performance.html">performance</a>.</li>
+<li>scipy is used if present for one blur; a numpy fallback is used without it.</li>
+</ul>
+<h2 id="a-first-window">A first window</h2>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtCore</span><span class="w"> </span><span class="kn">import</span> <span class="n">QRectF</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassView</span>
+
+<span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
+<span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">()</span>
+<span class="n">view</span><span class="o">.</span><span class="n">resize</span><span class="p">(</span><span class="mi">900</span><span class="p">,</span> <span class="mi">600</span><span class="p">)</span>
+<span class="n">view</span><span class="o">.</span><span class="n">addPane</span><span class="p">(</span><span class="n">QRectF</span><span class="p">(</span><span class="mi">60</span><span class="p">,</span> <span class="mi">60</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">220</span><span class="p">),</span> <span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">},</span> <span class="n">radius</span><span class="o">=</span><span class="mi">40</span><span class="p">)</span>
+<span class="n">view</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+<span class="n">app</span><span class="o">.</span><span class="n">exec</span><span class="p">()</span>
+</code></pre>
+<p><code>GlassView</code> is a normal <code>QWidget</code>. Put it in a layout or make it your window. With no backdrop it draws a built-in
+grid of lines, which makes the bending at the pane's rim easy to see. Drag a pane with the left mouse button.</p>
+<h2 id="adding-panes">Adding panes</h2>
+<pre class="hl"><code><span class="n">pane</span> <span class="o">=</span> <span class="n">view</span><span class="o">.</span><span class="n">addPane</span><span class="p">(</span><span class="n">QRectF</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">h</span><span class="p">),</span> <span class="n">style</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mf">40.0</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s1">''</span><span class="p">)</span>
+</code></pre>
+<ul>
+<li>The rectangle is in logical widget pixels (the same units as the rest of Qt), relative to the top left of the view.</li>
+<li><code>style</code> is a spec (see <a href="styles.html">styles</a>): <code>'liquid'</code>, <code>'frost'</code>, a dict such as <code>{'style': 'liquid', 'look': 'thin'}</code>
+  or a <code>Glass</code> object.</li>
+<li><code>radius</code> is the corner radius in logical pixels. It is clamped to half the pane's short side.</li>
+<li><code>squircle=True</code> uses continuous-curvature corners. <code>False</code> uses plain circular arcs.</li>
+<li>Panes are stacked in the order you add them, later ones on top.</li>
+</ul>
+<p>To change a pane, remove it with <code>view.removePane(pane)</code> and add a new one. <code>view.clearPanes()</code> removes all of them.
+(<code>GlassView</code> has no public call that repaints after you edit a pane's attributes in place.)</p>
+<h2 id="choosing-a-backdrop">Choosing a backdrop</h2>
+<pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="s1">'photo.jpg'</span><span class="p">)</span>       <span class="c1"># a path</span>
+<span class="n">view</span><span class="o">.</span><span class="n">setBackdrop</span><span class="p">(</span><span class="n">QImage</span><span class="p">(</span><span class="s1">'photo.jpg'</span><span class="p">))</span>        <span class="c1"># or a QImage, later</span>
+</code></pre>
+<p>The picture is stretched to the widget's size in device pixels (the aspect ratio is not kept), and is rebuilt on every
+resize. A path that cannot be read raises <code>ValueError</code>. If you want the picture cropped rather than stretched, crop it
+before you pass it in.</p>
+<p>The glass only refracts this one picture. It does not see other widgets, so draw everything you want refracted into
+the backdrop image. To use it as a layer over live content, render that content to a <code>QImage</code> and call <code>setBackdrop</code>
+when it changes.</p>
+<h2 id="gpu-or-cpu">GPU or CPU</h2>
+<p>By default <code>GlassView</code> tries the GPU: it creates a <code>QOpenGLWidget</code> with an OpenGL 4.1 core context and draws every pane
+as a shader pass. If no such context can be created (no GPU, an old driver, a headless box), it falls back to the CPU
+tier, which builds each pane's face with numpy, C or Rust and draws it as an image.</p>
+<pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>      <span class="c1"># force the CPU tier</span>
+<span class="n">view</span><span class="o">.</span><span class="n">gpu_active</span>                      <span class="c1"># True when the GPU draws it</span>
+</code></pre>
+<p>Differences you will notice:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>GPU</th>
+<th>CPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dragging</td>
+<td>per-pixel, no rebuild</td>
+<td>a face is rebuilt for each new position</td>
+</tr>
+<tr>
+<td>Panes refract panes below them</td>
+<td>yes</td>
+<td>no, only the backdrop</td>
+</tr>
+<tr>
+<td>Merging</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>blur-rim</code>, <code>blur-falloff</code>, <code>fill</code>, <code>vibrancy</code>, <code>edge-bleed</code></td>
+<td>yes</td>
+<td>ignored</td>
+</tr>
+</tbody>
+</table>
+<p>On macOS ask for a 4.1 core context before the <code>QApplication</code> exists, or you may get a legacy context. If your own app
+creates other <code>QOpenGLWidget</code>s, call this first:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.gpu</span><span class="w"> </span><span class="kn">import</span> <span class="n">useCoreProfile</span>
+<span class="n">useCoreProfile</span><span class="p">()</span>
+<span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
+</code></pre>
+<h2 id="hidpi">HiDPI</h2>
+<p>Pane rectangles and radii are in logical pixels. <code>GlassView</code> reads <code>devicePixelRatioF()</code> and builds the backdrop and the
+faces at that many device pixels per logical pixel, so a bevel looks the same on a 1x and a 2x screen. The look is
+defined in shares of the pane's short side (<code>depth</code>, <code>blur</code> and so on), so it also stays the same when a pane is
+resized.</p>
+<p>On a 2x screen a CPU face has four times the pixels, so it costs about four times as much to rebuild.</p>
+<h2 id="next">Next</h2>
+<ul>
+<li><a href="styles.html">Styles</a> for every setting.</li>
+<li><a href="edges.html">Edges</a> for the bevel shape.</li>
+<li><a href="widgets.html">Widgets</a> for the API.</li>
+<li><a href="https://github.com/OWNER/borosilicate/blob/main/examples/README.md">Examples</a>.</li>
+</ul>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
+<a href="https://github.com/OWNER/borosilicate">GitHub</a></p>
+<p class="small">Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

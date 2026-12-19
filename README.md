@@ -69,6 +69,12 @@ app.exec()
 With no backdrop, `GlassView` draws a built-in grid so you can see the refraction. Pass a path or a `QImage` to use a
 picture.
 
+## Website
+
+The project website (features, examples, the docs as HTML) lives in [`site/`](site/) and is deployed to GitHub Pages by
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml). `python tools/build_site.py` (needs `pip install -e '.[docs]'`)
+regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index.src.html`.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
