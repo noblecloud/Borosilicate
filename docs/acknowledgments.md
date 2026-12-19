@@ -23,5 +23,5 @@ Borosilicate builds on other people's work and on a few good ideas we learned fr
 
 ## Origin
 
-Borosilicate began as the glass work in [LevityDash](https://github.com/noblecloud/LevityDash), a desktop weather
-dashboard, and was split out so it can be installed and used on its own.
+Borosilicate began as the glass work in [LevityDash](https://github.com/noblecloud/LevityDash), a dashboard, and was
+split out so it can be installed and used on its own.
