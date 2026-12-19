@@ -1,0 +1,398 @@
+"""The QRhiWidget GPU tier: shader packs, std140 packing, tier selection, and GPU parity when a window can be made.
+
+The offscreen Qt platform has no QRhiWidget support, so the parity tests skip there; the shader and
+packing tests run everywhere.
+"""
+import struct
+import types
+
+import numpy as np
+import pytest
+
+pytest.importorskip('PySide6')
+
+from PySide6.QtCore import QRectF  # noqa: E402
+from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from borosilicate import GlassPane, GlassView, model, rhi  # noqa: E402
+from borosilicate.widgets import imageToArray  # noqa: E402
+
+STYLE = {'style': 'liquid', 'look': 'thin'}
+FROST = {'style': 'frost', 'tint': (.2, .7, .8), 'tint-amount': .3}
+W, H = 480, 360
+
+
+@pytest.fixture(scope='module')
+def app():
+	return QApplication.instance() or QApplication([])
+
+
+class _Card:
+	"""The slice of a glass card the RHI packer reads (GlassPane has the same surface)."""
+
+	def __init__(self, rect=QRectF(10, 20, 100, 80), style=STYLE, radius=20.0, squircle=True):
+		self.rect = QRectF(rect)
+		self.style = model.decode(style)
+		self.radius = float(radius)
+		self.squircle = bool(squircle)
+		self.gl = None
+
+	def geometry(self):
+		return QRectF(self.rect)
+
+
+# --- shaders and layouts (no display needed) ---------------------------------------------------------------
+
+
+def test_shader_packs_are_portable():
+	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
+	         'image.frag.qsb']
+	for name in files:
+		path = rhi.SHADER_DIR / name
+		assert path.is_file(), name
+		shader = rhi.QShader.fromSerialized(path.read_bytes())
+		assert shader.isValid(), name
+		want = (rhi.QShader.Stage.VertexStage if name.endswith('.vert.qsb')
+		        else rhi.QShader.Stage.FragmentStage)
+		assert shader.stage() == want, name
+		sources = {key.source().name for key in shader.availableShaders()}
+		assert {'SpirvShader', 'GlslShader', 'HlslShader', 'MslShader'} <= sources, (name, sources)
+	# GLSL covers core desktop OpenGL 3.3 and 4.1; SPIR-V covers Vulkan.
+	versions = {
+		key.sourceVersion().version() for key in shader.availableShaders()
+		if key.source().name == 'GlslShader'
+	}
+	assert {330, 410} <= versions, versions
+
+
+def test_uniform_layout_matches_qsb_reflection():
+	assert rhi.UNIFORM_BLOCK_SIZE == 5568
+	assert rhi.UNIFORM_OFFSETS == {
+		'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
+		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFlip': 160,
+		'uShort': 164, 'uCount': 168, 'uSquircle': 172, 'uSnell': 176, 'uK': 4288,
+		'uRects': 5312, 'uRadii': 5440,
+	}
+	# std140 pads scalar array elements to 16 bytes; 257 Snell entries end at uK, 64 K entries at uRects.
+	assert rhi.UNIFORM_OFFSETS['uSnell'] + 257 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uK']
+	assert rhi.UNIFORM_OFFSETS['uK'] + 64 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uRects']
+	assert rhi.UNIFORM_OFFSETS['uRadii'] + 8 * 16 == rhi.UNIFORM_BLOCK_SIZE
+
+
+def _vec4(buf, offset):
+	return struct.unpack_from('<4f', buf, offset)
+
+
+def test_pack_glass_frost_ground_and_image():
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	card = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	rhi.pack_glass(buf, 0, card, 2.0, W, H, 1.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uView']) == pytest.approx((W, H, 1.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((20.0, 40.0, 200.0, 160.0))
+	radius, squircle, _, _ = _vec4(buf, rhi.UNIFORM_OFFSETS['uShape'])
+	assert radius == pytest.approx(40.0) and squircle == pytest.approx(1.0)
+	s = card.style
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens']) == pytest.approx((s.depth, s.bend, s.zoom, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uSplit']) == pytest.approx((s.dispersion, s.middleDispersion, s.saturate, s.blur))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uTint']) == pytest.approx((*s.tint, s.tintAmount))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFill']) == pytest.approx((*s.color, s.fill))
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 0.0
+	table = np.asarray(model.edgeTable(s.edge), dtype=np.float32).reshape(-1)
+	snell = rhi.UNIFORM_OFFSETS['uSnell']
+	assert struct.unpack_from('<f', buf, snell)[0] == pytest.approx(float(table[0]))
+	assert struct.unpack_from('<f', buf, snell + rhi.SCALAR_ARRAY_STRIDE)[0] == pytest.approx(float(table[1]))
+	assert struct.unpack_from('<f', buf, snell + 256 * rhi.SCALAR_ARRAY_STRIDE)[0] == pytest.approx(float(table[256]))
+
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	frost = _Card(QRectF(5, 6, 50, 40), FROST, radius=12, squircle=False)
+	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((10.0, 12.0, 100.0, 80.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFrost']) == pytest.approx((frost.style.blur, frost.style.shine, 0.0, 0.0))
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 1.0
+
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_image(buf, 0, 4.0, 8.0, 16.0, 32.0, W, H, 0.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uView']) == pytest.approx((W, H, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((4.0, 8.0, 16.0, 32.0))
+
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_ground(buf, 0, W, H, 0.0, 1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uView']) == pytest.approx((W, H, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+
+
+def test_pack_group():
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	card = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	rects = [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)]
+	group = {'members': [card, card], 'rects': rects, 'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((20.0, 40.0, 360.0, 160.0))
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uShort'])[0] == pytest.approx(120.0)
+	assert struct.unpack_from('<i', buf, rhi.UNIFORM_OFFSETS['uCount'])[0] == 2
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uSquircle'])[0] == 1.0
+	k_off = rhi.UNIFORM_OFFSETS['uK']
+	assert struct.unpack_from('<f', buf, k_off + (0 * 8 + 1) * rhi.SCALAR_ARRAY_STRIDE)[0] == 12.0
+	assert struct.unpack_from('<f', buf, k_off + (1 * 8 + 0) * rhi.SCALAR_ARRAY_STRIDE)[0] == 12.0
+	rects_off = rhi.UNIFORM_OFFSETS['uRects']
+	assert _vec4(buf, rects_off) == pytest.approx(rects[0])
+	assert _vec4(buf, rects_off + 16) == pytest.approx(rects[1])
+	radii_off = rhi.UNIFORM_OFFSETS['uRadii']
+	sharp, turn, sq, _ = _vec4(buf, radii_off)
+	assert sharp == pytest.approx(50.0) and turn == pytest.approx(40.0) and sq == pytest.approx(1.0)
+
+
+# --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------
+
+
+def test_gpu_tier_normalisation(app, monkeypatch):
+	for raw, want in [(None, 'auto'), ('', 'auto'), ('AUTO', 'auto'), ('rhi', 'rhi'), ('gl', 'opengl'),
+	                  ('opengl', 'opengl'), ('off', 'cpu'), ('cpu', 'cpu')]:
+		assert GlassView._normaliseTier(raw) == want
+	with pytest.raises(ValueError):
+		GlassView._normaliseTier('bogus')
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	assert GlassView(gpu_tier='cpu').gpu_tier == 'cpu'
+	assert GlassView(use_gpu=False).gpu_tier == 'cpu'
+	monkeypatch.setenv('BOROSILICATE_GPU_TIER', 'cpu')
+	assert GlassView().gpu_tier == 'cpu'
+	# use_gpu=False wins over an explicit GPU tier or environment value
+	monkeypatch.setenv('BOROSILICATE_GPU_TIER', 'rhi')
+	assert GlassView(use_gpu=False).gpu_tier == 'cpu'
+	monkeypatch.setenv('BOROSILICATE_GPU_TIER', 'nonsense')
+	with pytest.raises(ValueError):
+		GlassView()
+
+
+def test_gpu_tier_selection_order_and_fallback(app, monkeypatch):
+	calls = []
+
+	def fake_rhi(self):
+		calls.append('rhi')
+		self._gl = 'rhi-widget'
+
+	def fake_gl(self):
+		calls.append('gl')
+		self._gl = 'gl-widget'
+
+	def boom(self):
+		calls.append('rhi-fail')
+		raise RuntimeError('no RHI here')
+
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	monkeypatch.setattr(GlassView, '_makeRhi', fake_rhi)
+	monkeypatch.setattr(GlassView, '_makeGl', fake_gl)
+	monkeypatch.setattr(GlassView, '_rhiUsable', staticmethod(lambda: True))
+	monkeypatch.setattr(GlassView, '_glUsable', staticmethod(lambda: True))
+	view = GlassView()
+	assert view.gpu_tier == 'rhi' and view.gpu_active and calls == ['rhi']
+	view.deleteLater()
+
+	calls.clear()
+	view = GlassView(gpu_tier='opengl')
+	assert view.gpu_tier == 'opengl' and calls == ['gl']
+	view.deleteLater()
+
+	# automatic order: RHI, then OpenGL, then CPU
+	calls.clear()
+	monkeypatch.setattr(GlassView, '_rhiUsable', staticmethod(lambda: False))
+	view = GlassView()
+	assert view.gpu_tier == 'opengl' and calls == ['gl']
+	view.deleteLater()
+
+	calls.clear()
+	monkeypatch.setattr(GlassView, '_glUsable', staticmethod(lambda: False))
+	view = GlassView()
+	assert view.gpu_tier == 'cpu' and calls == [] and not view.gpu_active
+	view.deleteLater()
+
+	# a failed RHI start falls back to OpenGL under auto, but a forced rhi stays CPU
+	calls.clear()
+	monkeypatch.setattr(GlassView, '_rhiUsable', staticmethod(lambda: True))
+	monkeypatch.setattr(GlassView, '_glUsable', staticmethod(lambda: True))
+	monkeypatch.setattr(GlassView, '_makeRhi', boom)
+	view = GlassView()
+	assert view.gpu_tier == 'opengl' and calls == ['rhi-fail', 'gl'] and view._gpu_failure == 'no RHI here'
+	view.deleteLater()
+
+	calls.clear()
+	view = GlassView(gpu_tier='rhi')
+	assert view.gpu_tier == 'cpu' and calls == ['rhi-fail'] and not view.gpu_active
+	view.deleteLater()
+
+
+def test_rhi_api_name_validation(app):
+	monkeypatch = pytest.MonkeyPatch()
+	try:
+		for name in ('metal', 'vulkan', 'opengl', 'd3d11', 'd3d12', 'null'):
+			assert name in rhi.RHI_API_NAMES
+		with pytest.raises(ValueError, match='unknown RHI API'):
+			rhi.RhiGround(QImage(1, 1, QImage.Format.Format_RGBA8888), [], 1.0, api='bogus')
+	finally:
+		monkeypatch.undo()
+
+
+def test_offscreen_has_no_rhi_widget(app):
+	if app.platformName().lower() != 'offscreen':
+		pytest.skip('not the offscreen platform')
+	assert rhi.RhiGround.available() is False
+	view = GlassView()
+	assert view.gpu_tier == 'cpu' and not view.gpu_active
+
+
+# --- real GPU tests (skipped on the offscreen platform) ------------------------------------------------------
+
+
+def _need_rhi(app):
+	if not rhi.RhiGround.available():
+		pytest.skip('QRhiWidget is not supported on this platform')
+
+
+def _need_gl():
+	if not GlassView._glUsable():
+		pytest.skip('no OpenGL 4.1 core context here')
+
+
+def _panes(view, panes):
+	for rect, style, radius, squircle in panes:
+		view.addPane(rect, style, radius=radius, squircle=squircle)
+
+
+def _render(app, panes, gpu, *, tier=None, merge=False):
+	view = GlassView(use_gpu=gpu, merge=merge if gpu else False, merge_distance=80, gpu_tier=tier)
+	view.resize(W, H)
+	_panes(view, panes)
+	view.show()
+	for _ in range(4):
+		app.processEvents()
+	image = view.grabImage()
+	used = view.gpu_tier
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+	return imageToArray(image) * 255.0, used
+
+
+def test_rhi_selected_automatically_and_resizes(app, monkeypatch):
+	_need_rhi(app)
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	monkeypatch.delenv('BOROSILICATE_RHI_API', raising=False)
+	view = GlassView()
+	view.resize(320, 240)
+	view.addPane(QRectF(30, 20, 160, 120), STYLE, radius=30)
+	view.show()
+	for _ in range(4):
+		app.processEvents()
+	assert view.gpu_tier == 'rhi' and view.gpu_active
+	assert view._gl.ok and view._gl.error == ''
+	first = view.grabImage()
+	assert (first.width(), first.height()) == (320, 240)
+	view.resize(400, 300)
+	for _ in range(6):
+		app.processEvents()
+	assert view._gl.ok and view.gpu_tier == 'rhi'
+	second = view.grabImage()
+	assert (second.width(), second.height()) == (400, 300)
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+
+
+def test_rhi_frost_and_stacked_parity_with_cpu(app):
+	_need_rhi(app)
+	cases = [
+		[(QRectF(60, 50, 240, 160), FROST, 40, True)],
+		[(QRectF(50, 40, 220, 170), STYLE, 40, True),
+		 (QRectF(150, 110, 210, 150), FROST, 30, False)],
+	]
+	for panes in cases:
+		cpu, _ = _render(app, panes, gpu=False)
+		got, tier = _render(app, panes, gpu=True, tier='rhi')
+		assert tier == 'rhi'
+		diff = float(np.abs(cpu - got).mean())
+		assert diff < 4.0, f'RHI/CPU mean difference {diff:.2f}/255'
+
+
+def test_rhi_and_opengl_tiers_agree(app):
+	_need_rhi(app)
+	_need_gl()
+	panes = [(QRectF(50, 40, 220, 170), STYLE, 40, True),
+	         (QRectF(160, 120, 190, 140), FROST, 30, False)]
+	got_rhi, tier_rhi = _render(app, panes, gpu=True, tier='rhi')
+	assert tier_rhi == 'rhi'
+	got_gl, tier_gl = _render(app, panes, gpu=True, tier='opengl')
+	assert tier_gl == 'opengl'
+	diff = float(np.abs(got_rhi - got_gl).mean())
+	assert diff < 4.0, f'RHI/OpenGL mean difference {diff:.2f}/255'
+
+
+def test_opengl_fallback_when_rhi_unavailable(app, monkeypatch):
+	_need_gl()
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	monkeypatch.setattr(rhi.RhiGround, 'available', staticmethod(lambda: False))
+	view = GlassView()
+	view.resize(300, 220)
+	view.addPane(QRectF(40, 30, 150, 120), STYLE, radius=25)
+	view.show()
+	for _ in range(4):
+		app.processEvents()
+	assert view.gpu_tier == 'opengl' and view.gpu_active
+	image = view.grabImage()
+	assert (image.width(), image.height()) == (300, 220)
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+
+
+def test_auto_fallback_to_cpu_after_rhi_start_failure(app, monkeypatch):
+	_need_rhi(app)
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+
+	def boom(self, size):
+		raise RuntimeError('simulated RHI failure')
+
+	monkeypatch.setattr(rhi.RhiGround, '_buildRhi', boom)
+	view = GlassView()
+	view.resize(300, 220)
+	view.addPane(QRectF(40, 30, 150, 120), STYLE, radius=25)
+	view.show()
+	for _ in range(10):
+		app.processEvents()
+	# A window cannot mix QRhiWidget and QOpenGLWidget: runtime RHI failure falls back to CPU.
+	assert view.gpu_tier == 'cpu' and not view.gpu_active
+	assert 'simulated RHI failure' in (view._gpu_failure or '')
+	image = view.grabImage()
+	assert (image.width(), image.height()) == (300, 220)
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+
+
+def test_rhi_metal_api_override_and_picture_card(app, monkeypatch):
+	_need_rhi(app)
+	if app.platformName().lower() != 'cocoa':
+		pytest.skip('Metal override is macOS/cocoa only')
+	monkeypatch.setenv('BOROSILICATE_RHI_API', 'metal')
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	from borosilicate.rhi import RhiGround
+	ground = QImage(240, 180, QImage.Format.Format_RGBA8888)
+	ground.fill(QColor(20, 20, 20, 255))
+	face = QImage(160, 120, QImage.Format.Format_RGBA8888)
+	face.fill(QColor(255, 0, 0, 255))
+	card = types.SimpleNamespace(face=face, geometry=lambda: QRectF(40, 30, 160, 120))
+	widget = RhiGround(ground, lambda: [card], 1.0)
+	widget.resize(240, 180)
+	widget.show()
+	for _ in range(4):
+		app.processEvents()
+	assert widget.ok and widget.error == ''
+	assert widget.api() == widget.Api.Metal
+	image = widget.grabFramebuffer()
+	dpr = widget.devicePixelRatioF()
+	# the card's centre is opaque red on both Metal and the picture path
+	x, y = int((40 + 80) * dpr), int((30 + 60) * dpr)
+	assert image.pixelColor(x, y).getRgb()[:3] == (255, 0, 0)
+	widget.close()
+	widget.deleteLater()
+	app.processEvents()

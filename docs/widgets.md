@@ -10,17 +10,19 @@ from borosilicate import GlassView, GlassPane
 the renderer.
 
 ```python
-GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distance=80.0, interactive=True)
+GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distance=80.0, interactive=True,
+          gpu_tier=None)
 ```
 
 | argument | meaning |
 |---|---|
 | `backdrop` | A `QImage`, a path (`str` or `Path`) or `None`. `None` uses the built-in grid. A null image or an unreadable path raises `ValueError`; another type raises `TypeError`. |
 | `parent` | The parent widget. |
-| `use_gpu` | Try the OpenGL 4.1 core tier. If no context can be made, the CPU tier is used. `False` forces CPU. |
-| `merge` | Merge nearby liquid panes (GPU only). See [merging](merging.md). |
+| `use_gpu` | Try a GPU tier. The QRhiWidget tier (`'rhi'`) is preferred, then the OpenGL 4.1 core tier (`'opengl'`). If neither can start, the CPU tier is used. `False` forces CPU. |
+| `merge` | Merge nearby liquid panes (GPU tiers only). See [merging](merging.md). |
 | `merge_distance` | The merge distance in logical pixels. |
 | `interactive` | Allow dragging panes with the left mouse button. |
+| `gpu_tier` | `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`. `None` reads `BOROSILICATE_GPU_TIER`. `BOROSILICATE_RHI_API` selects `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null` for the RHI backend. |
 
 The keyword arguments are keyword-only. Note the constructor spells it `merge_distance`, while the Qt property is
 `mergeDistance`.
@@ -37,7 +39,8 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 | `refresh()` | Repaints after you changed a pane's attributes directly (`pane.rect = ...`, `pane.style = ...`). The setters on `GlassPane` call it already. |
 | `setBackdrop(source)` | Sets the backdrop from a `QImage` or a path. |
 | `panes` (property) | A copy of the list of panes, bottom first. |
-| `gpu_active` (property) | `True` when the GPU tier is drawing. |
+| `gpu_active` (property) | `True` when a GPU tier is drawing. |
+| `gpu_tier` (property) | The tier in use: `'rhi'`, `'opengl'` or `'cpu'`. |
 
 ### Qt properties
 
@@ -49,8 +52,8 @@ These are declared with `Property`, so Qt and QSS can set them.
 | `mergeDistance` | `float` | `80.0` |
 | `interactive` | `bool` | `True` |
 
-`merge` is GPU-only (no OpenGL 4.1 context means no merging); setting it on a CPU-tier view warns once with
-`RuntimeWarning` and the panes are drawn separately.
+`merge` is GPU-only (no GPU tier means no merging); setting it on a CPU-tier view warns once with `RuntimeWarning`
+and the panes are drawn separately.
 
 ```python
 view.merge = True
@@ -88,8 +91,9 @@ view.paneMoved.connect(lambda pane: print(pane.name, pane.rect))
 - With `interactive` on, press and drag with the left button moves a pane. The pane keeps its offset from the cursor.
   Panes can be dragged outside the view. Nothing clips or snaps them.
 - A press on empty space and every other button go to the normal `QWidget` handlers.
-- When the GPU is active, a transparent child widget (a `QOpenGLWidget`) fills the view and draws everything. It is
-  transparent to the mouse, so the view receives the events.
+- When a GPU tier is active, a transparent child widget fills the view and draws everything: a `QRhiWidget` on the
+  `'rhi'` tier or a `QOpenGLWidget` on the `'opengl'` tier. It is transparent to the mouse, so the view receives the
+  events.
 
 ### Using the CPU model on your own painter
 
@@ -117,9 +121,18 @@ numpy kernel, see [performance](performance.md). The GPU-only keys have no effec
 
 ### GPU context
 
+The default GPU tier uses a `QRhiWidget` (`borosilicate.rhi`). `QRhiWidget` chooses Metal on macOS, Direct 3D 11 on
+Windows and OpenGL elsewhere; set `BOROSILICATE_RHI_API` to `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null`
+to choose the RHI backend. Its shaders are precompiled shader packs in `borosilicate/shaders/` (SPIR-V, MSL, HLSL and
+GLSL), rebuilt from the GLSL sources with `python tools/build_rhi_shaders.py` when `qsb` is installed.
+
+If the RHI tier cannot be chosen up front, `GlassView` falls back to the `QOpenGLWidget` tier (`borosilicate.gpu`).
+If a QRhiWidget is created but fails at startup, the view falls back to the CPU tier instead of putting a
+`QOpenGLWidget` in the same window, because macOS does not mix the Metal layer and a late OpenGL context.
 `borosilicate.gpu.useCoreProfile()` sets the default surface format to OpenGL 4.1 core. Call it before creating the
-`QApplication` if your app has other `QOpenGLWidget`s, or on macOS in general, where a 4.1 core context must be asked
-for up front. The GPU widget asks for 4.1 core on its own format too.
+`QApplication` if your app has other `QOpenGLWidget`s, or to force the RHI OpenGL backend on macOS, where a 4.1 core
+context must be asked for up front. The GPU widget asks for 4.1 core on its own format too. The offscreen Qt platform
+does not support `QRhiWidget`, so use `gpu_tier='cpu'` or expect the automatic fallback there.
 
 ## GlassPane
 

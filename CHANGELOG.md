@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added a `QRhiWidget` GPU tier (`borosilicate.rhi`): the same glass passes on Qt's RHI (Metal on macOS, Direct 3D 11
+  on Windows, Vulkan or OpenGL via `BOROSILICATE_RHI_API`), compiled from GLSL to SPIR-V, MSL, HLSL and GLSL shader
+  packs in `shaders/`. `GlassView` now tries this tier first and keeps the `QOpenGLWidget` OpenGL 4.1 tier as fallback.
+  Pick a tier with `gpu_tier=` or `BOROSILICATE_GPU_TIER` (`auto`, `rhi`, `opengl`, `cpu`).
+- Added shader packs, layout tests, parity tests and docs for the RHI tier.
+
 ## 0.1.1
 
 - Absolute links in the README so images and docs work on PyPI.

@@ -10,8 +10,8 @@ view.merge = True
 view.mergeDistance = 64.0
 ```
 
-Merging is **off by default** and works on the **GPU tier only**. With `use_gpu=False`, or when no OpenGL 4.1 core
-context could be made, `merge` is accepted and does nothing.
+Merging is **off by default** and works on the **GPU tiers only** (both the RHI tier and the OpenGL fallback). With
+`use_gpu=False`, `gpu_tier='cpu'`, or when no GPU tier can start, `merge` is accepted and does nothing.
 
 ## Which panes merge
 

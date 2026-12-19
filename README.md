@@ -87,19 +87,27 @@ regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index
 
 `GlassView` picks the best tier it can:
 
-1. **GPU**: an OpenGL 4.1 core fragment shader (`borosilicate.gpu`). Used when a core context can be created.
+1. **GPU**: a fragment shader on Qt's RHI (`borosilicate.rhi`, a `QRhiWidget`: Metal on macOS, Direct 3D 11 on
+   Windows, OpenGL 3.3+/4.1 core elsewhere, Vulkan with `BOROSILICATE_RHI_API=vulkan`), with the OpenGL 4.1 core
+   `QOpenGLWidget` shader (`borosilicate.gpu`) as fallback.
 2. **CPU, Rust**: the optional `borosilicate_kernel` extension.
 3. **CPU, C**: `native/kernels.c`, compiled on first use with the system C compiler.
 4. **CPU, numpy**: always available.
 
 Tiers 2 to 4 compute the same face; the test suite checks the Rust kernel against numpy to within 1/255. Two environment variables change the CPU
 choice: `BOROSILICATE_NATIVE=0` turns off both Rust and C, and `BOROSILICATE_RUST=0` turns off only Rust. To force the
-CPU tier in a widget, pass `use_gpu=False`.
+CPU tier in a widget, pass `use_gpu=False` or `gpu_tier='cpu'`. Pick a GPU tier with `gpu_tier='rhi'` / `'opengl'` or
+`BOROSILICATE_GPU_TIER` (`auto`, `rhi`, `opengl`, `cpu`); `BOROSILICATE_RHI_API` selects an RHI backend (`metal`,
+`vulkan`, `opengl`, `d3d11`, `d3d12`).
 
 ## Status and limits
 
-- The GPU tier uses `QOpenGLWidget` with GLSL 4.1 core. On macOS Qt runs this on Metal underneath and it works on
-  Apple silicon. A Qt RHI port (`QRhiWidget` for Metal, Vulkan and D3D) is planned so it is not tied to OpenGL.
+- The GPU tier prefers `QRhiWidget` (Metal, Vulkan, Direct 3D or OpenGL via Qt's RHI) and falls back to
+  `QOpenGLWidget` with GLSL 4.1 core when QRhiWidget is unavailable up front. If a QRhiWidget was created but fails
+  to start, the view falls back to CPU rather than mixing two graphics backends in one window; reopen it with
+  `gpu_tier='opengl'` for the OpenGL tier. The RHI OpenGL backend needs an OpenGL 3.3+ core context; on macOS call
+  `borosilicate.gpu.useCoreProfile()` before creating the `QApplication` if you force `BOROSILICATE_RHI_API=opengl`.
+  The offscreen Qt platform has no QRhiWidget support, so offscreen tests run on the CPU tier.
 - There is no `QGraphicsEffect`, QML module or `QProxyStyle` yet. `GlassView` and `GlassPane` are the supported widgets.
 - The CPU tier ignores the GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
 - Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass (the CPU tier warns once when
