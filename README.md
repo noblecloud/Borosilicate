@@ -1,6 +1,6 @@
 # Borosilicate
 
-![Glass panes over a photo](site/assets/hero.png)
+![Glass panes over a photo](https://borosilicate.xyz/assets/hero.png)
 
 Borosilicate is a glass widget for Qt (PySide6). A pane's rounded bevel bends the picture behind it by Snell's law,
 with per-channel dispersion, a lit rim, tint and blur. A GPU shader draws it in real time; when there is no GPU
@@ -41,7 +41,7 @@ pip install maturin
 cd rust/borosilicate_kernel && maturin develop --release
 ```
 
-See [docs/performance.md](docs/performance.md).
+See [docs/performance.md](https://borosilicate.xyz/docs/performance.html).
 
 ## Quick start
 
@@ -65,20 +65,23 @@ picture.
 
 ## Website
 
-The project website (features, examples, the docs as HTML) lives in [`site/`](site/) and is deployed to GitHub Pages by
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml). `python tools/build_site.py` (needs `pip install -e '.[docs]'`)
+The project website (features, examples, the docs as HTML) lives in [`site/`](https://github.com/noblecloud/Borosilicate/tree/main/site)
+and is deployed to GitHub Pages by
+[`.github/workflows/pages.yml`](https://github.com/noblecloud/Borosilicate/blob/main/.github/workflows/pages.yml).
+`python tools/build_site.py` (needs `pip install -e '.[docs]'`)
 regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index.src.html`.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
-- [Glass styles and every setting](docs/styles.md)
-- [Edges: the bevel cross-section](docs/edges.md)
-- [Widgets: `GlassView` and `GlassPane`](docs/widgets.md)
-- [Merging panes](docs/merging.md), and the research behind it in [docs/glass-merge.md](docs/glass-merge.md)
-- [Performance and rendering tiers](docs/performance.md)
-- [Tools: playground, curve editor, checker](docs/tools.md)
-- [Examples](examples/README.md)
+- [Getting started](https://borosilicate.xyz/docs/getting-started.html)
+- [Glass styles and every setting](https://borosilicate.xyz/docs/styles.html)
+- [Edges: the bevel cross-section](https://borosilicate.xyz/docs/edges.html)
+- [Widgets: `GlassView` and `GlassPane`](https://borosilicate.xyz/docs/widgets.html)
+- [Merging panes](https://borosilicate.xyz/docs/merging.html), and the research behind it in
+  [docs/glass-merge.md](https://borosilicate.xyz/docs/glass-merge.html)
+- [Performance and rendering tiers](https://borosilicate.xyz/docs/performance.html)
+- [Tools: playground, curve editor, checker](https://borosilicate.xyz/docs/tools.html)
+- [Examples](https://github.com/noblecloud/Borosilicate/tree/main/examples)
 
 ## Rendering tiers
 
@@ -106,11 +109,15 @@ CPU tier in a widget, pass `use_gpu=False`.
 
 ## Licence
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Copyright (C) 2026 noblecloud <git@nble.cloud>. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Changes: [CHANGELOG.md](CHANGELOG.md).
+GPL-3.0-or-later, see [LICENSE](https://github.com/noblecloud/Borosilicate/blob/main/LICENSE). Copyright (C) 2026
+noblecloud <git@nble.cloud>. Contributions:
+[CONTRIBUTING.md](https://github.com/noblecloud/Borosilicate/blob/main/CONTRIBUTING.md). Changes:
+[CHANGELOG.md](https://github.com/noblecloud/Borosilicate/blob/main/CHANGELOG.md).
 
 ## Acknowledgments
 
-Technique after Glisse and liquid-dom; see [docs/acknowledgments.md](docs/acknowledgments.md) for the full list of
+Technique after Glisse and liquid-dom; see
+[docs/acknowledgments.md](https://borosilicate.xyz/docs/acknowledgments.html) for the full list of
 people, projects and tools this builds on.
 
 Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning

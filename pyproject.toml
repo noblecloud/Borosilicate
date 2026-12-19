@@ -4,18 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "borosilicate"
-version = "0.1.0"
+version = "0.1.1"
 description = "Refractive glass panes for Qt (PySide6): a GPU shader with Rust, C and numpy fallbacks"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "noblecloud", email = "git@nble.cloud"}]
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
+classifiers = [
+	"Development Status :: 3 - Alpha",
+	"Programming Language :: Python :: 3",
+	"Programming Language :: Python :: 3 :: Only",
+	"Operating System :: OS Independent",
+	"Topic :: Software Development :: Libraries :: Python Modules",
+	"Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = [
 	"numpy>=1.24",
 	"Pillow>=9",
 	"PySide6>=6.8",
 ]
+
+[project.urls]
+Homepage = "https://borosilicate.xyz/"
+Repository = "https://github.com/noblecloud/Borosilicate"
+Issues = "https://github.com/noblecloud/Borosilicate/issues"
+Changelog = "https://github.com/noblecloud/Borosilicate/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 native = ["pyobjc-framework-Cocoa"]
