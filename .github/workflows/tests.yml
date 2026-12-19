@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]
+        os: [ubuntu-latest, windows-latest, macos-13]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,8 +71,11 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           BOROSILICATE_RHI_API: vulkan
           QSG_RHI_BACKEND: vulkan
-          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
         run: |
+          icd=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*.json' 2>/dev/null | head -1)
+          echo "Vulkan ICD: ${icd:-none}"
+          [ -n "$icd" ] && export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
+          vulkaninfo --summary 2>&1 | head -30 || true
           xvfb-run -a -s '-screen 0 1280x1024x24' \
             python -m pytest -q tests/test_gpu_parity.py tests/test_rhi.py tests/test_qml.py -k 'gpu or rhi or parity'
 
