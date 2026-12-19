@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS, SITE = ROOT / 'docs', ROOT / 'site'
 
 # Replace this in ONE place once the repository exists.
-REPO = 'https://github.com/OWNER/borosilicate'
+REPO = 'https://github.com/noblecloud/Borosilicate'
 
 PAGES = [  # (file, nav title)
 	('getting-started', 'Getting started'),
@@ -37,7 +37,6 @@ FOOTER = '''<footer class="foot">
 <div class="wrap">
 <p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
 <p>GPL-3.0-or-later licence. <a href="{up}index.html#features">Features</a> &middot; <a href="{up}docs/getting-started.html">Docs</a> &middot;
-<!-- REPLACE: repository URL (also set REPO in tools/build_site.py) -->
 <a href="{repo}">GitHub</a></p>
 <p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
 </div>
