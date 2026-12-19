@@ -36,7 +36,8 @@ def paint(p):
 	c.text(p, x, CARD.y() + 62, 'Borosilicate', 54, QFont.Weight.Bold)
 	c.text(p, x, CARD.y() + 116, 'Refractive glass panes for Qt: Snell refraction,', 21, alpha=.88)
 	c.text(p, x, CARD.y() + 146, 'dispersion, frost and merging. GPU shader or CPU.', 21, alpha=.88)
-	c.text(p, x, CARD.y() + 198, 'from borosilicate import GlassView', 18, QFont.Weight.Medium, '#9fe8ff', alpha=.95)
+	c.text(p, x, CARD.y() + 174, 'The generic for Pyrex — Py included.', 17, color='#ffd2ee', alpha=.86, italic=True)
+	c.text(p, x, CARD.y() + 202, 'from borosilicate import GlassView', 18, QFont.Weight.Medium, '#9fe8ff', alpha=.95)
 	for i, name in enumerate(('play', 'heart', 'search')):
 		c.icon(p, name, PILL.x() + 80 + i * 150, PILL.center().y(), 28, '#f2ffffff')
 

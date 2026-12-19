@@ -59,9 +59,10 @@ def font(size: float, weight=QFont.Weight.Medium, family=FONT) -> QFont:
 
 
 def text(p: QPainter, x, y, s, size=14, weight=QFont.Weight.Medium, color='#fff', align='l', w=0, alpha=1.0,
-         tracking=0.0):
+         tracking=0.0, italic=False):
 	"""Draw `s` with its baseline-centre at y (centre line), left/centre/right aligned at x (box width w)."""
 	f = font(size, weight)
+	f.setItalic(bool(italic))
 	if tracking:
 		f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, tracking)
 	p.setFont(f)
