@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.eggs/
+*.egg-info/
+build/
+dist/
+rust/liquidglass/target/
+rust/liquidglass/*.so
+rust/liquidglass/*.pyd
+.pytest_cache/
