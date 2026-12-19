@@ -72,7 +72,9 @@ The GPU tier uses Qt's RHI (`QRhiWidget`: Metal, Vulkan, Direct 3D or OpenGL) an
 `QOpenGLWidget` shader when QRhiWidget is unavailable. If a QRhiWidget was created but fails at startup, the view
 falls back to the CPU tier rather than mixing backends in one window. If no GPU tier can start (no GPU, an old driver,
 a headless box), it falls back to the CPU tier, which builds each pane's face with numpy, C or Rust and draws it as
-an image. `GlassView` picks the tier automatically; `gpu_tier=` or `BOROSILICATE_GPU_TIER` overrides it.
+an image. `GlassView` picks the tier automatically; `gpu_tier=` or `BOROSILICATE_GPU_TIER` overrides it. Automatic
+selection uses RHI on macOS; Windows and Linux use the OpenGL fallback until their RHI backends pass CI (set
+`BOROSILICATE_RHI_API` or `gpu_tier='rhi'` to opt in).
 
 ```python
 view = GlassView(use_gpu=False)      # force the CPU tier

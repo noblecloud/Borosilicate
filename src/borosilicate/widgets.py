@@ -3,8 +3,10 @@
 `GlassView` is self-contained: give it a backdrop image (or use the built-in grid) and add `GlassPane`s. It draws on
 the GPU when a context can be made, preferring the `QRhiWidget` tier (`borosilicate.rhi`: Metal, Vulkan, Direct 3D or
 OpenGL through Qt's RHI) and falling back to the OpenGL 4.1 `QOpenGLWidget` tier (`borosilicate.gpu`), then to the CPU
-tier (`borosilicate.model.render`). Choose the tier with `gpu_tier=` or `BOROSILICATE_GPU_TIER` (`auto`, `rhi`,
-`opengl`, `cpu`). Panes are in logical widget coordinates; drag one with the mouse when `interactive` is on (default).
+tier (`borosilicate.model.render`). `gpu_tier='auto'` picks the RHI tier on macOS (Metal, verified) and when
+`BOROSILICATE_RHI_API` explicitly selects an RHI API; other platforms use the OpenGL fallback until their RHI backends
+are verified. Choose the tier with `gpu_tier=` or `BOROSILICATE_GPU_TIER` (`auto`, `rhi`, `opengl`, `cpu`). Panes are
+in logical widget coordinates; drag one with the mouse when `interactive` is on (default).
 
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import QRectF
@@ -21,6 +23,7 @@ tier (`borosilicate.model.render`). Choose the tier with `gpu_tier=` or `BOROSIL
 from __future__ import annotations
 
 import os
+import sys
 import warnings
 from pathlib import Path
 
@@ -151,8 +154,9 @@ class GlassView(QWidget):
 		merge_distance: proximity / smooth-min distance in logical px.
 		interactive: allow dragging panes with the left mouse button.
 		gpu_tier: `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`.
-			`None` reads `BOROSILICATE_GPU_TIER`; `BOROSILICATE_RHI_API` picks an RHI API (`metal`, `vulkan`,
-			`opengl`, `d3d11`, `d3d12`).
+			`auto` uses RHI on macOS and when `BOROSILICATE_RHI_API` names an API; other platforms use the OpenGL
+			fallback. `None` reads `BOROSILICATE_GPU_TIER`; `BOROSILICATE_RHI_API` picks an RHI API (`metal`,
+			`vulkan`, `opengl`, `d3d11`, `d3d12`).
 	"""
 
 	paneMoved = Signal(object)
@@ -201,12 +205,20 @@ class GlassView(QWidget):
 			raw = os.environ.get('BOROSILICATE_GPU_TIER')
 		return self._normaliseTier(raw)
 
+	@staticmethod
+	def _rhiAutoAllowed() -> bool:
+		"""Auto may choose RHI only on the verified platform (macOS/Metal) or when the caller opts into an
+		explicit RHI API with BOROSILICATE_RHI_API for testing. Windows/Linux stay on the OpenGL fallback
+		until their RHI backends pass CI; gpu_tier='rhi' still forces RHI anywhere."""
+		return sys.platform == 'darwin' or bool(os.environ.get('BOROSILICATE_RHI_API', '').strip())
+
 	def _selectGpuTier(self):
 		tier = self._requestedTier()
 		if tier == 'cpu':
 			self._gpu_tier = 'cpu'
 			return
-		if tier in ('auto', 'rhi') and self._rhiUsable():
+		try_rhi = tier == 'rhi' or (tier == 'auto' and self._rhiAutoAllowed())
+		if try_rhi and self._rhiUsable():
 			try:
 				self._makeRhi()
 				self._gpu_tier = 'rhi'

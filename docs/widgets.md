@@ -18,11 +18,11 @@ GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distan
 |---|---|
 | `backdrop` | A `QImage`, a path (`str` or `Path`) or `None`. `None` uses the built-in grid. A null image or an unreadable path raises `ValueError`; another type raises `TypeError`. |
 | `parent` | The parent widget. |
-| `use_gpu` | Try a GPU tier. The QRhiWidget tier (`'rhi'`) is preferred, then the OpenGL 4.1 core tier (`'opengl'`). If neither can start, the CPU tier is used. `False` forces CPU. |
+| `use_gpu` | Try a GPU tier. The QRhiWidget tier (`'rhi'`) is preferred on macOS, then the OpenGL 4.1 core tier (`'opengl'`); on Windows/Linux `auto` uses the OpenGL fallback until RHI is verified there. If neither can start, the CPU tier is used. `False` forces CPU. |
 | `merge` | Merge nearby liquid panes (GPU tiers only). See [merging](merging.md). |
 | `merge_distance` | The merge distance in logical pixels. |
 | `interactive` | Allow dragging panes with the left mouse button. |
-| `gpu_tier` | `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`. `None` reads `BOROSILICATE_GPU_TIER`. `BOROSILICATE_RHI_API` selects `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null` for the RHI backend. |
+| `gpu_tier` | `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`. `None` reads `BOROSILICATE_GPU_TIER`. `BOROSILICATE_RHI_API` selects `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null` for the RHI backend; an explicit value also opts `auto` into RHI. `'auto'` uses RHI on macOS; `gpu_tier='rhi'` forces it on any platform. |
 
 The keyword arguments are keyword-only. Note the constructor spells it `merge_distance`, while the Qt property is
 `mergeDistance`.
@@ -121,10 +121,12 @@ numpy kernel, see [performance](performance.md). The GPU-only keys have no effec
 
 ### GPU context
 
-The default GPU tier uses a `QRhiWidget` (`borosilicate.rhi`). `QRhiWidget` chooses Metal on macOS, Direct 3D 11 on
-Windows and OpenGL elsewhere; set `BOROSILICATE_RHI_API` to `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null`
-to choose the RHI backend. Its shaders are precompiled shader packs in `borosilicate/shaders/` (SPIR-V, MSL, HLSL and
-GLSL), rebuilt from the GLSL sources with `python tools/build_rhi_shaders.py` when `qsb` is installed.
+The default GPU tier on macOS uses a `QRhiWidget` (`borosilicate.rhi`). `QRhiWidget` chooses Metal on macOS, Direct 3D
+11 on Windows and OpenGL elsewhere; set `BOROSILICATE_RHI_API` to `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or
+`null` to choose the RHI backend, or `gpu_tier='rhi'` / `BOROSILICATE_GPU_TIER=rhi` to force RHI on Windows or Linux
+(where `auto` keeps the OpenGL fallback until CI verifies those backends). Its shaders are precompiled shader packs in
+`borosilicate/shaders/` (SPIR-V, MSL, HLSL and GLSL), rebuilt from the GLSL sources with
+`python tools/build_rhi_shaders.py` when `qsb` is installed.
 
 If the RHI tier cannot be chosen up front, `GlassView` falls back to the `QOpenGLWidget` tier (`borosilicate.gpu`).
 If a QRhiWidget is created but fails at startup, the view falls back to the CPU tier instead of putting a

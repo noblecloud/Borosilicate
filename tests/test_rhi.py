@@ -3,7 +3,9 @@
 The offscreen Qt platform has no QRhiWidget support, so the parity tests skip there; the shader and
 packing tests run everywhere.
 """
+import os
 import struct
+import sys
 import types
 
 import numpy as np
@@ -146,6 +148,33 @@ def test_pack_group():
 # --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------
 
 
+def _opt_in_rhi(monkeypatch):
+	"""Set an explicit RHI API so auto-selects RHI on any CI platform (the documented opt-in)."""
+	if not os.environ.get('BOROSILICATE_RHI_API'):
+		monkeypatch.setenv('BOROSILICATE_RHI_API', {'darwin': 'metal', 'win32': 'd3d11'}.get(sys.platform, 'opengl'))
+
+
+def test_auto_rhi_gating(app, monkeypatch):
+	monkeypatch.setattr(GlassView, '_makeRhi', lambda self: None)
+	monkeypatch.setattr(GlassView, '_makeGl', lambda self: None)
+	monkeypatch.setattr(GlassView, '_rhiUsable', staticmethod(lambda: True))
+	monkeypatch.setattr(GlassView, '_glUsable', staticmethod(lambda: True))
+	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	monkeypatch.delenv('BOROSILICATE_RHI_API', raising=False)
+	for platform, want in (('darwin', True), ('linux', False), ('win32', False)):
+		monkeypatch.setattr(sys, 'platform', platform)
+		assert GlassView._rhiAutoAllowed() is want
+		view = GlassView()
+		view.deleteLater()
+		assert view.gpu_tier == ('rhi' if want else 'opengl')
+	monkeypatch.setattr(sys, 'platform', 'linux')
+	monkeypatch.setenv('BOROSILICATE_RHI_API', 'vulkan')
+	assert GlassView._rhiAutoAllowed() is True
+	view = GlassView()
+	view.deleteLater()
+	assert view.gpu_tier == 'rhi'
+
+
 def test_gpu_tier_normalisation(app, monkeypatch):
 	for raw, want in [(None, 'auto'), ('', 'auto'), ('AUTO', 'auto'), ('rhi', 'rhi'), ('gl', 'opengl'),
 	                  ('opengl', 'opengl'), ('off', 'cpu'), ('cpu', 'cpu')]:
@@ -181,6 +210,7 @@ def test_gpu_tier_selection_order_and_fallback(app, monkeypatch):
 		raise RuntimeError('no RHI here')
 
 	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	monkeypatch.setattr(GlassView, '_rhiAutoAllowed', staticmethod(lambda: True))
 	monkeypatch.setattr(GlassView, '_makeRhi', fake_rhi)
 	monkeypatch.setattr(GlassView, '_makeGl', fake_gl)
 	monkeypatch.setattr(GlassView, '_rhiUsable', staticmethod(lambda: True))
@@ -277,7 +307,7 @@ def _render(app, panes, gpu, *, tier=None, merge=False):
 def test_rhi_selected_automatically_and_resizes(app, monkeypatch):
 	_need_rhi(app)
 	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
-	monkeypatch.delenv('BOROSILICATE_RHI_API', raising=False)
+	_opt_in_rhi(monkeypatch)
 	view = GlassView()
 	view.resize(320, 240)
 	view.addPane(QRectF(30, 20, 160, 120), STYLE, radius=30)
@@ -348,6 +378,7 @@ def test_opengl_fallback_when_rhi_unavailable(app, monkeypatch):
 def test_auto_fallback_to_cpu_after_rhi_start_failure(app, monkeypatch):
 	_need_rhi(app)
 	monkeypatch.delenv('BOROSILICATE_GPU_TIER', raising=False)
+	_opt_in_rhi(monkeypatch)
 
 	def boom(self, size):
 		raise RuntimeError('simulated RHI failure')

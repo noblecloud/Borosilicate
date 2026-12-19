@@ -89,7 +89,9 @@ regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index
 
 1. **GPU**: a fragment shader on Qt's RHI (`borosilicate.rhi`, a `QRhiWidget`: Metal on macOS, Direct 3D 11 on
    Windows, OpenGL 3.3+/4.1 core elsewhere, Vulkan with `BOROSILICATE_RHI_API=vulkan`), with the OpenGL 4.1 core
-   `QOpenGLWidget` shader (`borosilicate.gpu`) as fallback.
+   `QOpenGLWidget` shader (`borosilicate.gpu`) as fallback. Automatic selection uses RHI on macOS; Windows and Linux
+   use the OpenGL fallback until their RHI backends are verified (set `BOROSILICATE_RHI_API` or `gpu_tier='rhi'` to
+   opt in).
 2. **CPU, Rust**: the optional `borosilicate_kernel` extension.
 3. **CPU, C**: `native/kernels.c`, compiled on first use with the system C compiler.
 4. **CPU, numpy**: always available.
@@ -103,7 +105,9 @@ CPU tier in a widget, pass `use_gpu=False` or `gpu_tier='cpu'`. Pick a GPU tier 
 ## Status and limits
 
 - The GPU tier prefers `QRhiWidget` (Metal, Vulkan, Direct 3D or OpenGL via Qt's RHI) and falls back to
-  `QOpenGLWidget` with GLSL 4.1 core when QRhiWidget is unavailable up front. If a QRhiWidget was created but fails
+  `QOpenGLWidget` with GLSL 4.1 core when QRhiWidget is unavailable up front. Automatic selection uses RHI on macOS or
+  when `BOROSILICATE_RHI_API` is set; Windows and Linux use the OpenGL fallback until their RHI backends pass CI.
+  Force RHI with `gpu_tier='rhi'` or `BOROSILICATE_GPU_TIER=rhi`. If a QRhiWidget was created but fails
   to start, the view falls back to CPU rather than mixing two graphics backends in one window; reopen it with
   `gpu_tier='opengl'` for the OpenGL tier. The RHI OpenGL backend needs an OpenGL 3.3+ core context; on macOS call
   `borosilicate.gpu.useCoreProfile()` before creating the `QApplication` if you force `BOROSILICATE_RHI_API=opengl`.
