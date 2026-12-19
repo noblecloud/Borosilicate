@@ -11,6 +11,7 @@
 - Removed the unused `rain` field and the goo text-effect kernels; dropped personal/date notes from comments.
 - GPU/CPU parity test for a circle, rounded rect, capsule and merged trio; GPU textures are released in `closeEvent`
   (and the about-to-be-destroyed hook is guarded).
+- Licence: GPL-3.0-or-later.
 
 ## 0.1.0
 

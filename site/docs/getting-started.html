@@ -57,12 +57,14 @@ grid of lines, which makes the bending at the pane's rim easy to see. Drag a pan
 <li>The rectangle is in logical widget pixels (the same units as the rest of Qt), relative to the top left of the view.</li>
 <li><code>style</code> is a spec (see <a href="styles.html">styles</a>): <code>'liquid'</code>, <code>'frost'</code>, a dict such as <code>{'style': 'liquid', 'look': 'thin'}</code>
   or a <code>Glass</code> object.</li>
-<li><code>radius</code> is the corner radius in logical pixels. It is clamped to half the pane's short side.</li>
+<li><code>radius</code> is the corner radius in logical pixels. It is clamped to half the pane's short side; at that size (or
+  more) the pane is a circle or capsule, whatever <code>squircle</code> says.</li>
 <li><code>squircle=True</code> uses continuous-curvature corners. <code>False</code> uses plain circular arcs.</li>
 <li>Panes are stacked in the order you add them, later ones on top.</li>
 </ul>
-<p>To change a pane, remove it with <code>view.removePane(pane)</code> and add a new one. <code>view.clearPanes()</code> removes all of them.
-(<code>GlassView</code> has no public call that repaints after you edit a pane's attributes in place.)</p>
+<p>To change a pane in place, use <code>pane.setRect(rect)</code>, <code>pane.setStyle(style)</code>, <code>pane.setRadius(radius)</code> and
+<code>pane.setSquircle(squircle)</code>, which repaint. If you write <code>pane.rect</code> or <code>pane.style</code> directly, call <code>view.refresh()</code>.
+<code>view.removePane(pane)</code> removes one and <code>view.clearPanes()</code> removes all of them.</p>
 <h2 id="choosing-a-backdrop">Choosing a backdrop</h2>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="s1">'photo.jpg'</span><span class="p">)</span>       <span class="c1"># a path</span>
 <span class="n">view</span><span class="o">.</span><span class="n">setBackdrop</span><span class="p">(</span><span class="n">QImage</span><span class="p">(</span><span class="s1">'photo.jpg'</span><span class="p">))</span>        <span class="c1"># or a QImage, later</span>

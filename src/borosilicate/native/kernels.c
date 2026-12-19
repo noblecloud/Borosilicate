@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include <stdlib.h>
 /* Per-pixel kernels, mirrored from the numpy code they replace. Plain C99, no intrinsics, no fast-math. */
 #include <math.h>

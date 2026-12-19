@@ -80,7 +80,7 @@ the renderer.</p>
 <tbody>
 <tr>
 <td><code>addPane(rect, style='liquid', radius=40.0, squircle=True, name='')</code></td>
-<td>Adds a pane on top of the others and returns the <code>GlassPane</code>. <code>rect</code> is a <code>QRectF</code> in logical pixels.</td>
+<td>Adds a pane on top of the others and returns the <code>GlassPane</code>. <code>rect</code> is a <code>QRectF</code> in logical pixels. If <code>radius</code> is at least half the plane's short side the corners are a circle or capsule, whatever <code>squircle</code> says.</td>
 </tr>
 <tr>
 <td><code>removePane(pane)</code></td>
@@ -89,6 +89,10 @@ the renderer.</p>
 <tr>
 <td><code>clearPanes()</code></td>
 <td>Removes all panes.</td>
+</tr>
+<tr>
+<td><code>refresh()</code></td>
+<td>Repaints after you changed a pane's attributes directly (<code>pane.rect = ...</code>, <code>pane.style = ...</code>). The setters on <code>GlassPane</code> call it already.</td>
 </tr>
 <tr>
 <td><code>setBackdrop(source)</code></td>
@@ -132,6 +136,8 @@ the renderer.</p>
 </tr>
 </tbody>
 </table>
+<p><code>merge</code> is GPU-only (no OpenGL 4.1 context means no merging); setting it on a CPU-tier view warns once with
+<code>RuntimeWarning</code> and the panes are drawn separately.</p>
 <pre class="hl"><code><span class="n">view</span><span class="o">.</span><span class="n">merge</span> <span class="o">=</span> <span class="kc">True</span>
 <span class="n">view</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'mergeDistance'</span><span class="p">,</span> <span class="mf">100.0</span><span class="p">)</span>
 </code></pre>
@@ -204,11 +210,11 @@ you, and you rarely need to build one yourself.</p>
 </tr>
 <tr>
 <td><code>radius</code></td>
-<td>Corner radius in logical pixels, a float. Clamped to half the short side when drawn.</td>
+<td>Corner radius in logical pixels, a float. Clamped to half the short side; at half the short side (or more) the pane is a circle or capsule, whatever <code>squircle</code> says.</td>
 </tr>
 <tr>
 <td><code>squircle</code></td>
-<td><code>True</code> for continuous-curvature corners, <code>False</code> for circular arcs.</td>
+<td><code>True</code> for continuous-curvature corners, <code>False</code> for circular arcs. Ignored when <code>radius</code> is half the short side or more.</td>
 </tr>
 <tr>
 <td><code>name</code></td>
@@ -217,6 +223,9 @@ you, and you rarely need to build one yourself.</p>
 </tbody>
 </table>
 <p><code>pane.geometry()</code> returns a copy of <code>rect</code>.</p>
+<p>To change a pane in place use <code>pane.setRect(rect)</code>, <code>pane.setStyle(style)</code>, <code>pane.setRadius(radius)</code>,
+<code>pane.setSquircle(squircle)</code> (each returns the pane and repaints); direct writes to <code>pane.rect</code> and the others need
+<code>view.refresh()</code>.</p>
 </main></div>
 <footer class="foot">
 <div class="wrap">

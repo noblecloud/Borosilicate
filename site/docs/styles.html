@@ -35,7 +35,8 @@ or <code>borosilicate.decode</code> as a <strong>spec</strong>: a string, a dict
 </code></pre>
 <p><code>decode</code> returns a frozen <code>Glass</code> dataclass, or <code>None</code> for <code>None</code>, <code>False</code>, <code>0</code>, <code>''</code>, <code>'off'</code>, <code>'none'</code> or <code>'false'</code>
 (<code>addPane</code> raises <code>ValueError</code> for those). <code>True</code> gives the default <code>Glass()</code> (a frost pane). Anything that is not a
-string or a dict raises <code>ValueError</code>. Keys the decoder does not know are ignored without a warning.</p>
+string or a dict raises <code>ValueError</code>. Keys the decoder does not know are ignored with a <code>UserWarning</code> that lists the
+known keys; an unknown <code>look</code> value warns and lists the known looks (<code>thin</code>).</p>
 <p>Spec keys use dashes (<code>tint-amount</code>). <code>Glass</code> fields use camelCase (<code>tintAmount</code>). To change one field of a decoded
 style, use <code>dataclasses.replace</code>:</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">replace</span>
@@ -150,7 +151,21 @@ noted in the last column.</p>
 <td><code>refraction</code></td>
 <td>float</td>
 <td>0.20</td>
-<td>Old knob, liquid only: how far the rim pushes the picture inward, as a share of the short side. <code>decode</code> turns it into <code>bend = refraction / depth</code> when you do not give <code>bend</code>. Prefer <code>bend</code>.</td>
+<td><strong>Deprecated</strong> legacy alias for <code>bend</code>, liquid only: how far the rim pushes the picture inward, as a share of the short side. <code>decode</code> warns (<code>DeprecationWarning</code>) and turns it into <code>bend = refraction / depth</code> when you do not give <code>bend</code>. Use <code>bend</code>.</td>
+</tr>
+<tr>
+<td><code>light</code></td>
+<td><code>light</code></td>
+<td><code>(x, y)</code></td>
+<td><code>(-0.672, -0.740)</code></td>
+<td>The screen direction toward the light (y down). The rim facing it shines most; there is a weaker echo on the opposite side. It is normalised when used.</td>
+</tr>
+<tr>
+<td><code>color</code></td>
+<td><code>color</code></td>
+<td><code>(r, g, b)</code> 0..1</td>
+<td><code>(1, 1, 1)</code></td>
+<td>The colour of the light: the rim shines in it, and the haze and the fill rim lean to it. Same colour formats as <code>tint</code>.</td>
 </tr>
 <tr>
 <td><code>shine</code></td>
@@ -250,55 +265,19 @@ noted in the last column.</p>
 <td>0.0</td>
 <td><strong>GPU only, liquid.</strong> 0 to 1. Colour of the backdrop just outside the pane bleeds into the rim.</td>
 </tr>
-<tr>
-<td><code>rain</code></td>
-<td><code>rain</code></td>
-<td><code>None</code>, <code>'auto'</code>, 0..1</td>
-<td><code>None</code></td>
-<td>Accepted and stored, but <strong>not drawn by Borosilicate</strong> (see below).</td>
-</tr>
 </tbody>
 </table>
 <p>Every numeric key must be a number that is zero or more; a negative value raises <code>ValueError</code>. A non-number raises
-whatever <code>float()</code> raises. <code>blur-rim</code> and <code>blur-falloff</code> also act on frost on the GPU. <code>vibrancy</code> also acts on frost.</p>
-<p>Two fields have no spec key. Set them with <code>dataclasses.replace</code> on a decoded <code>Glass</code>:</p>
-<table>
-<thead>
-<tr>
-<th>field</th>
-<th>type</th>
-<th>default</th>
-<th>effect</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>light</code></td>
-<td><code>(x, y)</code></td>
-<td><code>(-0.672, -0.740)</code></td>
-<td>The screen direction toward the light (y down). The rim facing it shines most; there is a weaker echo on the opposite side. It is normalised when used.</td>
-</tr>
-<tr>
-<td><code>color</code></td>
-<td><code>(r, g, b)</code> 0..1</td>
-<td><code>(1, 1, 1)</code></td>
-<td>The colour of the light: the rim shines in it, and the haze and the fill rim lean to it.</td>
-</tr>
-</tbody>
-</table>
+whatever <code>float()</code> raises. <code>blur-rim</code> and <code>blur-falloff</code> also act on frost on the GPU. <code>vibrancy</code> also acts on frost.
+<code>light</code> must be a pair of finite numbers; <code>color</code> takes the same formats as <code>tint</code>.</p>
 <h3 id="which-keys-each-tier-reads">Which keys each tier reads</h3>
 <ul>
 <li>CPU frost: <code>tint</code>, <code>tint-amount</code>, <code>blur</code>, <code>shine</code>.</li>
-<li>CPU liquid: everything above except the GPU-only keys and <code>refraction</code> (which only feeds <code>bend</code> in <code>decode</code>).</li>
-<li>GPU liquid: everything except <code>refraction</code> and <code>rain</code>.</li>
+<li>CPU liquid: everything above except the GPU-only keys (<code>refraction</code> only feeds <code>bend</code> in <code>decode</code>).</li>
+<li>GPU liquid: everything except <code>refraction</code>.</li>
 <li>GPU frost: <code>tint</code>, <code>tint-amount</code>, <code>blur</code>, <code>shine</code>, <code>blur-rim</code>, <code>blur-falloff</code>, <code>vibrancy</code>.</li>
 </ul>
 <p>The CPU tier ignores GPU-only keys and its output is the same with or without them.</p>
-<h3 id="the-rain-key">The <code>rain</code> key</h3>
-<p><code>rain</code> came from the application this library was split out of, where a layer drew drops on the pane. That layer is not
-part of this repository. <code>decode</code> accepts <code>True</code>, <code>'auto'</code> or a number from 0 to 1 (anything else outside that raises
-<code>ValueError</code>) and stores it in <code>Glass.rain</code>, but no tier draws it, and it is not part of the face (it does not change
-<code>Glass.key()</code> or equality).</p>
 <h2 id="colour-formats-for-tint">Colour formats for <code>tint</code></h2>
 <ul>
 <li>A hex string, with or without <code>#</code>: <code>'#2a8cb0'</code>, <code>'2a8cb0'</code>. The short forms <code>'#abc'</code> and <code>'#abcd'</code> double each digit.
