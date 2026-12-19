@@ -11,7 +11,6 @@
 <header class="top"><div class="wrap">
 <a class="brand" href="../index.html">Borosilicate</a>
 <nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
-<!-- REPLACE: repository URL -->
 <a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
 </div></header>
 <div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
@@ -26,12 +25,12 @@
 <a href="acknowledgments.html">Acknowledgments</a></aside>
 <main class="prose">
 <h1 id="how-nsglasseffectcontainerview-merges-nearby-glass-panes">How <code>NSGlassEffectContainerView</code> merges nearby glass panes</h1>
-<p>Research notes, 2026-12-18/19, on Orca (macOS 27.4, M2 Pro). Everything here was learned by black-box observation of
-a tiny Swift probe app we wrote (<code>~/glass-playground/merge-probe/main.swift</code> → <code>mergetool</code>): N <code>NSGlassEffectView</code>s
+<p>Research notes, 2026-12-18/19, on macOS 27.4 (Apple silicon). Everything here was learned by black-box observation of
+a tiny Swift probe app we wrote (<code>mergetool</code>): N <code>NSGlassEffectView</code>s
 in a non-activating, borderless <code>NSGlassEffectContainerView</code> window over <code>glass_checker</code>'s grid, rendered by the system
 and captured with <code>screencapture -l</code> of our own window. No Apple framework was decompiled, disassembled or copied, and
 no Apple shader code was inspected. Metal System Trace (Xcode 27.3, installed from the App Store on 12-19; the earlier
-27.0 beta's <code>DTServiceHub</code> was killed by taskgated) adds pass-level counts — see "Metal System Trace".</p>
+27.0 beta's <code>DTServiceHub</code> was killed by taskgated) adds pass-level counts; see "Metal System Trace".</p>
 <p>Unmarked numbers below are from the <strong>background/inactive</strong> probe window (<code>--batch</code>, borderless, <code>orderBack</code>). The
 same window made key/active draws a slightly different outline (see finding 5), so do not mix the two sets.</p>
 <h2 id="short-version">Short version</h2>
@@ -44,9 +43,9 @@ same window made key/active draws a slightly different outline (see finding 5), 
   and edge gap <code>g</code>, i.e. <code>k</code> runs from <code>M/2</code> at <code>g = 0</code> to <code>M</code> at <code>g = M/2</code>, then flat, and the bridge vanishes when
   <code>k &lt; 2g</code>. That one formula matches the spacing-100, -150, -60 and -80 sweeps to within a few pixels.</li>
 <li>Only <strong>similar styles</strong> merge: <code>regular</code> + <code>clear</code> do not. Different tint and different corner radius do merge.</li>
-<li>Grouping is connected components: A–B near and B–C far gives one blob plus one singleton; A–B–C at gap 0.6 M gives
+<li>Grouping is connected components: A-B near and B-C far gives one blob plus one singleton; A-B-C at gap 0.6 M gives
   three separate blobs (each pair within the proximity window, none bridged).</li>
-<li>The rim and the refracted backdrop run continuously across the neck — one shape field, one backdrop for the blob.
+<li>The rim and the refracted backdrop run continuously across the neck: one shape field, one backdrop for the blob.
   Near the threshold the neck thins to a narrow column and then disappears abruptly (gap 50 → 55 at spacing 100).</li>
 <li>Metal System Trace: the app submits <strong>no Metal work at all</strong>. The glass is a CoreAnimation backdrop layer
   composited by WindowServer; blur dispatch count did not grow measurably with pane count in single runs (no 0-pane
@@ -60,15 +59,15 @@ Driver and analysis scripts live beside it: <code>batch.py</code>, <code>run_mat
 union model against the captured mask), <code>run_extra.py</code>, <code>perf_apple.py</code>; results in <code>bg_matrix.json</code>, <code>bg_extra.json</code>,
 <code>perf_apple.json</code>.</p>
 <p>The silhouette mask is <code>|capture − no-pane capture| &gt; 0.06</code> on the 2× window image, closed/opened with small
-morphology filters; a single pane measures 260×200 pt with its mask ~0.5–1 px proud of the geometric edge. The
+morphology filters; a single pane measures 260×200 pt with its mask ~0.5-1 px proud of the geometric edge. The
 fitter builds the SDF union of the known member rects on the same 2× grid and finds the <code>k</code> that maximises IoU.</p>
-<h3 id="finding-1-merge-bound-and-grouping">Finding 1 — merge bound and grouping</h3>
+<h3 id="finding-1-merge-bound-and-grouping">Finding 1: merge bound and grouping</h3>
 <p>Spacing sweep at fixed edge gap 40 pt (two 260×200 panes, r=40; area of the merged silhouette, baseline 101 611 px²):</p>
 <table>
 <thead>
 <tr>
 <th>spacing</th>
-<th>0–40</th>
+<th>0-40</th>
 <th>50</th>
 <th>60</th>
 <th>70</th>
@@ -90,7 +89,7 @@ fitter builds the SDF union of the known member rects on the same 2× grid and f
 </table>
 <p>Gap sweep at spacing 100 and 150 (visible bridge or not):</p>
 <ul>
-<li>spacing 100: bridged at gaps 0–50; <strong>not</strong> bridged at 55, 60, 70, 80, 90. One-pixel bridge check at 50, gone at 55.</li>
+<li>spacing 100: bridged at gaps 0-50; <strong>not</strong> bridged at 55, 60, 70, 80, 90. One-pixel bridge check at 50, gone at 55.</li>
 <li>spacing 150: bridged at 20, 40, 60; not bridged at 80. Threshold between 60 and 80 (expected 75 = M/2).</li>
 <li>spacing 60: bridged at 0, 10, 20, 30; not at 40. Threshold 30 = M/2.</li>
 <li>spacing 80: bridged at 0, 10, 20, 30, 40 (40 = M/2, marginal).</li>
@@ -144,7 +143,7 @@ fitter builds the SDF union of the known member rects on the same 2× grid and f
 is gated by <strong>both</strong> axis gaps being below <code>spacing</code> (a rectangle grown by <code>spacing</code> on each axis, i.e. Chebyshev).</p>
 <p>Grouping and the "similar" condition:</p>
 <ul>
-<li>3 panes, A–B gap 20, B–C gap 120, spacing 100 → one blob over A+B (x 129.5–670), C separate (789.5–1050).</li>
+<li>3 panes, A-B gap 20, B-C gap 120, spacing 100 → one blob over A+B (x 129.5-670), C separate (789.5-1050).</li>
 <li>3 panes, gaps 60 and 60, spacing 100 → <strong>three</strong> separate runs: within the proximity window but no pair bridges
   (60 &gt; 50); each gets the unbridged bulge.</li>
 <li>Style <code>regular</code> + <code>clear</code> at gap 40, spacing 100 → <strong>no merge at all</strong> (two separate silhouettes, no bulge).</li>
@@ -152,16 +151,16 @@ is gated by <strong>both</strong> axis gaps being below <code>spacing</code> (a 
 <li>Corner radius mismatch (40 vs 10) → merges.</li>
 <li>Pane size mismatch (260×120 vs 120×200, gap 40, spacing 100) → merges, fitted <code>k</code> 80 (same as equal sizes 82).</li>
 </ul>
-<h3 id="finding-2-smooth-min-family-and-k">Finding 2 — smooth-min family and <code>k</code></h3>
+<h3 id="finding-2-smooth-min-family-and-k">Finding 2: smooth-min family and <code>k</code></h3>
 <p>Single pane (260×200, radius 40): IoU 0.9965 against a plain rounded rect with circular corners; a squircle variant
 fits worse. Pane corner radius is exact.</p>
 <p>Pair silhouettes fitted with families (<code>fit_families.json</code>):</p>
 <ul>
-<li><strong>polynomial smin</strong> <code>h = clamp(0.5 + 0.5(b−a)/k); mix(b,a,h) − k·h(1−h)</code>: IoU <strong>0.994–0.997</strong> for gap 0–40 at
-  spacing 100 (0.981 at the marginal gap 50); 0.994–0.996 for spacing 60/80 cases.</li>
+<li><strong>polynomial smin</strong> <code>h = clamp(0.5 + 0.5(b−a)/k); mix(b,a,h) − k·h(1−h)</code>: IoU <strong>0.994-0.997</strong> for gap 0-40 at
+  spacing 100 (0.981 at the marginal gap 50); 0.994-0.996 for spacing 60/80 cases.</li>
 <li>exponential smin <code>−k·log(e^{−a/k} + e^{−b/k})</code>: IoU 0.985 at best (gap 40, spacing 100), and it bulges the entire
   outline (predicts a bigger bounding box, which the captures do not show).</li>
-<li>blurred-coverage metaball (Gaussian blur of the union mask, threshold): IoU 0.85–0.94. Rejected.</li>
+<li>blurred-coverage metaball (Gaussian blur of the union mask, threshold): IoU 0.85-0.94. Rejected.</li>
 </ul>
 <p>Fitted polynomial <code>k</code> (pt) versus gap, background-window captures:</p>
 <table>
@@ -206,7 +205,7 @@ fits worse. Pane corner radius is exact.</p>
 <td></td>
 <td>60</td>
 <td></td>
-<td>— (no bridge)</td>
+<td>none (no bridge)</td>
 <td></td>
 <td></td>
 </tr>
@@ -244,11 +243,11 @@ fits worse. Pane corner radius is exact.</p>
 66.7, 71.4, 76.9, 83.3, 90.9, 100; spacing 150: 86.5, 102.3, 125; spacing 80: 40, 45.7, 53.3, 64, 80). At <code>g = M/2</code>
 it reaches <code>k = M = 2g</code>, which is exactly the polynomial bridging limit; for <code>g &gt; M/2</code> the <code>min(M, …)</code> cap keeps
 <code>k &lt; 2g</code>, no bridge, and the remaining bulge fades out at <code>g = M</code> because <code>|a−b| ≥ k</code> there.</p>
-<p>Two caveats: a 15–20 % increase of fitted <code>k</code> when the second pane is offset diagonally (rect gaps x=40 with y
+<p>Two caveats: a 15-20 % increase of fitted <code>k</code> when the second pane is offset diagonally (rect gaps x=40 with y
 offset 20 → 84, offset 60 → 92), and the diagonal corner fits (96, 144, 176 for SDF gaps 54, 132, 160) are not all
 captured by the single <code>k(M, g)</code> formula. Treat it as an accurate axis-aligned fit, approximate off-axis.</p>
 <p>Radius has no effect on <code>k</code>: radius 20 and radius 60 both fit <code>k = 82</code> at gap 40, spacing 100.</p>
-<h3 id="finding-3-what-the-trace-shows-no-measurable-pane-scaling-mixed-styles-cost-2">Finding 3 — what the trace shows: no measurable pane scaling; mixed styles cost ~2×</h3>
+<h3 id="finding-3-what-the-trace-shows-no-measurable-pane-scaling-mixed-styles-cost-2">Finding 3: what the trace shows: no measurable pane scaling; mixed styles cost ~2×</h3>
 <p>The public header states the container "merges descendants together if the views are sufficiently similar and within
 the proximity specified in <code>spacing</code>" and "processes similar glass effect views as a batch to improve performance".
 The style-mismatch result above is the observable form of "sufficiently similar".</p>
@@ -256,7 +255,7 @@ The style-mismatch result above is the observable form of "sufficiently similar"
 <ul>
 <li><strong>The app does no Metal work.</strong> <code>mergetool</code> has zero Metal command buffers and encoders. The glass is a
   CoreAnimation backdrop layer: WindowServer (pid 673) composites the whole desktop in one command buffer per frame
-  (164–177 frames over the 3 s slide, ~57 fps), reading our 2360×1640 window surface with one
+  (164-177 frames over the 3 s slide, ~57 fps), reading our 2360×1640 window surface with one
   <code>coreanimation.offscreen-encoder</code> or <code>coreanimation.assembly-encoder</code> per frame (about 0.1 ms GPU each). Nothing in
   WindowServer writes that window surface with Metal; the app's own content is drawn by CoreGraphics.</li>
 <li><strong>Backdrop blur is compute on display-sized surfaces (for the surfaces the trace can see).</strong> WindowServer contains
@@ -271,10 +270,10 @@ The style-mismatch result above is the observable form of "sufficiently similar"
   series: 5 panes spacing 0 4.5/frame (172), spacing 100 3.8/frame (169), spacing 300 3.5/frame (171); 10 panes
   spacing 0 3.3/frame (153), spacing 100 3.1/frame (172). Labels are system-wide per frame (Dock and menu-bar glass
   blurs included); there is no 0-pane or hidden-window control and no repeats yet (1 pane 3.5 vs 2 panes 1.6 shows
-  noise larger than any sub-1/frame signal), so these absolute counts cannot show whether our panes add blur work —
-  they only rule out a 5×–10× growth.</li>
+  noise larger than any sub-1/frame signal), so these absolute counts cannot show whether our panes add blur work;
+  they only rule out a 5-10× growth.</li>
 <li><strong>Mixed styles cost ~2.3×.</strong> 10 panes alternating <code>regular</code>/<code>clear</code> at spacing 100 gave 7.1 blur dispatches/frame
-  (1222 in 172 frames) vs 3.1/frame for same-style 10 panes — the one real signal in the matrix. Whether that
+  (1222 in 172 frames) vs 3.1/frame for same-style 10 panes. That is the one real signal in the matrix. Whether that
   batching is per style group or per contiguous style run (5 regular then 5 clear, vs alternating) has not been
   tested.</li>
 <li>A static 10-pane window was recomposited only 62 times in 4.7 s and the blur work appeared only in those frames
@@ -287,7 +286,7 @@ shape draws per group: all encoders of a frame share one command buffer and labe
 counts. One quad per merged blob remains our design (a continuous field has one outline), not a measured Apple pass
 count. Our prototype's own numbers show what one pass per group is worth on our shader (see "Frame times"): one
 backdrop capture + mip chain + one draw per group instead of one per card.</p>
-<h3 id="finding-4-sdf-caching">Finding 4 — SDF caching</h3>
+<h3 id="finding-4-sdf-caching">Finding 4: SDF caching</h3>
 <p>Metal System Trace shows the same backdrop/filter layer objects and blur encoders recurring every frame, and no
 texture that looks like a baked SDF among the tracked IOSurfaces; but memoryless render targets and private CA
 textures are invisible to the trace, so this is not proof either way. What the silhouettes show: the merge is a pure
@@ -296,13 +295,13 @@ repeated captures), and every capture is stable ~0.5 s after a configuration cha
 distance field to a texture per layout change or evaluates it per frame is still unknown. For us the analytic field is
 cheap at dashboard card counts (≤ 10 panes); a baked field is the obvious next step if refraction needs many more
 members.</p>
-<h3 id="finding-5-stability-while-morphing">Finding 5 — stability while morphing</h3>
+<h3 id="finding-5-stability-while-morphing">Finding 5: stability while morphing</h3>
 <ul>
 <li>As panes separate at spacing 100 the neck thins: the top of the neck (lowest point of the valley at the gap
-  centre line, y in pane coordinates, panes at y 310–510) moves from y = 340.2 at gap 40 to 348.8 at gap 45 and
+  centre line, y in pane coordinates, panes at y 310-510) moves from y = 340.2 at gap 40 to 348.8 at gap 45 and
   361.8 at gap 50 (in the background window); the bridge is gone at 55. At gap 50 the bridge is only a narrow
   column near the middle of the facing edges (96 pt tall, apex 361.5 to bottom 457, vs the full 200 pt pane). The bevel/rim is continuous around the neck in every
-  capture — the dark rim hairline and bright bevel follow the merged contour with no seam or doubled rim, and the
+  capture: the dark rim hairline and bright bevel follow the merged contour with no seam or doubled rim, and the
   refracted backdrop bends continuously across the neck (no straight seam line between the panes). This is what a
   single SDF gradient gives for free.</li>
 <li><strong>The key window state changes the outline.</strong> The same config (gap 40, spacing 100) in an active/key titled
@@ -311,21 +310,21 @@ members.</p>
   more area. Not investigated further (it could be an inactive-window appearance variant of the glass or the rim
   shading differently); keep the window state fixed when comparing runs.</li>
 </ul>
-<h3 id="finding-6-backdrop-cost">Finding 6 — backdrop cost</h3>
+<h3 id="finding-6-backdrop-cost">Finding 6: backdrop cost</h3>
 <p>At the sizes tested (180×130 panes, 1/2/5/10 panes, slide animation at 60 Hz) the probe's <code>CADisplayLink</code> stayed at
-57–60 fps for every configuration and spacing (0, 100, 300) and for mixed styles; WindowServer CPU was ~1.2–1.5 s
-per 2.3 s window both idle and animating, and machine-wide GPU utilisation was 66–83 % with a 74 % idle baseline
+57-60 fps for every configuration and spacing (0, 100, 300) and for mixed styles; WindowServer CPU was ~1.2-1.5 s
+per 2.3 s window both idle and animating, and machine-wide GPU utilisation was 66-83 % with a 74 % idle baseline
 from other apps on this 5 K display. The compositor never showed a frame-rate cost above this machine's baseline.
 The trace adds that the app process contributes no Metal commands, the whole per-frame composite work happens in
 WindowServer, and single-run blur dispatches did not grow with pane count while mixed styles cost ~2.3× (finding 3;
 no 0-pane baseline or repeats yet, so only the mixed-style difference is solid). The merged silhouette being a
 single continuous refraction (no doubled image or seam in the neck) is consistent with one backdrop per blob; our
-prototype takes that route (one copy + mip chain per group). Summed WindowServer GPU channel time varied 0.7–2.4 s
-across 3.5–4.7 s traces with other desktop activity and is not a usable absolute cost.</p>
+prototype takes that route (one copy + mip chain per group). Summed WindowServer GPU channel time varied 0.7-2.4 s
+across 3.5-4.7 s traces with other desktop activity and is not a usable absolute cost.</p>
 <h2 id="metal-system-trace-xcode-273">Metal System Trace (Xcode 27.3)</h2>
-<p>Instruments now runs on Orca with the App Store Xcode 27.3 (27C47), selected per command with
+<p>Instruments now runs with the App Store Xcode 27.3 (27C47), selected per command with
 <code>DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer</code>; <code>xctrace</code> comes from the old 27.0 beta, whose
-<code>DTServiceHub</code> taskgated kills (<code>SIGKILL (Code Signature Invalid)</code>, <code>Taskgated Invalid Signature</code>) on the 27.4 OS.
+<code>DTServiceHub</code> taskgated kills (<code>SIGKILL (Code Signature Invalid)</code>, <code>Taskgated Invalid Signature</code>) on macOS 27.4.
 Reproduction:</p>
 <pre class="hl"><code><span class="nv">DEVELOPER_DIR</span><span class="o">=</span>/Applications/Xcode.app/Contents/Developer<span class="w"> </span>xcrun<span class="w"> </span>xctrace<span class="w"> </span>record<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--template<span class="w"> </span><span class="s1">'Metal System Trace'</span><span class="w"> </span>--launch<span class="w"> </span>--output<span class="w"> </span>/tmp/mst.trace<span class="w"> </span>--time-limit<span class="w"> </span>6s<span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
@@ -337,8 +336,8 @@ xcrun<span class="w"> </span>xctrace<span class="w"> </span><span class="nb">exp
 <code>metal-object-label</code> (encoder and layer names: <code>coreanimation.*</code>, blur/dispatch labels), <code>metal-io-surface-access</code>
 (IOSurface sizes), <code>metal-command-buffer-frame-assignment</code> (frame numbers, compositor flag). The trace matrix used
 1/2/5/10 panes sweep (spacing 0), 5 and 10 panes slide at spacing 0/100/300, 10 panes mixed <code>regular,clear</code> slide,
-and a static 10-pane control; analysis scripts in <code>~/glass-playground/merge-probe/</code> (<code>run_traces.py</code>,
-<code>summarize_trace.py</code>, <code>analyze2.py</code>, <code>xctrace_parse.py</code>). Limits: the launched app's application-level tables are
+and a static 10-pane control; analysis scripts used for these counts are <code>run_traces.py</code>,
+<code>summarize_trace.py</code>, <code>analyze2.py</code> and <code>xctrace_parse.py</code> (not part of this repository). Limits: the launched app's application-level tables are
 empty (<code>target-pid SINGLE</code>), the TOC has no track list, <code>gpu-counter-value</code> and <code>display-compositor-interval</code> are
 empty, and WindowServer cannot be frame-debugged for shader/asset inspection (and must not be per the brief).</p>
 <h2 id="what-we-could-not-measure">What we could not measure</h2>
@@ -355,25 +354,25 @@ empty, and WindowServer cannot be frame-debugged for shader/asset inspection (an
   WindowServer, not by our process's Metal queue (our probe's main thread is idle during animation; the trace shows
   zero command buffers from the app).</li>
 <li><strong>Why the key window's silhouette differs</strong> (finding 5) was not diagnosed; one candidate is shading (inactive glass
-  has a dimmer rim/specular, which a low mask threshold picks up as a slightly larger outline) rather than geometry —
+  has a dimmer rim/specular, which a low mask threshold picks up as a slightly larger outline) rather than geometry;
   untested.</li>
 </ul>
 <h2 id="merge-design-for-our-shader-implemented-in-srcborosilicategpupy">Merge design for our shader (implemented in <code>src/borosilicate/gpu.py</code>)</h2>
 <p><code>GpuGround.merge</code> (default <code>False</code>) and <code>GpuGround.mergeDistance</code> (default <code>80.0</code>, logical px, scaled by the device
 pixel ratio when used). Playground: checkbox <strong>merge nearby panes</strong> (default off, turned on automatically when the
-layout/state has metaball cards) and slider <strong>merge distance</strong> (0–160 px). The default layout includes a <strong>metaball</strong>
+layout/state has metaball cards) and slider <strong>merge distance</strong> (0-160 px). The default layout includes a <strong>metaball</strong>
 cluster (three round liquid cards 8 px apart, add look <code>metaball</code> adds another trio) so the demo shows the merge on
 launch.</p>
 <ul>
 <li><strong>Grouping (CPU, <code>mergeGroups</code>)</strong>: only consecutive liquid GPU cards with the same whole style (<code>Glass.key()</code>:
-  style, tint, lens, bevel, edge, …) group — a frost card, a CPU-face card or a differently-styled card breaks the
+  style, tint, lens, bevel, edge, …) group; a frost card, a CPU-face card or a differently-styled card breaks the
   run, keeping z-order safe. Two rects are linked when <code>dx &lt; M</code> and <code>dy &lt; M</code> for the axis gaps; connected components
   (union-find) are the groups. This matches the measured Chebyshev window; note Apple also merges differing tints
   (and our shader does not blend them yet, so we group only matching looks). A group larger than 8 is chunked with a
   <code>RuntimeWarning</code> (chunks may show a seam; see limits).</li>
 <li><strong>Kernel (<code>mergeK</code>, <code>mergePairs</code>)</strong>: for each linked pair with <code>g = max(dx, dy)</code>,
   <code>k = min(M, M² / (2·(M − g)))</code>. The shader evaluates <code>min_{i&lt;j} smin(d_i, d_j, k_ij)</code> with a per-pair 8×8 kernel
-  matrix (<code>uK[64]</code>) — order-independent, matches the pair fits, and never dips more than <code>k_max/4</code> below the nearest
+  matrix (<code>uK[64]</code>), order-independent, matches the pair fits, and never dips more than <code>k_max/4</code> below the nearest
   member, so the bbox margin stays <code>ceil(k_max/4) + 4</code>. A bridge exists for <code>g &lt; M/2</code>, matching Apple's threshold;
   <code>k</code> is capped at <code>M</code> for <code>g ≥ M/2</code> and jumps to 0 at <code>g = M</code> (no fade yet, so the outline can pop crossing that
   threshold); <code>k = 0</code> pairs are a plain <code>min</code>.</li>
@@ -383,7 +382,7 @@ launch.</p>
   <code>uRects[8]</code>, <code>uRadii[8]</code>, <code>uK[64]</code>, <code>uCount</code>). Silhouette, bevel field (<code>turn</code> radius per member), gradient,
   <code>into</code> corner damping and rim normal all read the merged field; the Snell table, lens, tint, rims, vibrancy and
   edge bleed come from the group's first member. Singleton groups and <code>merge == False</code> take the original per-card
-  path unchanged — verified byte-identical output for far-apart cards with merge on vs off.</li>
+  path unchanged; verified byte-identical output for far-apart cards with merge on vs off.</li>
 <li><strong>Panning apart</strong>: with <code>M = 80</code>, a pair at gap 38 merges, at 42 does not; the neck narrows continuously to the
   parity limit and then the <code>k</code> cap leaves a lean that holds until just inside <code>g = M</code>, where <code>k</code> jumps from <code>M</code> to 0
   (no fade yet, so the outline can pop). Dragging a card in the playground updates the group on every frame (pure CPU
@@ -395,11 +394,11 @@ launch.</p>
   single-card corner normal; no baked SDF cache; each group still copies/mips the whole viewport; the per-member
   squircle-normalisation branch runs for the whole group when any member is squircle.</li>
 </ul>
-<h2 id="frame-times-ours-vs-apples-orca-m2-pro-2026-12-18">Frame times — ours vs Apple's (Orca, M2 Pro, 2026-12-18)</h2>
+<h2 id="frame-times-ours-vs-apples-macos-apple-silicon-2026-12-18">Frame times: ours vs Apple's (macOS, Apple silicon, 2026-12-18)</h2>
 <p><strong>Ours</strong> (<code>bench_ours.py</code>, 1180×820 playground window, 180×130 panes in a 5-column grid, gap 20, merge distance
 80 px, <code>--engine gpu</code>, 60 timed <code>grabFramebuffer</code> calls after warm-up, best median of 3 trials; <code>grabFramebuffer</code>
 forces a synchronised readback so it is an upper bound on frame cost and includes the ~9 ms readback floor seen at
-1 pane. <code>paint</code> is <code>paintGL</code>'s own wall time, i.e. CPU submit time, not GPU time — no GL timer query was used):</p>
+1 pane. <code>paint</code> is <code>paintGL</code>'s own wall time, i.e. CPU submit time, not GPU time; no GL timer query was used):</p>
 <table>
 <thead>
 <tr>
@@ -431,21 +430,21 @@ forces a synchronised readback so it is an upper bound on frame cost and include
 </tr>
 </tbody>
 </table>
-<p>One backdrop capture + mip chain + one pass per group instead of one per card cuts the CPU submit time at 5–10
+<p>One backdrop capture + mip chain + one pass per group instead of one per card cuts the CPU submit time at 5-10
 panes (1.13 → 0.52 ms at 5, 1.53 → 0.72 ms at 10) and the readback-inclusive grab median (16.02 → 8.43 ms at 5,
 16.39 → 13.00 ms at 10). The saving comes from fewer full-viewport blits and mip chains, not from the merge
 itself; a renderer that crops the backdrop would see a smaller difference (the copy and mip of the whole viewport
 is now the main per-group cost in our prototype, and the obvious next optimisation is to blit only the scissored
 region into a small FBO before mipping).</p>
 <p><strong>Apple</strong> (<code>perf_apple.py</code>, same pane size and grid, <code>NSGlassEffectContainerView</code>, slide animation at 60 Hz):
-<code>CADisplayLink</code> 57.3–60.1 fps for 1, 2, 5 and 10 panes at spacing 0/100/300 and with mixed <code>regular/clear</code> styles;
-WindowServer CPU 1.21–1.54 s per ~2.3 s window (idle baseline 1.51 s per 2.5 s); machine-wide GPU utilisation 66–
-83 % with a 74 % idle baseline. Metal System Trace on the same configs shows 164–177 composites in a 3 s slide
+<code>CADisplayLink</code> 57.3-60.1 fps for 1, 2, 5 and 10 panes at spacing 0/100/300 and with mixed <code>regular/clear</code> styles;
+WindowServer CPU 1.21-1.54 s per ~2.3 s window (idle baseline 1.51 s per 2.5 s); machine-wide GPU utilisation 66-
+83 % with a 74 % idle baseline. Metal System Trace on the same configs shows 164-177 composites in a 3 s slide
 (~57 fps) with single-run blur counts flat across pane counts and the mixed-style ~2.3× cost in finding 3 (no 0-pane
 baseline yet); the app process contributes no Metal commands. In short: at these sizes Apple sustains display cadence
 with cost under this machine's noise
-floor. The two sides are not like-for-like — ours is CPU submit time (0.5–0.8 ms paint) plus a readback-inclusive
-grab (8–16 ms, readback-dominated), Apple's is WindowServer's full composite — so no GPU-vs-GPU comparison is made
+floor. The two sides are not like-for-like: ours is CPU submit time (0.5-0.8 ms paint) plus a readback-inclusive
+grab (8-16 ms, readback-dominated), while Apple's is WindowServer's full composite, so no GPU-vs-GPU comparison is made
 yet; that needs GL timer queries (<code>GL_TIME_ELAPSED</code>) on our side.</p>
 </main></div>
 <footer class="foot">

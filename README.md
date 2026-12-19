@@ -2,42 +2,36 @@
 
 ![Glass panes over a photo](site/assets/hero.png)
 
-Borosilicate draws refractive glass panes over a backdrop in Qt (PySide6). Each pane has a rounded bevel that bends
-the picture behind it by Snell's law, with per-channel dispersion, a lit rim, tint and blur. A GPU shader (OpenGL 4.1
-core) draws it in real time, and CPU kernels (Rust, C or numpy) draw the same look when there is no GPU context.
-Nearby panes can merge into one blob. The package has a `GlassView` widget, a Qt-free glass model, a playground and a
-checker renderer.
-
-> The name is a placeholder and may change. `import borosilicate` will change with it.
+Borosilicate is a glass widget for Qt (PySide6). A pane's rounded bevel bends the picture behind it by Snell's law,
+with per-channel dispersion, a lit rim, tint and blur. A GPU shader draws it in real time; when there is no GPU
+context, Rust, C or numpy kernels build the same look on the CPU. Nearby panes can merge into one blob. The package
+contains the `GlassView` widget, a Qt-free glass model, a playground and a checker renderer.
 
 ## Features
 
 - Two styles: `liquid` (clear glass with a lens-like bevel) and `frost` (blurred, tinted, with a rim and a sheen).
 - A `look: thin` preset for a thin, clear bevel.
-- Bevel cross-sections you can choose: named shapes (`squircle`, `soft`, `circle`, `chamfer`, `ogee`, `lip`), a
-  superellipse exponent, or your own points joined by a monotone cubic. Any shape can be squeezed and scaled with
-  `width` and `height`.
-- Snell refraction computed from the bevel shape and a glass index of 1.5, with red, green and blue bent apart.
+- Bevel cross-sections: named shapes (`squircle`, `soft`, `circle`, `chamfer`, `ogee`, `lip`), a superellipse
+  exponent, or your own points joined by a monotone cubic. Squeeze or scale any shape with `width` and `height`.
+- Snell refraction from the bevel shape and a glass index of 1.5, with red, green and blue bent apart.
 - Pane merging: nearby liquid panes of the same style join into one smooth shape (GPU tier).
 - Panes refract the panes beneath them (GPU tier).
-- Panes drag with the mouse, or you can turn that off.
-- A Qt-free model (`Glass`, `decode`, `render`) that gives you a CPU face as a numpy array, to paint yourself.
-- Four rendering tiers with automatic fallback, and a playground to tune every setting live.
+- Mouse dragging for panes, which you can turn off.
+- A Qt-free model (`Glass`, `decode`, `render`) that returns a pane face as a numpy array for your own painter.
+- Four rendering tiers with automatic fallback, plus a playground for tuning every setting live.
 
 ## Install
 
-There is no PyPI release yet. Install from a git checkout (or `pip install git+<repository URL>`):
-
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e .
+.venv/bin/pip install borosilicate
 ```
 
 Optional extras:
 
 ```sh
-.venv/bin/pip install -e '.[native]'   # macOS only: the playground's native engine (PyObjC)
-.venv/bin/pip install -e '.[test]'     # pytest
+.venv/bin/pip install 'borosilicate[native]'   # macOS only: the playground's native engine (PyObjC)
+.venv/bin/pip install 'borosilicate[test]'     # pytest
 ```
 
 The optional Rust kernel speeds up the CPU tier:

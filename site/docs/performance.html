@@ -11,7 +11,6 @@
 <header class="top"><div class="wrap">
 <a class="brand" href="../index.html">Borosilicate</a>
 <nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
-<!-- REPLACE: repository URL -->
 <a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
 </div></header>
 <div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
@@ -61,8 +60,8 @@
 </table>
 <p>All CPU tiers compute the same face: the Rust and C code are ports of the numpy <code>_liquid</code> function (<code>box blur</code>, the
 Snell pull, dispersion, tint, haze, light). The tests check Rust against numpy to within 1/255 of a channel.</p>
-<p>The C kernel is built on a background thread started at import, so the first face does not wait for the compiler. Until
-it is done, the numpy path is used. On macOS the build is skipped unless the command line tools are installed
+<p>The C kernel compiles on a background thread when the first face is requested, so the first face can use numpy
+while the compiler runs. On macOS the build is skipped unless the command line tools are installed
 (<code>xcode-select -p</code>), because <code>cc</code> would otherwise open an install dialog. The build uses <code>-O3</code> and no fast-math, so the
 same source gives the same pixels on every machine. The compiled library is cached under
 <code>~/.cache/borosilicate/native</code> (<code>$XDG_CACHE_HOME</code>) or <code>~/Library/Caches/borosilicate/native</code> on macOS.</p>
@@ -117,7 +116,7 @@ maturin<span class="w"> </span>develop<span class="w"> </span>--release<span cla
 </ul>
 <h2 id="numbers-from-the-research-notes">Numbers from the research notes</h2>
 <p><a href="glass-merge.html">glass-merge.md</a> records frame times for the GPU tier, with their context: a 1180 x 820 playground
-window on an M2 Pro (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed
+window on an Apple silicon Mac (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed
 <code>grabFramebuffer</code> calls (so a readback is included, about 9 ms at one pane). With merging off the grab median was
 9.46 ms at 1 pane, 11.30 ms at 2, 16.02 ms at 5 and 16.39 ms at 10; with merging on 9.11, 9.53, 8.43 and 13.00 ms.
 <code>paintGL</code>'s own CPU submit time was 0.5 to 1.5 ms across those. These numbers are for that machine and test only; they

@@ -11,7 +11,6 @@
 <header class="top"><div class="wrap">
 <a class="brand" href="index.html">Borosilicate</a>
 <nav><a href="index.html#features">Features</a><a href="index.html#examples">Examples</a><a href="docs/getting-started.html">Docs</a>
-<!-- REPLACE: repository URL -->
 <a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
 </div></header>
 
@@ -19,19 +18,19 @@
 <section class="hero">
 <div class="wrap">
 <h1>Refractive glass panes for Qt</h1>
-<p class="lede">Borosilicate bends the picture behind a rounded pane by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; Rust, C and numpy kernels draw the same look when there is no GPU context.</p>
+<p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; without a GL context, Rust, C and numpy kernels build the same face.</p>
 <p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
 <a class="btn ghost" href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
 <img class="heroimg" src="assets/hero.png" alt="Large type behind three round glass lenses that bend the letters, a dark glass card and a frosted toolbar pill" width="1600" height="900">
 <pre class="install"><code>python3 -m venv .venv
-.venv/bin/pip install -e .     # from a checkout; no PyPI release yet</code></pre>
+.venv/bin/pip install borosilicate</code></pre>
 </div>
 </section>
 
 <section id="features" class="wrap">
 <h2>Features</h2>
 <div class="grid">
-<div class="card"><h3>GPU shader, CPU fallbacks</h3><p>An OpenGL 4.1 core fragment shader draws every pane. Without a context it falls back to Rust, then C, then numpy kernels that build the same face.</p></div>
+<div class="card"><h3>GPU shader, CPU fallbacks</h3><p>An OpenGL 4.1 core fragment shader draws every pane. Without a context, Rust, then C, then numpy kernels build the same face.</p></div>
 <div class="card"><h3>Liquid and frost</h3><p><code>liquid</code> is clear glass with a lens-like bevel; <code>frost</code> blurs, tints and adds a rim and sheen. <code>look: thin</code> gives a thin, clear bevel.</p></div>
 <div class="card"><h3>Snell refraction, dispersion</h3><p>The bevel's cross-section is turned into refraction at a glass index of 1.5, with red, green and blue bent apart.</p></div>
 <div class="card"><h3>Tint, haze, blur, rim light</h3><p>Every look is a handful of settings given as shares of the pane's short side, so it stays the same when a pane is resized.</p></div>

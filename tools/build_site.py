@@ -56,7 +56,6 @@ HEAD = '''<!DOCTYPE html>
 <header class="top"><div class="wrap">
 <a class="brand" href="{up}index.html">Borosilicate</a>
 <nav><a href="{up}index.html#features">Features</a><a href="{up}index.html#examples">Examples</a><a href="{up}docs/getting-started.html">Docs</a>
-<!-- REPLACE: repository URL -->
 <a href="{repo}">GitHub</a></nav>
 </div></header>
 '''

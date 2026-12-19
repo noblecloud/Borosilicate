@@ -11,7 +11,6 @@
 <header class="top"><div class="wrap">
 <a class="brand" href="../index.html">Borosilicate</a>
 <nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
-<!-- REPLACE: repository URL -->
 <a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
 </div></header>
 <div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
@@ -39,8 +38,8 @@ context could be made, <code>merge</code> is accepted and does nothing.</p>
 <p>Panes merge when all of these hold:</p>
 <ul>
 <li>They are <code>liquid</code> panes. Frost panes never merge.</li>
-<li>They have the same style: the whole <code>Glass</code> (<code>Glass.key()</code>: tint, lens, bevel, edge and the rest), not just the style
-  name. Radius and <code>squircle</code> may differ per pane.</li>
+<li>They share the same style, down to every field of <code>Glass</code> (<code>Glass.key()</code>: tint, lens, bevel, edge and the rest).
+  Radius and <code>squircle</code> can differ between panes.</li>
 <li>They are next to each other in stacking order. A pane of another style between them breaks the run, so the
   stacking order is kept.</li>
 <li>Both gaps between their rectangles, horizontal and vertical, are under <code>mergeDistance</code> (in logical pixels). Panes

@@ -18,8 +18,8 @@ context could be made, `merge` is accepted and does nothing.
 Panes merge when all of these hold:
 
 - They are `liquid` panes. Frost panes never merge.
-- They have the same style: the whole `Glass` (`Glass.key()`: tint, lens, bevel, edge and the rest), not just the style
-  name. Radius and `squircle` may differ per pane.
+- They share the same style, down to every field of `Glass` (`Glass.key()`: tint, lens, bevel, edge and the rest).
+  Radius and `squircle` can differ between panes.
 - They are next to each other in stacking order. A pane of another style between them breaks the run, so the
   stacking order is kept.
 - Both gaps between their rectangles, horizontal and vertical, are under `mergeDistance` (in logical pixels). Panes

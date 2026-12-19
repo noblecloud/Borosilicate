@@ -6,12 +6,12 @@ Python 3.10 or newer. Borosilicate needs PySide6 6.8+, numpy and Pillow, which `
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e .          # from a checkout
+.venv/bin/pip install borosilicate
 ```
 
 Optional parts:
 
-- `pip install -e '.[native]'` adds PyObjC for the playground's macOS `native` engine. It is not needed for the library.
+- `pip install 'borosilicate[native]'` adds PyObjC for the playground's macOS `native` engine. It is not needed for the library.
 - The Rust CPU kernel, see [performance](performance.md).
 - scipy is used if present for one blur; a numpy fallback is used without it.
 

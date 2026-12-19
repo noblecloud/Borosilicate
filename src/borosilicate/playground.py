@@ -1055,7 +1055,7 @@ class Playground(QWidget):
 
 	def openEngine(self, engine, shot=None):
 		"""Start a new window of `engine` with these cards: a child process with the environment that makes it pick that kernel."""
-		handle, path = tempfile.mkstemp(prefix='glass-playground-', suffix='.json')
+		handle, path = tempfile.mkstemp(prefix='borosilicate-', suffix='.json')
 		with os.fdopen(handle, 'w') as f:
 			json.dump(self.snapshot(), f)
 		argv, env = launchCommand(engine, state=path, shot=shot, scale=self.ground.scale)

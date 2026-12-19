@@ -31,7 +31,7 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 
 | method | what it does |
 |---|---|
-| `addPane(rect, style='liquid', radius=40.0, squircle=True, name='')` | Adds a pane on top of the others and returns the `GlassPane`. `rect` is a `QRectF` in logical pixels. If `radius` is at least half the plane's short side the corners are a circle or capsule, whatever `squircle` says. |
+| `addPane(rect, style='liquid', radius=40.0, squircle=True, name='')` | Adds a pane on top of the others and returns the `GlassPane`. `rect` is a `QRectF` in logical pixels. If `radius` is at least half the pane's short side the corners are a circle or capsule, whatever `squircle` says. |
 | `removePane(pane)` | Removes a pane. Raises `ValueError` if it is not in the view. |
 | `clearPanes()` | Removes all panes. |
 | `refresh()` | Repaints after you changed a pane's attributes directly (`pane.rect = ...`, `pane.style = ...`). The setters on `GlassPane` call it already. |

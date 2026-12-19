@@ -14,8 +14,8 @@
 All CPU tiers compute the same face: the Rust and C code are ports of the numpy `_liquid` function (`box blur`, the
 Snell pull, dispersion, tint, haze, light). The tests check Rust against numpy to within 1/255 of a channel.
 
-The C kernel is built on a background thread started at import, so the first face does not wait for the compiler. Until
-it is done, the numpy path is used. On macOS the build is skipped unless the command line tools are installed
+The C kernel compiles on a background thread when the first face is requested, so the first face can use numpy
+while the compiler runs. On macOS the build is skipped unless the command line tools are installed
 (`xcode-select -p`), because `cc` would otherwise open an install dialog. The build uses `-O3` and no fast-math, so the
 same source gives the same pixels on every machine. The compiled library is cached under
 `~/.cache/borosilicate/native` (`$XDG_CACHE_HOME`) or `~/Library/Caches/borosilicate/native` on macOS.
@@ -67,7 +67,7 @@ maturin develop --release     # installs into the active virtualenv
 ## Numbers from the research notes
 
 [glass-merge.md](glass-merge.md) records frame times for the GPU tier, with their context: a 1180 x 820 playground
-window on an M2 Pro (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed
+window on an Apple silicon Mac (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed
 `grabFramebuffer` calls (so a readback is included, about 9 ms at one pane). With merging off the grab median was
 9.46 ms at 1 pane, 11.30 ms at 2, 16.02 ms at 5 and 16.39 ms at 10; with merging on 9.11, 9.53, 8.43 and 13.00 ms.
 `paintGL`'s own CPU submit time was 0.5 to 1.5 ms across those. These numbers are for that machine and test only; they
