@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Refractive glass panes for Qt (PySide6): a GPU shader with Rust, C and numpy fallbacks"
 readme = "README.md"
 requires-python = ">=3.10"
+authors = [{name = "noblecloud", email = "git@nble.cloud"}]
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 dependencies = [

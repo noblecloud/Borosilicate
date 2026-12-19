@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 noblecloud <git@nble.cloud>
 #include <stdlib.h>
 /* Per-pixel kernels, mirrored from the numpy code they replace. Plain C99, no intrinsics, no fast-math. */
 #include <math.h>

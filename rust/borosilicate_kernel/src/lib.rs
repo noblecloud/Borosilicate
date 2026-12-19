@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Borosilicate glass kernels. Copyright 2026 the Borosilicate authors. Licensed under the GNU General Public License
-// v3.0 or later; see LICENSE at the repository root.
+// Borosilicate glass kernels. Copyright (C) 2026 noblecloud <git@nble.cloud>. Licensed under the GNU General Public
+// License v3.0 or later; see LICENSE at the repository root.
 //
 // A port of src/borosilicate/native/kernels.c (`glass_liquid`, `box_pass`): same formulas, f64 inside, the same
 // clamps and bilinear reads, float32 rounding where the C rounds. Parallel over rows with rayon, GIL released.
