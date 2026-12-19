@@ -50,7 +50,7 @@ app.exec()</code></pre>
 <p>Each is a short runnable script in <code>examples/</code>; add <code>--shot out.png</code> for a 2x screenshot. Everything on the glass (text, icons) is drawn with <code>setOverlay(paint)</code>, and the backdrops are painted in code.</p>
 
 <article class="ex">
-<img src="assets/examples/media-player.png" alt="A now-playing card with album art, progress bar and round transport buttons over a sunset" loading="lazy">
+<img src="assets/examples/media-player.png" width="2400" height="1520" alt="A now-playing card with album art, progress bar and round transport buttons over a sunset" loading="lazy">
 <div><h3>Media player</h3><p>A now-playing card, round transport buttons and an up-next pill, in liquid and frost glass over generated album art.</p>
 <pre><code class="language-python">view = GlassView(use_gpu=False)
 view.setBackdrop(backdrop())
@@ -66,7 +66,7 @@ view.setOverlay(paint)       # text, icons, progress bar</code></pre></div>
 </article>
 
 <article class="ex flip">
-<img src="assets/examples/weather.png" alt="A weather widget with a large temperature, an hourly strip and a six-day outlook over an evening sky" loading="lazy">
+<img src="assets/examples/weather.png" width="2400" height="1520" alt="A weather widget with a large temperature, an hourly strip and a six-day outlook over an evening sky" loading="lazy">
 <div><h3>Weather</h3><p>Three tinted liquid cards: a big temperature, an hourly strip and a 6-day outlook over an evening sky.</p>
 <pre><code class="language-python">view = GlassView(use_gpu=False)
 view.setBackdrop(backdrop())
@@ -78,7 +78,7 @@ view.setOverlay(paint)</code></pre></div>
 </article>
 
 <article class="ex">
-<img src="assets/examples/settings.png" alt="A frosted sidebar beside a liquid-glass preferences sheet with a slider, appearance picker and toggles" loading="lazy">
+<img src="assets/examples/settings.png" width="2400" height="1520" alt="A frosted sidebar beside a liquid-glass preferences sheet with a slider, appearance picker and toggles" loading="lazy">
 <div><h3>Settings</h3><p>A frosted sidebar beside a liquid-glass preferences sheet. Two styles in one view.</p>
 <pre><code class="language-python">view = GlassView(use_gpu=False)
 view.addPane(SIDE, {'style': 'frost', 'tint': '#ffffff',
@@ -89,7 +89,7 @@ view.setOverlay(paint)</code></pre></div>
 </article>
 
 <article class="ex flip">
-<img src="assets/examples/toolbar-merge.png" alt="Round glass buttons ten pixels apart melting into one blob, with two separate lenses above" loading="lazy">
+<img src="assets/examples/toolbar-merge.png" width="2400" height="1520" alt="Round glass buttons ten pixels apart melting into one blob, with two separate lenses above" loading="lazy">
 <div><h3>Toolbar merge <span class="tag">GPU</span></h3><p>Round buttons 10 px apart melt into one blob with <code>merge=True</code>; a pane just outside <code>merge_distance</code> stays separate. This one needs an OpenGL 4.1 context.</p>
 <pre><code class="language-python">view = GlassView(merge=True, merge_distance=80)
 style = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff',
@@ -101,7 +101,7 @@ view.setOverlay(paint)</code></pre></div>
 </article>
 
 <article class="ex">
-<img src="assets/examples/photo-viewer.png" alt="A landscape photo with a glass caption card, round action buttons and a thumbnail strip" loading="lazy">
+<img src="assets/examples/photo-viewer.png" width="2400" height="1520" alt="A landscape photo with a glass caption card, round action buttons and a thumbnail strip" loading="lazy">
 <div><h3>Photo viewer</h3><p>A landscape with a glass caption card, round action buttons and a thumbnail strip, all sharing one style.</p>
 <pre><code class="language-python">view = GlassView(use_gpu=False)
 view.setBackdrop(backdrop())
