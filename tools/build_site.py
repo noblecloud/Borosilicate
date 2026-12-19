@@ -35,7 +35,7 @@ PAGES = [  # (file, nav title)
 
 FOOTER = '''<footer class="foot">
 <div class="wrap">
-<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes.</p>
+<p>Named after borosilicate, the tough glass of lab beakers and old Pyrex dishes — generic for the good stuff.</p>
 <p>GPL-3.0-or-later licence. <a href="{up}index.html#features">Features</a> &middot; <a href="{up}docs/getting-started.html">Docs</a> &middot;
 <a href="{repo}">GitHub</a></p>
 <p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
