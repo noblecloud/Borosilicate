@@ -25,8 +25,8 @@ same window made key/active draws a slightly different outline (see finding 5), 
 - The rim and the refracted backdrop run continuously across the neck — one shape field, one backdrop for the blob.
   Near the threshold the neck thins to a narrow column and then disappears abruptly (gap 50 → 55 at spacing 100).
 - Metal System Trace: the app submits **no Metal work at all**. The glass is a CoreAnimation backdrop layer
-  composited by WindowServer; its blur compute passes batch by style (alternating `regular`/`clear` costs ~2×) and do
-  not scale with the number of panes (finding 3).
+  composited by WindowServer; blur dispatch count did not grow measurably with pane count in single runs (no 0-pane
+  baseline yet), and alternating `regular`/`clear` styles cost ~2× same-style (finding 3).
 
 ## What we measured
 
@@ -116,7 +116,7 @@ captured by the single `k(M, g)` formula. Treat it as an accurate axis-aligned f
 
 Radius has no effect on `k`: radius 20 and radius 60 both fit `k = 82` at gap 40, spacing 100.
 
-### Finding 3 — one pass per group, and what the trace shows (batch by style, not by pane)
+### Finding 3 — what the trace shows: no measurable pane scaling; mixed styles cost ~2×
 
 The public header states the container "merges descendants together if the views are sufficiently similar and within
 the proximity specified in `spacing`" and "processes similar glass effect views as a batch to improve performance".
@@ -129,30 +129,34 @@ Metal System Trace on the probe (3 s slide, 5 panes 180×130, spacing 100, backg
   (164–177 frames over the 3 s slide, ~57 fps), reading our 2360×1640 window surface with one
   `coreanimation.offscreen-encoder` or `coreanimation.assembly-encoder` per frame (about 0.1 ms GPU each). Nothing in
   WindowServer writes that window surface with Metal; the app's own content is drawn by CoreGraphics.
-- **Backdrop blur is compute on display-sized surfaces.** WindowServer contains
+- **Backdrop blur is compute on display-sized surfaces (for the surfaces the trace can see).** WindowServer contains
   `coreanimation.ImageCaptureBackdrop` / `coreanimation.ImageFilterBackdrop` layer objects and pairs of compute
   encoders `coreanimation.compute-downsample-blur-cdm-copy` / `...-no-base-mip` (294 + 292 encoder objects in a
-  4.25 s trace). Every tracked IOSurface they access is display-sized (421 accesses on 6016×3384, 1 on 5120×2880), so
-  the capture is taken from the display framebuffer, not a per-window texture. Any smaller cropped or memoryless render
-  target would not appear in `metal-io-surface-access`, so crop size is not determined.
-- **Blur dispatches do not scale with pane count.** Counting blur-copy compute encoders in the frames where our
-  window was composited, then dividing by those frames: sweep series (spacing 0) 1 pane 3.5/frame (172 frames), 2
-  panes 1.6/frame (87 frames), 5 panes 2.7/frame (170), 10 panes 3.6/frame (161). Slide series: 5 panes spacing 0
-  4.5/frame (172), spacing 100 3.8/frame (169), spacing 300 3.5/frame (171); 10 panes spacing 0 3.3/frame (153),
-  spacing 100 3.1/frame (172). Labels are system-wide per frame (other apps' blurs included), so treat ~±1/frame as
-  noise; there is clearly no 5× or 10× growth.
-- **Mixed styles double it.** 10 panes alternating `regular`/`clear` at spacing 100 gave 7.1 blur dispatches/frame
-  (1222 in 172 frames), ~2.3× the same-style 3.1/frame — the visible form of "similar views batch", and the strongest
-  signal in the matrix.
+  4.25 s trace). Every tracked IOSurface they access is display-sized (421 accesses on 6016×3384, 1 on 5120×2880).
+  Cropped or memoryless render targets are invisible to `metal-io-surface-access`, so this does not establish where
+  the capture is cropped from or rule out a smaller capture surface.
+- **Blur dispatches did not grow measurably with pane count, in single runs.** Counting blur-copy compute encoders in
+  the frames where our window was composited, then dividing by those frames: sweep series (spacing 0) 1 pane 3.5/
+  frame (172 frames), 2 panes 1.6/frame (87 frames), 5 panes 2.7/frame (170), 10 panes 3.6/frame (161). Slide
+  series: 5 panes spacing 0 4.5/frame (172), spacing 100 3.8/frame (169), spacing 300 3.5/frame (171); 10 panes
+  spacing 0 3.3/frame (153), spacing 100 3.1/frame (172). Labels are system-wide per frame (Dock and menu-bar glass
+  blurs included); there is no 0-pane or hidden-window control and no repeats yet (1 pane 3.5 vs 2 panes 1.6 shows
+  noise larger than any sub-1/frame signal), so these absolute counts cannot show whether our panes add blur work —
+  they only rule out a 5×–10× growth.
+- **Mixed styles cost ~2.3×.** 10 panes alternating `regular`/`clear` at spacing 100 gave 7.1 blur dispatches/frame
+  (1222 in 172 frames) vs 3.1/frame for same-style 10 panes — the one real signal in the matrix. Whether that
+  batching is per style group or per contiguous style run (5 regular then 5 clear, vs alternating) has not been
+  tested.
 - A static 10-pane window was recomposited only 62 times in 4.7 s and the blur work appeared only in those frames
   (3.6/frame), confirming the work follows redraws rather than display vsyncs.
 
-So backdrop capture/blur is batched per style group, not per pane; merging (spacing) adds no blur passes and may save
-a few (difference within noise). This does **not** count the shape draws per group: all encoders of a frame share
-one command buffer and labels do not expose per-window draw counts. One quad per merged blob remains our design (a
-continuous field has one outline), not a measured Apple pass count. Our prototype's own numbers show what one pass
-per group is worth on our shader (see "Frame times"): one backdrop capture + mip chain + one draw per group instead
-of one per card.
+These single-run counts are consistent with backdrop work shared across panes rather than one capture per pane, but
+that is not proven without a 0-pane baseline, repeats and a grouped-vs-alternating pair; the solid measurement is the
+mixed-style ~2.3× cost. Merging (spacing) shows no measurable change (within noise). This does **not** count the
+shape draws per group: all encoders of a frame share one command buffer and labels do not expose per-window draw
+counts. One quad per merged blob remains our design (a continuous field has one outline), not a measured Apple pass
+count. Our prototype's own numbers show what one pass per group is worth on our shader (see "Frame times"): one
+backdrop capture + mip chain + one draw per group instead of one per card.
 
 ### Finding 4 — SDF caching
 
@@ -187,8 +191,8 @@ At the sizes tested (180×130 panes, 1/2/5/10 panes, slide animation at 60 Hz) t
 per 2.3 s window both idle and animating, and machine-wide GPU utilisation was 66–83 % with a 74 % idle baseline
 from other apps on this 5 K display. The compositor never showed a frame-rate cost above this machine's baseline.
 The trace adds that the app process contributes no Metal commands, the whole per-frame composite work happens in
-WindowServer, and backdrop blur compute is batched by style rather than per pane (finding 3): 10 same-style panes
-cost the same ~3 blur dispatches per frame as 1 pane, while mixed styles double it. The merged silhouette being a
+WindowServer, and single-run blur dispatches did not grow with pane count while mixed styles cost ~2.3× (finding 3;
+no 0-pane baseline or repeats yet, so only the mixed-style difference is solid). The merged silhouette being a
 single continuous refraction (no doubled image or seam in the neck) is consistent with one backdrop per blob; our
 prototype takes that route (one copy + mip chain per group). Summed WindowServer GPU channel time varied 0.7–2.4 s
 across 3.5–4.7 s traces with other desktop activity and is not a usable absolute cost.
@@ -252,7 +256,8 @@ launch.
   `k = min(M, M² / (2·(M − g)))`. The shader evaluates `min_{i<j} smin(d_i, d_j, k_ij)` with a per-pair 8×8 kernel
   matrix (`uK[64]`) — order-independent, matches the pair fits, and never dips more than `k_max/4` below the nearest
   member, so the bbox margin stays `ceil(k_max/4) + 4`. A bridge exists for `g < M/2`, matching Apple's threshold;
-  the bulge fades to zero at `g = M` and `k = 0` pairs are a plain `min`.
+  `k` is capped at `M` for `g ≥ M/2` and jumps to 0 at `g = M` (no fade yet, so the outline can pop crossing that
+  threshold); `k = 0` pairs are a plain `min`.
 - **One pass per group (`_group`, `GLASS_GROUP`)**: the group's union bbox is scissored (grown by
   `ceil(k_max/4) + 4`). One framebuffer copy + one mip chain for the whole group, then one full-screen quad whose
   fragment shader evaluates the pairwise smooth-min over up to eight member rounded-rect SDFs (uniform
@@ -261,10 +266,10 @@ launch.
   edge bleed come from the group's first member. Singleton groups and `merge == False` take the original per-card
   path unchanged — verified byte-identical output for far-apart cards with merge on vs off.
 - **Panning apart**: with `M = 80`, a pair at gap 38 merges, at 42 does not; the neck narrows continuously to the
-  parity limit and then the `k` cap leaves a fading bulge until `g = M`. Dragging a card in the playground updates
-  the group on every frame (pure CPU grouping, no cached state). Known: `k` jumps from `M` to 0 at `g = M` (no fade),
-  there is no join/leave hysteresis, and we have not recorded whether Apple's outline steps or fades crossing
-  `spacing`.
+  parity limit and then the `k` cap leaves a lean that holds until just inside `g = M`, where `k` jumps from `M` to 0
+  (no fade yet, so the outline can pop). Dragging a card in the playground updates the group on every frame (pure CPU
+  grouping, no cached state). There is no join/leave hysteresis; we have not recorded whether Apple's outline steps
+  or fades crossing `spacing`.
 - **Limits**: 8 members per pass (larger groups chunk in stacking order and warn); frost cards and CPU faces never
   merge; a group uses the first member's lens/tint/Snell and the smallest member's short side for depth (a large
   card's bevel thins when a small card joins); the rim normal uses the merged field gradient rather than the
@@ -296,7 +301,9 @@ region into a small FBO before mipping).
 `CADisplayLink` 57.3–60.1 fps for 1, 2, 5 and 10 panes at spacing 0/100/300 and with mixed `regular/clear` styles;
 WindowServer CPU 1.21–1.54 s per ~2.3 s window (idle baseline 1.51 s per 2.5 s); machine-wide GPU utilisation 66–
 83 % with a 74 % idle baseline. Metal System Trace on the same configs shows 164–177 composites in a 3 s slide
-(~57 fps) with no pane-count scaling, and the blur compute batching in finding 3; the app process contributes no
-Metal commands. In short: at these sizes Apple sustains display cadence with cost under this machine's noise
-floor; our merged shader sits in the same millisecond budget (0.5–0.8 ms paint for 5–10 panes) and the 8–16 ms grab
-numbers are readback-dominated, not presented frame times.
+(~57 fps) with single-run blur counts flat across pane counts and the mixed-style ~2.3× cost in finding 3 (no 0-pane
+baseline yet); the app process contributes no Metal commands. In short: at these sizes Apple sustains display cadence
+with cost under this machine's noise
+floor. The two sides are not like-for-like — ours is CPU submit time (0.5–0.8 ms paint) plus a readback-inclusive
+grab (8–16 ms, readback-dominated), Apple's is WindowServer's full composite — so no GPU-vs-GPU comparison is made
+yet; that needs GL timer queries (`GL_TIME_ELAPSED`) on our side.
