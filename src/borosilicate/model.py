@@ -13,7 +13,8 @@ from __future__ import annotations
 import functools
 import math
 import os
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
@@ -56,7 +57,6 @@ class Glass:
 	fill: float = 0.35                                        # GPU only (liquid): the fill rim, softer and wider than the key rim, on the sides away from the light, in `color`; share of the key's strength (0 off)
 	vibrancy: float = 0.0                                     # GPU only: 0..1 luma/chroma split of the backdrop: richer colour, the same brightness (0 off)
 	edgeBleed: float = 0.0                                    # GPU only: 0..1 colour of the backdrop just outside the pane bleeds into the rim (0 off)
-	rain: Any = field(default=None, compare=False)            # rain on the pane (accepted by `decode` but not drawn by Borosilicate: it came from LevityDash's rain layer, which is not in this repo): None, 'auto' or a fixed 0..1; not part of the face
 
 	def key(self) -> tuple:
 		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed)
@@ -313,11 +313,31 @@ def edgeTable(edge: Any = 'squircle') -> np.ndarray:
 _SNELL = snellProfile()
 
 
-def decode(value: Any) -> Glass | None:
-	"""``frost``, ``liquid``, or a mapping with ``style`` and any of ``tint``, ``tint-amount``, ``blur``, ``refraction``, ``shine``. ``None``/``false``/``off`` is no glass.
+KNOWN_KEYS = ('style', 'look', 'tint', 'tint-amount', 'blur', 'refraction', 'shine', 'depth', 'bend', 'dispersion',
+              'middle-dispersion', 'saturate', 'zoom', 'haze', 'blur-rim', 'blur-falloff', 'fill', 'vibrancy',
+              'edge-bleed', 'edge', 'light', 'color')
+KNOWN_LOOKS = ('thin',)
 
-	``blur-rim``, ``blur-falloff``, ``fill``, ``vibrancy`` and ``edge-bleed`` are read by the GPU tier only (`borosilicate.gpu`);
-	the CPU face ignores them, so it is unchanged."""
+
+def _pair(value, label):
+	if isinstance(value, str) or not hasattr(value, '__iter__'):
+		raise ValueError(f'glass {label} must be a pair of numbers, not {value!r}')
+	items = list(value)
+	if len(items) != 2:
+		raise ValueError(f'glass {label} must be a pair of numbers, not {value!r}')
+	x, y = (float(v) for v in items)
+	if not (math.isfinite(x) and math.isfinite(y)):
+		raise ValueError(f'glass {label} must be finite numbers, not {value!r}')
+	return x, y
+
+
+def decode(value: Any) -> Glass | None:
+	"""``frost``, ``liquid``, or a mapping with ``style`` and any of the keys in `KNOWN_KEYS` (`tint`, `tint-amount`,
+	`blur`, `bend`, `shine`, `depth`, `light`, `color`, ...). ``None``/``false``/``off`` is no glass. Unknown keys and
+	unknown `look` values warn (a warning lists the known ones); `refraction` is a deprecated alias for `bend`.
+
+	``blur-rim``, ``blur-falloff``, ``fill``, ``vibrancy`` and ``edge-bleed`` are read by the GPU tier only
+	(`borosilicate.gpu`); the CPU face ignores them, so it is unchanged."""
 	if value in (None, False, 0, '', 'off', 'none', 'false'):
 		return None
 	if value is True:
@@ -326,15 +346,31 @@ def decode(value: Any) -> Glass | None:
 		value = {'style': value}
 	if not isinstance(value, dict):
 		raise ValueError(f'glass is frost, liquid or a mapping, not {value!r}')
+	unknown = sorted(set(value) - set(KNOWN_KEYS))
+	if unknown:
+		warnings.warn(f'glass spec ignores unknown key(s) {", ".join(map(str, unknown))}; known keys: '
+		              f'{", ".join(KNOWN_KEYS)}', UserWarning, stacklevel=2)
 	style = str(value.get('style', 'frost')).casefold()
 	if style not in STYLES:
 		raise ValueError(f'glass style {style!r} is not one of {", ".join(STYLES)}')
-	# Liquid starts from Glisse's "clear" glass on a dark page (measured 12-05): barely frosted, washed with white (12% in its shader and 12% more from its CSS background).
+	if 'look' in value and value['look'] not in (None, ''):
+		look = str(value['look']).casefold()
+		if look not in KNOWN_LOOKS:
+			warnings.warn(f'glass look {value["look"]!r} is not one of {", ".join(KNOWN_LOOKS)}; ignored',
+			              UserWarning, stacklevel=2)
+	# Liquid starts from a clear, barely frosted glass with a light wash of white.
 	fields = dict(LIQUID) if style == 'liquid' else {}
 	if style == 'liquid' and str(value.get('look', '')).casefold() == 'thin':
 		fields.update(THIN)
 	if 'tint' in value:
 		fields['tint'] = _rgb(value['tint'])
+	if 'color' in value:
+		fields['color'] = _rgb(value['color'])
+	if 'light' in value:
+		fields['light'] = _pair(value['light'], 'light')
+	deprecated = 'refraction' in value
+	if deprecated:
+		warnings.warn("glass key 'refraction' is deprecated; use 'bend'", DeprecationWarning, stacklevel=2)
 	for key, name in (('tint-amount', 'tintAmount'), ('blur', 'blur'), ('refraction', 'refraction'), ('shine', 'shine'),
 			('depth', 'depth'), ('bend', 'bend'), ('dispersion', 'dispersion'), ('middle-dispersion', 'middleDispersion'), ('saturate', 'saturate'), ('zoom', 'zoom'), ('haze', 'haze'),
 			('blur-rim', 'blurRim'), ('blur-falloff', 'blurFalloff'), ('fill', 'fill'), ('vibrancy', 'vibrancy'), ('edge-bleed', 'edgeBleed')):
@@ -345,15 +381,6 @@ def decode(value: Any) -> Glass | None:
 			fields[name] = number
 	if 'edge' in value:
 		fields['edge'] = decodeEdge(value['edge'])
-	if value.get('rain') not in (None, False, 'off', 'none'):
-		rain = value['rain']
-		if rain is True or str(rain).casefold() == 'auto':
-			fields['rain'] = 'auto'
-		else:
-			number = float(rain)
-			if not 0 <= number <= 1:
-				raise ValueError('glass rain is auto or a number from 0 to 1')
-			fields['rain'] = number
 	if style == 'liquid' and 'refraction' in fields and 'bend' not in fields:
 		# The old knob, how far in the rim reached as a share of the short side, as the bevel's own bend.
 		fields['bend'] = fields['refraction'] / fields.get('depth', Glass.depth)
@@ -406,7 +433,11 @@ _SDF: dict = {}
 
 
 def roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) -> np.ndarray:
-	"""Signed distance to a rounded rectangle (kept per shape, read-only: it depends on nothing else); see `_roundedRectDistance`."""
+	"""Signed distance to a rounded rectangle (kept per shape, read-only: it depends on nothing else); see `_roundedRectDistance`.
+	A radius of at least half the short side is always a circle (or capsule) — `squircle` is ignored there."""
+	short = min(w, h)
+	if radius >= short / 2:
+		squircle = False
 	key = (w, h, round(float(radius), 3), bool(squircle))
 	hit = _SDF.get(key)
 	if hit is None:
@@ -419,7 +450,9 @@ def roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) -
 
 
 def _roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) -> np.ndarray:
-	"""Signed distance to a rounded rectangle, negative inside. `squircle` swaps the circle at each corner for a flatter curve (a continuous-curvature corner)."""
+	"""Signed distance to a rounded rectangle, negative inside. `squircle` swaps the circle at each corner for a flatter curve (a continuous-curvature corner). A radius of at least half the short side is a circle/capsule."""
+	if radius >= min(w, h) / 2:
+		squircle = False
 	if squircle:
 		radius = min(radius*1.25, min(w, h)/2)
 	ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -435,6 +468,7 @@ def _roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) 
 def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, glass: Glass, squircle: bool = False,
            collect: Optional[dict] = None) -> np.ndarray:
 	"""The face of a ``w`` by ``h`` card whose top left is at ``x, y`` on ``ground`` (H x W x 3 floats, 0..1). Returns H x W x 4 straight RGBA."""
+	native.warm()  # start the C kernel build in the background if it has not been started yet (after the engine env is set)
 	short = min(w, h)
 	rad = min(radius, short / 2)
 	GH, GW = ground.shape[:2]
@@ -591,9 +625,9 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		               uv_blue=np.stack([uvs[2][0], uvs[2][1], np.zeros_like(uvs[2][0])], -1))
 	grey = (out @ np.array((.2126, .7152, .0722), np.float32))[..., None]
 	out = np.clip(grey + (out - grey) * glass.saturate, 0, 1)
-	# Not one flat stain (Neal: "it just looks so uniform"): the bevel stays clearest so what it bends shows, the
-	# colour is densest just inside it and thins only a little toward the middle, so the card keeps its own colour (Neal, 12-07), and the pane is lit a
-	# little from the light's side and falls off away from it.
+	# The bevel stays clearest so it bends what is behind it; the tint is densest just inside it and thins only a
+	# little toward the middle, so the pane keeps its own colour; the pane is lit a little from the light's side and
+	# falls off away from it.
 	inner = np.exp(np.minimum(sdf, 0) / (.18 * short))
 	amount = glass.tintAmount * ((1 - x) * 0.85 + x * (0.85 + 0.15 * inner))
 	out = out * (1 - amount[..., None]) + np.array(glass.tint, np.float32) * amount[..., None]
@@ -605,9 +639,8 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		# A milky haze over the flat middle and toward the top; the bevel keeps clear, so what it magnifies is not
 		# washed out at the very place the eye is drawn to.
 		top = np.clip(.5 - fy / h, 0, 1)
-		# Light: the middle is frosted (blur) rather than whitened. A third of the old wash laid white over the whole
-		# middle and read as a fuzzy white square (Neal, 12-06); now a faint veil, a little more toward the top.
-		# Smoky (Neal, 12-06): "gray, just haze": an even grey veil, not white and no pattern.
+		# Smoky: an even grey veil, not white and no pattern; the middle is frosted rather than whitened, with a
+		# faint veil a little stronger toward the top.
 		mist = (glass.haze * (.16 * x * x + .10 * top * x))[..., None]
 		veil = .62 * (1 + (np.array(glass.color, np.float32) - 1) * HAZE_COLOR)
 		out = out * (1 - mist) + veil * mist
@@ -665,5 +698,3 @@ def _liquidNative(big, soft, pad, w, h, sdf, glass: Glass, short, depth, zoom, g
 		edges = [h * k // bands for k in range(bands + 1)]
 		list(_pool().map(lambda k: library.glass_liquid(*args, ctypes.c_long(edges[k]), ctypes.c_long(edges[k + 1])), range(bands)))
 	return out
-
-native.warm()  # compile the C kernels on a background thread now, so the first face does not wait for it

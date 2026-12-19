@@ -27,6 +27,22 @@ def test_launch_command_clears_inherited_switches(monkeypatch):
 	assert env['BOROSILICATE_NATIVE'] == '0' and argv[-2:] == ['--shot', '/tmp/a.png']
 
 
+def test_python_m_numpy_engine_picks_numpy_kernel(tmp_path):
+	import os
+	import subprocess
+	import sys
+	from pathlib import Path
+	root = Path(__file__).resolve().parents[1]
+	env = dict(os.environ, PYTHONPATH=str(root / 'src'), QT_QPA_PLATFORM='offscreen')
+	env.pop('BOROSILICATE_NATIVE', None)
+	env.pop('BOROSILICATE_RUST', None)
+	shot = tmp_path / 'numpy.png'
+	done = subprocess.run([sys.executable, '-m', 'borosilicate.playground', '--engine', 'numpy', '--shot', str(shot)],
+	                      cwd=root, env=env, capture_output=True, text=True, timeout=60)
+	assert done.returncode == 0, done.stderr
+	assert 'kernel numpy' in done.stdout and shot.exists()
+
+
 def test_style_survives_json():
 	style = gp.glass.decode({'style': 'liquid', 'look': 'thin', 'tint': (.18, .55, .66), 'tint-amount': .3})
 	import dataclasses

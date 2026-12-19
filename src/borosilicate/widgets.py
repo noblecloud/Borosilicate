@@ -60,7 +60,12 @@ def _loadImage(source) -> QImage:
 
 
 class GlassPane:
-	"""One glass pane in a `GlassView`: rect in logical widget coords, a Glass style (or spec) and corners."""
+	"""One glass pane in a `GlassView`: rect in logical widget coords, a Glass style (or spec) and corners.
+
+	`radius` at or above half the pane's short side always draws a circle (or capsule), whether or not `squircle` is
+	set. After changing a pane in place (`pane.rect`, `pane.style`, `pane.radius`, `pane.squircle`, or the `set*`
+	methods), the view repaints: the setters call `GlassView.refresh()`; direct attribute writes need `view.refresh()`.
+	"""
 
 	def __init__(self, rect, style='liquid', radius: float = 40.0, squircle: bool = True, name: str = ''):
 		self.rect = QRectF(rect)
@@ -75,9 +80,40 @@ class GlassPane:
 		self.squircle = bool(squircle)
 		self.name = str(name)
 		self.gl = None   # marker the GPU renderer uses to tell glass cards from picture cards
+		self._view = None
 
 	def geometry(self) -> QRectF:
 		return QRectF(self.rect)
+
+	def _touch(self):
+		if self._view is not None:
+			self._view._paneChanged(self)
+
+	def setRect(self, rect):
+		self.rect = QRectF(rect)
+		self._touch()
+		return self
+
+	def setStyle(self, style):
+		if isinstance(style, model.Glass):
+			self.style = style
+		else:
+			decoded = model.decode(style)
+			if decoded is None:
+				raise ValueError('GlassPane needs a glass style (not None/off)')
+			self.style = decoded
+		self._touch()
+		return self
+
+	def setRadius(self, radius: float):
+		self.radius = float(radius)
+		self._touch()
+		return self
+
+	def setSquircle(self, squircle: bool):
+		self.squircle = bool(squircle)
+		self._touch()
+		return self
 
 	def __repr__(self):
 		return f'GlassPane({self.rect!r}, style={self.style.style!r}, radius={self.radius!r})'
@@ -130,10 +166,13 @@ class GlassView(QWidget):
 		self._merge = bool(merge)
 		self._mergeDistance = float(merge_distance)
 		self._use_gpu = bool(use_gpu)
+		self._mergeWarned = False
 		self.setMinimumSize(64, 64)
 		self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 		if self._use_gpu and self._glUsable():
 			self._makeGl()
+		if merge:
+			self._warnCpuMerge()
 		if backdrop is not None:
 			self.setBackdrop(backdrop)
 
@@ -179,19 +218,40 @@ class GlassView(QWidget):
 
 	def addPane(self, rect, style='liquid', radius: float = 40.0, squircle: bool = True, name: str = '') -> GlassPane:
 		pane = GlassPane(rect, style, radius, squircle, name)
+		pane._view = self
 		self._panes.append(pane)
 		self._changed()
 		return pane
 
 	def removePane(self, pane: GlassPane):
 		self._panes.remove(pane)
+		pane._view = None
 		self._cpuCache.pop(id(pane), None)
 		self._changed()
 
 	def clearPanes(self):
+		for pane in self._panes:
+			pane._view = None
 		self._panes.clear()
 		self._cpuCache.clear()
 		self._changed()
+
+	def refresh(self):
+		"""Repaint after editing panes in place (after writing `pane.style`, `pane.rect`, ... directly).
+		`GlassPane.setRect/setStyle/setRadius/setSquircle` already call this for you."""
+		self._cpuCache.clear()
+		self._changed()
+
+	def _paneChanged(self, pane: GlassPane):
+		self._cpuCache.pop(id(pane), None)
+		self._changed()
+
+	def _warnCpuMerge(self):
+		if self._gl is None and self._merge and not self._mergeWarned:
+			self._mergeWarned = True
+			import warnings
+			warnings.warn('GlassView merge=True has no effect on the CPU tier (no OpenGL 4.1 context); '
+			              'panes are drawn separately', RuntimeWarning, stacklevel=3)
 
 	def setOverlay(self, paint):
 		"""Draw your own content (text, icons, controls) on top of the panes.
@@ -266,6 +326,7 @@ class GlassView(QWidget):
 
 	def _setMerge(self, value: bool):
 		self._merge = bool(value)
+		self._warnCpuMerge()
 		self._changed()
 
 	merge = Property(bool, _getMerge, _setMerge)

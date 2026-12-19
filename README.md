@@ -105,8 +105,9 @@ CPU tier in a widget, pass `use_gpu=False`.
   Apple silicon. A Qt RHI port (`QRhiWidget` for Metal, Vulkan and D3D) is planned so it is not tied to OpenGL.
 - There is no `QGraphicsEffect`, QML module or `QProxyStyle` yet. `GlassView` and `GlassPane` are the supported widgets.
 - The CPU tier ignores the GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
-- Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass.
-- The `rain` spec key is read by `decode` but nothing draws it here.
+- Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass (the CPU tier warns once when
+  `merge=True`).
+- A corner radius of at least half the pane's short side is always a circle or capsule, whatever `squircle` says.
 - Panes refract one backdrop image (the one you give `GlassView`), not other widgets or the desktop behind the window.
 
 ## Licence

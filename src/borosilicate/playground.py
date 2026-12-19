@@ -311,7 +311,7 @@ def styleToJson(style):
 
 def styleFromJson(data):
 	known = {f.name for f in fields(glass.Glass)}
-	return glass.Glass(**{k: _dec(v) for k, v in data.items() if k in known and k != 'rain'})
+	return glass.Glass(**{k: _dec(v) for k, v in data.items() if k in known})
 
 
 def badge(p, rect, text, colour):

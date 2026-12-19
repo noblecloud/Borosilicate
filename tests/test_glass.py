@@ -62,7 +62,9 @@ def test_liquid_middle_is_clear_and_the_rim_bends():
 
 
 def test_old_refraction_becomes_bend():
-	assert glass.decode({'style': 'liquid', 'refraction': 0.32}).bend == pytest.approx(0.32 / glass.Glass.depth)
+	with pytest.warns(DeprecationWarning, match='refraction'):
+		decoded = glass.decode({'style': 'liquid', 'refraction': 0.32})
+	assert decoded is not None and decoded.bend == pytest.approx(0.32 / glass.Glass.depth)
 
 
 def test_edge_default_is_the_old_table():
@@ -209,3 +211,36 @@ def test_chamfer_takes_height_or_angle():
 def test_edge_mapping_bad_values(edge):
 	with pytest.raises(ValueError):
 		glass.decodeEdge(edge)
+
+
+def test_decode_warns_unknown_keys_and_look():
+	with pytest.warns(UserWarning) as caught:
+		g = glass.decode({'style': 'liquid', 'look': 'bogus', 'glow': 1})
+	assert g.style == 'liquid'
+	messages = ' '.join(str(w.message) for w in caught)
+	assert 'glow' in messages and 'known keys' in messages and 'thin' in messages
+
+
+def test_decode_light_and_color_keys():
+	g = glass.decode({'style': 'liquid', 'light': (0.5, -0.5), 'color': '#ff8000'})
+	assert g.light == pytest.approx((0.5, -0.5))
+	assert g.color == pytest.approx((1.0, 128 / 255, 0.0))
+	with pytest.raises(ValueError):
+		glass.decode({'style': 'liquid', 'light': (1, 2, 3)})
+
+
+def test_decode_refraction_is_deprecated_alias_for_bend():
+	with pytest.warns(DeprecationWarning, match='refraction'):
+		g = glass.decode({'style': 'liquid', 'refraction': 0.2, 'depth': 0.2})
+	assert g.bend == pytest.approx(1.0)
+
+
+def test_decode_rain_is_gone():
+	with pytest.warns(UserWarning, match='rain'):
+		g = glass.decode({'style': 'liquid', 'rain': 0.5})
+	assert not hasattr(g, 'rain')
+
+
+def test_radius_half_the_short_side_is_a_circle_whatever_squircle_says():
+	for w, h, r in ((100, 100, 50), (120, 60, 30), (60, 120, 40)):
+		assert np.array_equal(glass.roundedRectDistance(w, h, r, True), glass.roundedRectDistance(w, h, r, False))

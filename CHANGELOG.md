@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `--engine numpy` launched as `python -m borosilicate.playground` no longer picks the C kernel: the C build no
+  longer starts at package import, before the engine env is set.
+- `GlassPane.setRect/setStyle/setRadius/setSquircle` and `GlassView.refresh()` repaint after edits.
+- `merge=True` on a CPU-tier view warns once; the CPU tier does not merge.
+- A `radius` of half the short side (or more) is a circle or capsule on both tiers, whatever `squircle` says.
+- `decode` warns on unknown keys and unknown `look` values, accepts `light` and `color`, and deprecates `refraction`.
+- Removed the unused `rain` field and the goo text-effect kernels; dropped personal/date notes from comments.
+- GPU/CPU parity test for a circle, rounded rect, capsule and merged trio; GPU textures are released in `closeEvent`
+  (and the about-to-be-destroyed hook is guarded).
+
 ## 0.1.0
 
 Initial release.

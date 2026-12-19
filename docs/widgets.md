@@ -31,9 +31,10 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 
 | method | what it does |
 |---|---|
-| `addPane(rect, style='liquid', radius=40.0, squircle=True, name='')` | Adds a pane on top of the others and returns the `GlassPane`. `rect` is a `QRectF` in logical pixels. |
+| `addPane(rect, style='liquid', radius=40.0, squircle=True, name='')` | Adds a pane on top of the others and returns the `GlassPane`. `rect` is a `QRectF` in logical pixels. If `radius` is at least half the plane's short side the corners are a circle or capsule, whatever `squircle` says. |
 | `removePane(pane)` | Removes a pane. Raises `ValueError` if it is not in the view. |
 | `clearPanes()` | Removes all panes. |
+| `refresh()` | Repaints after you changed a pane's attributes directly (`pane.rect = ...`, `pane.style = ...`). The setters on `GlassPane` call it already. |
 | `setBackdrop(source)` | Sets the backdrop from a `QImage` or a path. |
 | `panes` (property) | A copy of the list of panes, bottom first. |
 | `gpu_active` (property) | `True` when the GPU tier is drawing. |
@@ -47,6 +48,9 @@ These are declared with `Property`, so Qt and QSS can set them.
 | `merge` | `bool` | `False` |
 | `mergeDistance` | `float` | `80.0` |
 | `interactive` | `bool` | `True` |
+
+`merge` is GPU-only (no OpenGL 4.1 context means no merging); setting it on a CPU-tier view warns once with
+`RuntimeWarning` and the panes are drawn separately.
 
 ```python
 view.merge = True
@@ -126,8 +130,12 @@ you, and you rarely need to build one yourself.
 |---|---|
 | `rect` | `QRectF`, logical pixels. Moved in place when the pane is dragged. |
 | `style` | The decoded `Glass`. `style` may be a spec or a `Glass`; a spec that decodes to `None` (`'off'`, `None`...) raises `ValueError`. |
-| `radius` | Corner radius in logical pixels, a float. Clamped to half the short side when drawn. |
-| `squircle` | `True` for continuous-curvature corners, `False` for circular arcs. |
+| `radius` | Corner radius in logical pixels, a float. Clamped to half the short side; at half the short side (or more) the pane is a circle or capsule, whatever `squircle` says. |
+| `squircle` | `True` for continuous-curvature corners, `False` for circular arcs. Ignored when `radius` is half the short side or more. |
 | `name` | A string you can use to tell panes apart. |
 
 `pane.geometry()` returns a copy of `rect`.
+
+To change a pane in place use `pane.setRect(rect)`, `pane.setStyle(style)`, `pane.setRadius(radius)`,
+`pane.setSquircle(squircle)` (each returns the pane and repaints); direct writes to `pane.rect` and the others need
+`view.refresh()`.

@@ -13,7 +13,8 @@ decode({'style': 'liquid', 'tint': '#2a8cb0', 'tint-amount': 0.3, 'depth': 0.2})
 
 `decode` returns a frozen `Glass` dataclass, or `None` for `None`, `False`, `0`, `''`, `'off'`, `'none'` or `'false'`
 (`addPane` raises `ValueError` for those). `True` gives the default `Glass()` (a frost pane). Anything that is not a
-string or a dict raises `ValueError`. Keys the decoder does not know are ignored without a warning.
+string or a dict raises `ValueError`. Keys the decoder does not know are ignored with a `UserWarning` that lists the
+known keys; an unknown `look` value warns and lists the known looks (`thin`).
 
 Spec keys use dashes (`tint-amount`). `Glass` fields use camelCase (`tintAmount`). To change one field of a decoded
 style, use `dataclasses.replace`:
@@ -71,7 +72,9 @@ noted in the last column.
 | `tint` | `tint` | colour | `(0.04, 0.07, 0.13)`; liquid: white | The colour the pane is stained with. See colour formats below. |
 | `tint-amount` | `tintAmount` | float | 0.20; liquid: 0.22 | 0 is clear, 1 is solid tint. In liquid the stain is a little lighter toward the flat middle. |
 | `blur` | `blur` | float | 0.045; liquid: 0.003 | Blur radius as a share of the short side. For liquid it softens the flat middle only. |
-| `refraction` | `refraction` | float | 0.20 | Old knob, liquid only: how far the rim pushes the picture inward, as a share of the short side. `decode` turns it into `bend = refraction / depth` when you do not give `bend`. Prefer `bend`. |
+| `refraction` | `refraction` | float | 0.20 | **Deprecated** legacy alias for `bend`, liquid only: how far the rim pushes the picture inward, as a share of the short side. `decode` warns (`DeprecationWarning`) and turns it into `bend = refraction / depth` when you do not give `bend`. Use `bend`. |
+| `light` | `light` | `(x, y)` | `(-0.672, -0.740)` | The screen direction toward the light (y down). The rim facing it shines most; there is a weaker echo on the opposite side. It is normalised when used. |
+| `color` | `color` | `(r, g, b)` 0..1 | `(1, 1, 1)` | The colour of the light: the rim shines in it, and the haze and the fill rim lean to it. Same colour formats as `tint`. |
 | `shine` | `shine` | float | 1.0 | Strength of the rim light and sheen. 0 turns it off. |
 | `depth` | `depth` | float | 0.35; thin: 0.12 | Liquid: width of the bevel, a share of the short side. Wider means more of the pane bends. At least 2 px. |
 | `bend` | `bend` | float | 1.0 | Liquid: how hard the rim pulls the picture, 0 to 1. Values above 1 are used as 1. |
@@ -86,33 +89,19 @@ noted in the last column.
 | `fill` | `fill` | float | 0.35 | **GPU only, liquid.** A softer, wider rim in `color` on the sides away from the light, as a share of the key rim's strength. 0 is off. |
 | `vibrancy` | `vibrancy` | float | 0.0 | **GPU only.** 0 to 1. Splits the backdrop into luma and chroma: richer colour at the same brightness. |
 | `edge-bleed` | `edgeBleed` | float | 0.0 | **GPU only, liquid.** 0 to 1. Colour of the backdrop just outside the pane bleeds into the rim. |
-| `rain` | `rain` | `None`, `'auto'`, 0..1 | `None` | Accepted and stored, but **not drawn by Borosilicate** (see below). |
 
 Every numeric key must be a number that is zero or more; a negative value raises `ValueError`. A non-number raises
 whatever `float()` raises. `blur-rim` and `blur-falloff` also act on frost on the GPU. `vibrancy` also acts on frost.
-
-Two fields have no spec key. Set them with `dataclasses.replace` on a decoded `Glass`:
-
-| field | type | default | effect |
-|---|---|---|---|
-| `light` | `(x, y)` | `(-0.672, -0.740)` | The screen direction toward the light (y down). The rim facing it shines most; there is a weaker echo on the opposite side. It is normalised when used. |
-| `color` | `(r, g, b)` 0..1 | `(1, 1, 1)` | The colour of the light: the rim shines in it, and the haze and the fill rim lean to it. |
+`light` must be a pair of finite numbers; `color` takes the same formats as `tint`.
 
 ### Which keys each tier reads
 
 - CPU frost: `tint`, `tint-amount`, `blur`, `shine`.
-- CPU liquid: everything above except the GPU-only keys and `refraction` (which only feeds `bend` in `decode`).
-- GPU liquid: everything except `refraction` and `rain`.
+- CPU liquid: everything above except the GPU-only keys (`refraction` only feeds `bend` in `decode`).
+- GPU liquid: everything except `refraction`.
 - GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`.
 
 The CPU tier ignores GPU-only keys and its output is the same with or without them.
-
-### The `rain` key
-
-`rain` came from the application this library was split out of, where a layer drew drops on the pane. That layer is not
-part of this repository. `decode` accepts `True`, `'auto'` or a number from 0 to 1 (anything else outside that raises
-`ValueError`) and stores it in `Glass.rain`, but no tier draws it, and it is not part of the face (it does not change
-`Glass.key()` or equality).
 
 ## Colour formats for `tint`
 

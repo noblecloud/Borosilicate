@@ -42,12 +42,14 @@ pane = view.addPane(QRectF(x, y, w, h), style, radius=40.0, squircle=True, name=
 - The rectangle is in logical widget pixels (the same units as the rest of Qt), relative to the top left of the view.
 - `style` is a spec (see [styles](styles.md)): `'liquid'`, `'frost'`, a dict such as `{'style': 'liquid', 'look': 'thin'}`
   or a `Glass` object.
-- `radius` is the corner radius in logical pixels. It is clamped to half the pane's short side.
+- `radius` is the corner radius in logical pixels. It is clamped to half the pane's short side; at that size (or
+  more) the pane is a circle or capsule, whatever `squircle` says.
 - `squircle=True` uses continuous-curvature corners. `False` uses plain circular arcs.
 - Panes are stacked in the order you add them, later ones on top.
 
-To change a pane, remove it with `view.removePane(pane)` and add a new one. `view.clearPanes()` removes all of them.
-(`GlassView` has no public call that repaints after you edit a pane's attributes in place.)
+To change a pane in place, use `pane.setRect(rect)`, `pane.setStyle(style)`, `pane.setRadius(radius)` and
+`pane.setSquircle(squircle)`, which repaint. If you write `pane.rect` or `pane.style` directly, call `view.refresh()`.
+`view.removePane(pane)` removes one and `view.clearPanes()` removes all of them.
 
 ## Choosing a backdrop
 

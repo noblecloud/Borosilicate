@@ -108,7 +108,8 @@ out vec4 color;
 float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
     vec2 q = abs(f) - half_ + r;
     vec2 m = max(q, 0.0);
-    float outer = squircle > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
+    float sq = (squircle > 0.5 && r < min(half_.x, half_.y)) ? 1.0 : 0.0;  // r >= half the short side: circle/capsule
+    float outer = sq > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
     return outer + min(max(q.x, q.y), 0.0) - r;
 }
 
@@ -237,7 +238,8 @@ out vec4 color;
 float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
     vec2 q = abs(f) - half_ + r;
     vec2 m = max(q, 0.0);
-    float outer = squircle > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
+    float sq = (squircle > 0.5 && r < min(half_.x, half_.y)) ? 1.0 : 0.0;  // r >= half the short side: circle/capsule
+    float outer = sq > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
     return outer + min(max(q.x, q.y), 0.0) - r;
 }
 
@@ -318,7 +320,8 @@ out vec4 color;
 float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
     vec2 q = abs(f) - half_ + r;
     vec2 m = max(q, 0.0);
-    float outer = squircle > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
+    float sq = (squircle > 0.5 && r < min(half_.x, half_.y)) ? 1.0 : 0.0;  // r >= half the short side: circle/capsule
+    float outer = sq > 0.5 ? sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y)) : length(m);
     return outer + min(max(q.x, q.y), 0.0) - r;
 }
 
@@ -620,9 +623,9 @@ class GpuGround(QOpenGLWidget):
 		try:
 			if self.context() is None:
 				return
-		except RuntimeError:  # the C++ widget is already gone
+			self.makeCurrent()
+		except RuntimeError:  # the C++ widget or its context is already gone
 			return
-		self.makeCurrent()
 		try:
 			for _key, texture in list(self.faces.values()):
 				texture.destroy()
@@ -634,6 +637,10 @@ class GpuGround(QOpenGLWidget):
 			self.scene = self.copy = None
 		finally:
 			self.doneCurrent()
+
+	def closeEvent(self, event):
+		self._release()
+		super().closeEvent(event)
 
 	def _program(self, source):
 		program = QOpenGLShaderProgram(self)
