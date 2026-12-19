@@ -1,5 +1,7 @@
 # Borosilicate
 
+*Oven-safe glass for PySide6.*
+
 ![Glass panes over a photo](https://borosilicate.xyz/assets/hero.png)
 
 Borosilicate is a glass widget for Qt (PySide6). A pane's rounded bevel bends the picture behind it by Snell's law,
