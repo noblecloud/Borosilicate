@@ -27,6 +27,7 @@ PAGES = [  # (file, nav title)
 	('styles', 'Styles'),
 	('edges', 'Edges'),
 	('widgets', 'Widgets'),
+	('effects', 'Effects, QML and styles'),
 	('merging', 'Merging'),
 	('performance', 'Performance'),
 	('tools', 'Tools'),

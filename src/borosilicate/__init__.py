@@ -3,15 +3,20 @@
 Public API:
     Glass, decode, render      model: glass specs, edges/Snell tables, CPU faces (numpy + optional C/Rust kernels)
     GlassPane, GlassView       widgets: add glass panes to a widget; GPU (OpenGL 4.1) with CPU fallback
+    GlassEffect                effects: a QGraphicsEffect (CPU face) for any widget or QGraphicsItem
+    GlassStyle                 style: experimental QProxyStyle painting glass behind widgets with `glass` set
+    import borosilicate.qml    QML: registers `Glass` (CPU) and `GlassEffect` (GPU ShaderEffect) under Borosilicate 1.0
     example_playground()       launch the interactive playground window
 """
 from __future__ import annotations
 
 __version__ = '0.1.0'
 
+from .effects import GlassEffect
 from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, Glass, LIQUID, SNELL_BASE, SNELL_INDEX,
                     SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable, pchip, render,
                     roundedRectDistance)
+from .style import GlassStyle
 from .widgets import GlassPane, GlassView
 
 
@@ -21,6 +26,6 @@ def example_playground(argv=None):
 	return main(argv)
 
 
-__all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'EDGES', 'Glass', 'GlassPane', 'GlassView', 'LIQUID',
-           'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode', 'decodeEdge', 'edgeHeight',
-           'edgeTable', 'example_playground', 'pchip', 'render', 'roundedRectDistance', '__version__']
+__all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'EDGES', 'Glass', 'GlassEffect', 'GlassPane', 'GlassStyle',
+           'GlassView', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode', 'decodeEdge',
+           'edgeHeight', 'edgeTable', 'example_playground', 'pchip', 'render', 'roundedRectDistance', '__version__']

@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Effects, QML and styles - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="effects.html" class=cur>Effects, QML and styles</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a>
+<a href="acknowledgments.html">Acknowledgments</a></aside>
+<main class="prose">
+<h1 id="effects-qml-and-styles">Effects, QML and styles</h1>
+<p>Three optional ways to put glass on things that are not a <code>GlassView</code>: <code>GlassEffect</code> (a <code>QGraphicsEffect</code> for any
+widget or graphics item), the QML module (<code>borosilicate.qml</code>), and <code>GlassStyle</code> (an experimental <code>QProxyStyle</code>). They all
+take the same glass specs as <code>GlassView</code> and build their faces with the CPU model, so the Qt-free core is unchanged.</p>
+<h2 id="glasseffect-any-widget-or-graphics-item">GlassEffect (any widget or graphics item)</h2>
+<p><code>GlassEffect</code> is a <code>QGraphicsEffect</code> that renders a widget or a <code>QGraphicsItem</code> as a glass pane on the CPU tier.</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QWidget</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassEffect</span>
+
+<span class="n">card</span> <span class="o">=</span> <span class="n">MyCard</span><span class="p">(</span><span class="n">parent</span><span class="p">)</span>               <span class="c1"># any QWidget, or a QGraphicsItem in a scene</span>
+<span class="n">effect</span> <span class="o">=</span> <span class="n">GlassEffect</span><span class="p">(</span><span class="s1">'liquid'</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">24</span><span class="p">,</span> <span class="n">backdrop</span><span class="o">=</span><span class="s1">'behind'</span><span class="p">,</span> <span class="n">content</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">effect</span><span class="o">.</span><span class="n">attach</span><span class="p">(</span><span class="n">card</span><span class="p">)</span>                 <span class="c1"># same as GlassEffect(..., target=card)</span>
+</code></pre>
+<pre class="hl"><code><span class="n">GlassEffect</span><span class="p">(</span><span class="n">style</span><span class="o">=</span><span class="s1">'liquid'</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mf">20.0</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">backdrop</span><span class="o">=</span><span class="s1">'self'</span><span class="p">,</span> <span class="n">content</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>argument</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>style</code></td>
+<td>A glass spec: a string, a mapping or a <code>Glass</code>, as <code>decode</code> takes. <code>None</code> / <code>off</code> raises <code>ValueError</code>.</td>
+</tr>
+<tr>
+<td><code>radius</code></td>
+<td>Corner radius in logical pixels. At or above half the short side the pane is a circle or capsule.</td>
+</tr>
+<tr>
+<td><code>squircle</code></td>
+<td>Continuous-curvature corners; ignored for a circle or capsule.</td>
+</tr>
+<tr>
+<td><code>backdrop</code></td>
+<td><code>'self'</code>, <code>'behind'</code>, a <code>QImage</code>, or a path to an image (see below).</td>
+</tr>
+<tr>
+<td><code>content</code></td>
+<td>Draw the item's own pixels over the glass when the ground is not the item itself.</td>
+</tr>
+<tr>
+<td><code>target</code></td>
+<td>A <code>QWidget</code> or <code>QGraphicsItem</code> to install the effect on now (same as <code>attach</code>).</td>
+</tr>
+</tbody>
+</table>
+<h3 id="backdrops">Backdrops</h3>
+<table>
+<thead>
+<tr>
+<th>value</th>
+<th>the ground</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'self'</code> (default)</td>
+<td>The item's own pixels: the item becomes a glass rendition of itself (blurred, bent, tinted).</td>
+</tr>
+<tr>
+<td><code>'behind'</code></td>
+<td>What is behind the item: for a widget with a parent, the parent's rendering (including its other children); for a scene item, the scene. The item is hidden while the ground is captured, so its own pixels are not part of it. Set <code>content=True</code> to draw them on top.</td>
+</tr>
+<tr>
+<td><code>QImage</code> or path</td>
+<td>That picture, stretched to the item's size. <code>content=True</code> draws the item's own pixels on top.</td>
+</tr>
+</tbody>
+</table>
+<p><code>content=True</code> is meant for content widgets that paint on a transparent background (text, icons, controls): the glass
+is drawn first, then the widget's own pixels.</p>
+<h3 id="properties-and-methods">Properties and methods</h3>
+<p><code>style</code>, <code>radius</code>, <code>squircle</code>, <code>backdrop</code> and <code>content</code> are Python properties; setting one repaints. <code>style</code> returns
+the decoded <code>Glass</code> and its setter accepts a spec. <code>refresh()</code> drops the cached face and repaints.</p>
+<p><code>attach(target)</code> installs the effect (<code>target.setGraphicsEffect(self)</code>), remembers the target for <code>backdrop='behind'</code>,
+and keeps the effect alive on it. Plain <code>widget.setGraphicsEffect(GlassEffect(...))</code> drops the Python object straight
+away (PySide does not transfer ownership there), so either keep the effect in a variable or install it with <code>attach</code> /
+<code>target=</code>.</p>
+<h3 id="cost-and-limits">Cost and limits</h3>
+<ul>
+<li>For <code>'self'</code> and a fixed image, the face is cached while the source pixmap or image key, style, size and radius stay
+  the same.</li>
+<li><code>'behind'</code> re-renders the parent or scene and rebuilds the face on every repaint of the item. It is for static
+  backdrops and cards that rarely move; for animation use a fixed backdrop image, or <code>GlassView</code> / the GPU tier.</li>
+<li>A top-level widget has nothing behind it that Qt can grab, and a scene item is captured as its scene bounding
+  rectangle (item and view transforms are not inverted). Both fall back to <code>'self'</code> with a <code>RuntimeWarning</code>.</li>
+</ul>
+<h2 id="qml-module">QML module</h2>
+<p>Importing <code>borosilicate.qml</code> registers the QML module <code>Borosilicate 1.0</code>. Nothing else in the package imports Qt QML,
+so <code>import borosilicate</code> still works without Qt Quick installed.</p>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate.qml</span>        <span class="c1"># registers the types</span>
+</code></pre>
+<pre class="hl"><code><span class="kr">import</span> <span class="nx">QtQuick</span>
+<span class="kr">import</span> <span class="nx">Borosilicate</span> <span class="mf">1.0</span>
+
+<span class="nx">Item</span> <span class="p">{</span>
+    <span class="k">width:</span> <span class="mi">640</span><span class="p">;</span> <span class="k">height:</span> <span class="mi">360</span>
+
+    <span class="nx">Image</span> <span class="p">{</span> <span class="kd">id: sky</span><span class="p">;</span> <span class="k">anchors.fill:</span> <span class="nx">parent</span><span class="p">;</span> <span class="k">source:</span> <span class="s2">"sky.png"</span> <span class="p">}</span>
+
+    <span class="nx">Glass</span> <span class="p">{</span>                                 <span class="c1">// CPU face: works on every Qt Quick backend</span>
+        <span class="k">x:</span> <span class="mi">30</span><span class="p">;</span> <span class="k">y:</span> <span class="mi">30</span><span class="p">;</span> <span class="k">width:</span> <span class="mi">270</span><span class="p">;</span> <span class="k">height:</span> <span class="mi">190</span><span class="p">;</span> <span class="k">radius:</span> <span class="mi">24</span>
+        <span class="k">style:</span> <span class="p">({</span><span class="k">style:</span> <span class="s2">"liquid"</span><span class="p">,</span> <span class="k">look:</span> <span class="s2">"thin"</span><span class="p">})</span>
+        <span class="k">backdropItem:</span> <span class="nx">sky</span>
+        <span class="nx">Text</span> <span class="p">{</span> <span class="k">anchors.centerIn:</span> <span class="nx">parent</span><span class="p">;</span> <span class="k">text:</span> <span class="s2">"Glass"</span> <span class="p">}</span>
+    <span class="p">}</span>
+
+    <span class="nx">GlassEffect</span> <span class="p">{</span>                           <span class="c1">// GPU path: a ShaderEffect over the live item</span>
+        <span class="k">x:</span> <span class="mi">340</span><span class="p">;</span> <span class="k">y:</span> <span class="mi">30</span><span class="p">;</span> <span class="k">width:</span> <span class="mi">270</span><span class="p">;</span> <span class="k">height:</span> <span class="mi">190</span><span class="p">;</span> <span class="k">radius:</span> <span class="mi">24</span>
+        <span class="k">style:</span> <span class="s2">"liquid"</span><span class="p">;</span> <span class="k">tint:</span> <span class="s2">"#102030"</span><span class="p">;</span> <span class="k">tintAmount:</span> <span class="mf">0.25</span>
+        <span class="k">backdropItem:</span> <span class="nx">sky</span>
+        <span class="nx">Text</span> <span class="p">{</span> <span class="k">anchors.centerIn:</span> <span class="nx">parent</span><span class="p">;</span> <span class="k">color:</span> <span class="s2">"white"</span><span class="p">;</span> <span class="k">text:</span> <span class="s2">"GlassEffect"</span> <span class="p">}</span>
+    <span class="p">}</span>
+<span class="p">}</span>
+</code></pre>
+<p>A JavaScript object given to a <code>var</code> property needs parentheses in QML, as in <code>style: ({...})</code>.</p>
+<h3 id="glass-cpu-qquickpainteditem"><code>Glass</code> (CPU, <code>QQuickPaintedItem</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>property</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>style</code></td>
+<td>A glass spec: a string or a JS object, as <code>decode</code> takes. Default <code>'liquid'</code>.</td>
+</tr>
+<tr>
+<td><code>radius</code></td>
+<td>Corner radius in logical pixels. Default <code>20</code>.</td>
+</tr>
+<tr>
+<td><code>squircle</code></td>
+<td>Continuous-curvature corners. Default <code>true</code>.</td>
+</tr>
+<tr>
+<td><code>backdrop</code></td>
+<td>URL of an image file used as the ground. Relative URLs resolve against the QML file. Empty uses the built-in checker grid.</td>
+</tr>
+<tr>
+<td><code>backdropItem</code></td>
+<td>An <code>Item</code> behind this one. A snapshot of that item (taken with <code>grabToImage</code>, cropped to the region behind the <code>Glass</code>) is the ground.</td>
+</tr>
+<tr>
+<td><code>refresh()</code></td>
+<td>Re-grab <code>backdropItem</code> if set, drop the cached face and repaint.</td>
+</tr>
+</tbody>
+</table>
+<p>Child items draw on top of the glass. The snapshot is taken when the item is completed, when its size changes, and on
+<code>refresh()</code>; it is a snapshot, not live. Use <code>GlassEffect</code> for live refraction on the GPU.</p>
+<h3 id="glasseffect-gpu-shadereffect"><code>GlassEffect</code> (GPU, <code>ShaderEffect</code>)</h3>
+<p><code>GlassEffect</code> is a <code>ShaderEffect</code> (defined in <code>GlassEffect.qml</code> using <code>shaders/glass.frag.qsb</code> and
+<code>shaders/frost.frag.qsb</code>). Give it the item drawn behind with <code>backdropItem</code>; an internal <code>ShaderEffectSource</code> follows
+that item's live pixels.</p>
+<table>
+<thead>
+<tr>
+<th>property</th>
+<th>default</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>style</code></td>
+<td><code>"liquid"</code></td>
+<td><code>"liquid"</code> or <code>"frost"</code>. <code>"frost"</code> also switches the default <code>tint</code>, <code>tintAmount</code> and <code>blur</code> to the frost values.</td>
+</tr>
+<tr>
+<td><code>radius</code></td>
+<td><code>20</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>squircle</code></td>
+<td><code>true</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>tint</code>, <code>tintAmount</code></td>
+<td><code>#ffffff</code>, <code>0.22</code> (<code>#0a1221</code>, <code>0.20</code> for frost)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>blur</code></td>
+<td><code>0.003</code> (<code>0.045</code> for frost)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>depth</code>, <code>bend</code>, <code>dispersion</code>, <code>middleDispersion</code>, <code>saturate</code>, <code>zoom</code>, <code>haze</code>, <code>shine</code></td>
+<td><code>0.35</code>, <code>1.0</code>, <code>0.6</code>, <code>1.0</code>, <code>1.5</code>, <code>1.06</code>, <code>0.5</code>, <code>1.0</code></td>
+<td>The fields of <code>Glass</code> (<code>decode('liquid')</code> values).</td>
+</tr>
+<tr>
+<td><code>light</code></td>
+<td><code>Qt.vector2d(-0.672, -0.740)</code></td>
+<td>Screen direction toward the light.</td>
+</tr>
+<tr>
+<td><code>color</code></td>
+<td><code>#ffffff</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>fill</code>, <code>vibrancy</code>, <code>edgeBleed</code>, <code>blurRim</code>, <code>blurFalloff</code></td>
+<td><code>0.35</code>, <code>0</code>, <code>0</code>, <code>0</code>, <code>0.15</code></td>
+<td>GPU-only fields, as on <code>Glass</code>.</td>
+</tr>
+<tr>
+<td><code>backdropItem</code></td>
+<td><code>null</code></td>
+<td>The item behind (do not use an ancestor that contains this <code>GlassEffect</code>).</td>
+</tr>
+</tbody>
+</table>
+<p>Notes:</p>
+<ul>
+<li>A <code>ShaderEffect</code> needs a GPU scene graph backend (Metal, Vulkan, Direct3D or OpenGL). Qt Quick's <code>software</code> backend,
+  which the offscreen platform uses, does not render it; use the <code>Glass</code> item there.</li>
+<li>The shader computes the <code>squircle</code> Snell table analytically. Other <code>edge</code> shapes are available in the CPU model,
+  <code>GlassView</code> and the CPU <code>Glass</code> item.</li>
+<li>The blur is a 25-tap disc blur instead of mip-mapped taps, and the GPU face is close to the CPU face, not identical.</li>
+<li>The compiled <code>*.qsb</code> shaders are checked into <code>src/borosilicate/qml/shaders/</code>. After editing a <code>.frag</code> source, rebuild
+  them with <code>python tools/build_qml_shaders.py</code> (needs <code>qsb</code> from Qt Shader Tools on <code>PATH</code> or set <code>QSB</code>).</li>
+</ul>
+<h2 id="glassstyle-experimental">GlassStyle (experimental)</h2>
+<p><code>GlassStyle</code> is a <code>QProxyStyle</code> that paints a glass face behind any widget whose dynamic property <code>glass</code> holds a glass
+spec. Widgets draw their content and children on top as usual.</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassStyle</span>
+
+<span class="n">app</span><span class="o">.</span><span class="n">setStyle</span><span class="p">(</span><span class="n">GlassStyle</span><span class="p">(</span><span class="n">radius</span><span class="o">=</span><span class="mi">18</span><span class="p">))</span>
+<span class="n">panel</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'glass'</span><span class="p">,</span> <span class="s1">'liquid'</span><span class="p">)</span>          <span class="c1"># a child widget of a painted parent</span>
+</code></pre>
+<p>When Qt asks the style to paint the widget's background through <code>QStyle.PE_Widget</code>, <code>GlassStyle</code> captures the parent
+behind the widget (hiding the widget for the grab), builds a glass face with the CPU tier and draws it in place of the
+base style's background. The style's <code>polish</code> sets <code>WA_StyledBackground</code> on widgets that already have the property;
+set the property before the widget is shown.</p>
+<p>Two optional dynamic properties tune one widget: <code>glassRadius</code> (float, default the style's <code>radius</code>) and
+<code>glassSquircle</code> (bool, default the style's <code>squircle</code>).</p>
+<p>Style sheets can then select those widgets on the property, for example:</p>
+<pre class="hl"><code><span class="o">*[</span><span class="nt">glass</span><span class="o">=</span><span class="s2">"liquid"</span><span class="o">]</span><span class="w"> </span><span class="nt">QLabel</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">color</span><span class="p">:</span><span class="w"> </span><span class="kc">white</span><span class="p">;</span><span class="w"> </span><span class="k">font-weight</span><span class="p">:</span><span class="w"> </span><span class="mi">600</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
+</code></pre>
+<p>The glass background itself comes from the dynamic property and the style, because Qt style sheets cannot add an effect
+or run a shader.</p>
+<p>Limits (the stage is experimental):</p>
+<ul>
+<li>Only widgets whose background goes through the style's <code>PE_Widget</code> hook are painted with glass: <code>QWidget</code> and <code>QFrame</code>
+  with <code>WA_StyledBackground</code> (or a style sheet background). Controls that paint their own background in their own
+  primitives (<code>QLabel</code>, <code>QPushButton</code>, <code>QLineEdit</code>, ...) do not; put a glass container behind them.</li>
+<li>A top-level widget (a menu, popup or toolbar window) has no parent to capture and is painted normally.</li>
+<li>Install the style on the application when style sheets are in use. Setting the style per widget under a parent
+  style sheet is not supported (Qt's style proxy stacking).</li>
+<li>The parent is grabbed and the face rebuilt on every repaint of the widget, so this is for static panels, not
+  per-frame animation. Use <code>GlassView</code> (GPU) or <code>GlassEffect</code> with a fixed backdrop image instead.</li>
+</ul>
+<h2 id="examples">Examples</h2>
+<table>
+<thead>
+<tr>
+<th>example</th>
+<th>what it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>examples/effect.py</code></td>
+<td><code>GlassEffect</code> on ordinary widgets: <code>backdrop='behind'</code>, a fixed image, and <code>'self'</code>.</td>
+</tr>
+<tr>
+<td><code>examples/qml_glass.py</code></td>
+<td>The QML module, <code>Glass</code> on the CPU and (with <code>--gpu</code>) <code>GlassEffect</code> as a ShaderEffect.</td>
+</tr>
+</tbody>
+</table>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old casserole dishes. Generic for Pyrex — Py included.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
+<p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

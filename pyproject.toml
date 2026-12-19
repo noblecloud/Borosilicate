@@ -44,7 +44,7 @@ borosilicate-checker = "borosilicate.checker:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-borosilicate = ["native/kernels.c"]
+borosilicate = ["native/kernels.c", "qml/*.qml", "qml/shaders/*.frag", "qml/shaders/*.qsb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

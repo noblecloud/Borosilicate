@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- `GlassEffect`: a `QGraphicsEffect` (CPU face) for any widget or `QGraphicsItem`. Backdrops: `'self'` (its own
+  pixels), `'behind'` (the parent widget or scene captured with the item hidden), a `QImage` or an image path; optional
+  `content=True` draws the item's own pixels on top. `attach(target)` / `target=` installs it and keeps it alive.
+- QML module `Borosilicate 1.0` (`import borosilicate.qml` in Python registers it):
+  - `Glass`, a CPU `QQuickPaintedItem` with `style` (string or JS object spec), `radius`, `squircle`, `backdrop` (URL;
+    relative URLs resolve against the QML file), `backdropItem` (a snapshot cropped to the region behind it) and
+    `refresh()`.
+  - `GlassEffect`, a `ShaderEffect` (GPU) with `backdropItem` and the `Glass` fields as QML properties, using checked-in
+    `.qsb` shaders built from `src/borosilicate/qml/shaders/*.frag` by `tools/build_qml_shaders.py`.
+- `GlassStyle`, an experimental `QProxyStyle` painting glass behind widgets whose `glass` dynamic property holds a
+  spec; QSS can select on `[glass="..."]`, and `glassRadius` / `glassSquircle` tune one widget.
+- New docs page `Effects, QML and styles`, examples `examples/effect.py` and `examples/qml_glass.py`, and tests for
+  `GlassEffect`, the QML module (with an optional GPU parity test) and `GlassStyle`.
+
 ## 0.1.1
 
 - Absolute links in the README so images and docs work on PyPI.
