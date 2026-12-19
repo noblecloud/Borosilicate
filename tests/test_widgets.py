@@ -1,0 +1,56 @@
+"""GlassView/GlassPane basics without a display (CPU tier), plus Qt properties."""
+import pytest
+
+pytest.importorskip('PySide6')
+
+from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QApplication
+
+from qtliquidglass import GlassPane, GlassView
+
+
+@pytest.fixture(scope='module')
+def app():
+	return QApplication.instance() or QApplication([])
+
+
+def test_glass_view_adds_and_removes_panes(app):
+	view = GlassView(use_gpu=False)
+	view.resize(320, 240)
+	pane = view.addPane(QRectF(20, 20, 120, 80), {'style': 'liquid', 'look': 'apple'}, radius=16)
+	assert view.gpu_active is False and view.panes == [pane]
+	assert pane.rect == QRectF(20, 20, 120, 80) and pane.style.style == 'liquid' and pane.squircle is True
+	view.setBackdrop(None) if False else None
+	view.clearPanes()
+	assert view.panes == []
+
+
+def test_glass_view_qt_properties(app):
+	view = GlassView(use_gpu=False)
+	assert view.merge is False and view.interactive is True
+	view.merge = True
+	view.mergeDistance = 64.0
+	view.interactive = False
+	assert view._merge is True and view._mergeDistance == 64.0 and view._interactive is False
+
+
+def test_glass_pane_rejects_off_style(app):
+	with pytest.raises(ValueError):
+		GlassPane(QRectF(0, 0, 50, 50), 'off')
+
+
+def test_cpu_glassview_renders_without_error(app):
+	view = GlassView(use_gpu=False)
+	view.resize(240, 180)
+	view.addPane(QRectF(30, 30, 120, 90), {'style': 'liquid', 'look': 'apple'}, radius=20)
+	view.show()
+	app.processEvents()
+	image = view.grab().toImage()
+	app.processEvents()
+	assert not image.isNull() and image.width() == 240 and image.height() == 180
+	# a pixel inside the pane differs from the same pixel without the pane
+	before = view.grab().toImage().pixelColor(80, 70).rgb()
+	view.clearPanes()
+	app.processEvents()
+	after = view.grab().toImage().pixelColor(80, 70).rgb()
+	assert before != after

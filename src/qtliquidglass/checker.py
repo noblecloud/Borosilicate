@@ -2,41 +2,22 @@
 
 	python glass_checker.py [--out /tmp/glass-checker.png] [--scale 2] [--bench]
 
-Needs only numpy and Pillow (scipy is optional). Loads native/ and glass.py from beside this file. LEVITY_NATIVE=0 forces the numpy path.
+Needs only numpy and Pillow (scipy is optional). Loads the package's model and native kernels. LEVITY_NATIVE=0 forces the numpy path.
 """
 import argparse
-import importlib.util
 import pathlib
 import sys
 import time
-import types
 from dataclasses import replace
 
 import numpy as np
 from PIL import Image
 
+
 def load():
-	"""glass.py beside this file (its `import native` resolves to native/ here). The file is loaded by path, so
-	calling it from a test loader that has not put this folder on sys.path works too; `sys.modules['glass']` is kept
-	when it points at this folder, and a previously loaded foreign `glass` module is restored afterwards."""
-	HERE = pathlib.Path(__file__).resolve().parent
-	previous = sys.modules.get('glass')
-	if previous is not None and getattr(previous, '__file__', '').startswith(str(HERE)):
-		return previous
-	if str(HERE) not in sys.path:
-		sys.path.insert(0, str(HERE))
-	spec = importlib.util.spec_from_file_location('glass', HERE / 'glass.py')
-	module = importlib.util.module_from_spec(spec)
-	sys.modules['glass'] = module
-	try:
-		spec.loader.exec_module(module)
-	except Exception:
-		if previous is None:
-			sys.modules.pop('glass', None)
-		else:
-			sys.modules['glass'] = previous
-		raise
-	return module
+	"""The glass model module (qtliquidglass.model)."""
+	from . import model
+	return model
 
 
 def grid(w, h, step=40, major=5, line=2):

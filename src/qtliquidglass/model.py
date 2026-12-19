@@ -1,4 +1,4 @@
-"""Glass card faces: a frosted or "liquid" pane over the dashboard's ground.
+"""Qt-free glass model (QtLiquidGlass).
 
 Qt-free (numpy only). A card face is built from the ground behind it, once per card size, position and ground, and
 then drawn as one image, so a frame costs a blit. Only the ground is behind a card: other cards and graphs are not
@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-import native
+from . import native
 
 __all__ = ('Glass', 'decode', 'render', 'STYLES')
 

@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-import glass
+from qtliquidglass import model as glass
 
 
 def test_decode_forms():

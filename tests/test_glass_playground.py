@@ -1,13 +1,10 @@
 """The glass playground's engine plumbing (no window): which environment each engine's child gets, and the state hand-over."""
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
 pytest.importorskip('PySide6')
-sys.path.insert(0, str(Path(__file__).parent.parent))
-import glass_playground as gp  # noqa: E402
+from qtliquidglass import playground as gp  # noqa: E402
 
 
 def test_kernel_env_per_engine(monkeypatch):

@@ -500,12 +500,9 @@ _glass = None
 
 
 def _edgeTable(edge):
-	"""glass.edgeTable, with glass.py loaded via glass_checker (no package import, so no app config is touched)."""
-	global _glass
-	if _glass is None:
-		import glass_checker
-		_glass = glass_checker.load()
-	return _glass.edgeTable(edge)
+	"""glass.edgeTable from the package model (cached there)."""
+	from . import model
+	return model.edgeTable(edge)
 
 
 class GpuGround(QOpenGLWidget):
@@ -516,6 +513,11 @@ class GpuGround(QOpenGLWidget):
 
 	def __init__(self, image: QImage, items, scale):
 		super().__init__()
+		fmt = QSurfaceFormat()
+		fmt.setVersion(4, 1)
+		fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
+		self.setFormat(fmt)
+		self._pendingImage = None
 		self.image = image
 		self.items = items
 		self.scale = scale
@@ -527,6 +529,12 @@ class GpuGround(QOpenGLWidget):
 		import collections, time
 		self._clock = time.perf_counter
 		self.frames = collections.deque(maxlen=240)  # (start, paint ms, gpu cards)
+
+	def setImage(self, image: QImage):
+		"""Replace the ground image (in device pixels); its GL texture is rebuilt on the next paint."""
+		self.image = image
+		self._pendingImage = image
+		self.update()
 
 	def initializeGL(self):
 		try:
@@ -597,6 +605,13 @@ class GpuGround(QOpenGLWidget):
 			f.glClearColor(0.3, 0, 0, 1)
 			f.glClear(GL_COLOR_BUFFER_BIT)
 			return
+		if self._pendingImage is not None:
+			self.texture.destroy()
+			self.texture = QOpenGLTexture(self._pendingImage.convertToFormat(QImage.Format.Format_RGBA8888), QOpenGLTexture.MipMapGeneration.GenerateMipMaps)
+			self.texture.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
+			self.texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
+			self.texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
+			self._pendingImage = None
 		from PySide6.QtCore import QRect
 		from PySide6.QtOpenGL import QOpenGLFramebufferObject
 		dpr = self.devicePixelRatioF()

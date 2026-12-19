@@ -1,6 +1,6 @@
-"""Glass playground (dev only): drag glass cards over a detailed black-and-white ground and tune them live.
+"""Glass playground: drag glass cards over a detailed black-and-white ground and tune them live.
 
-	python glass_playground.py [--engine gpu|rust|c|numpy|native] [--state FILE] [--shot out.png]
+	python -m qtliquidglass.playground [--engine gpu|rust|c|numpy|native] [--state FILE] [--shot out.png]
 
 One engine per window: every card in a window is drawn by the same engine, so a window is a fair picture of that engine.
 `--engine` picks it (default the best there is: gpu when the GL layer can be made, else rust, c, numpy); native only on
@@ -63,11 +63,9 @@ def _applyEarlyEngine():
 
 
 _applyEarlyEngine()
-sys.path.insert(0, str(Path(__file__).parent))
-import glass_checker  # noqa: E402  (loads glass by path, and builds the detailed ground)
-
-glass = glass_checker.load()
-from glass_curve_editor import CurveEditor  # noqa: E402
+from . import model as glass  # noqa: E402
+from .checker import grid as checker_grid  # noqa: E402
+from .curve_editor import CurveEditor  # noqa: E402
 
 PARAMS = (  # name, low, high, step, tooltip
 	('depth', 0.02, 0.5, 0.01, 'bevel width, share of the short side'),
@@ -228,7 +226,11 @@ STATE_VERSION = 1
 
 def launchCommand(engine, state=None, shot=None, scale=0, script=None, python=None):
 	"""(argv, env) that start a new playground window of `engine`; pure, so it can be tested without spawning anything."""
-	argv = [python or sys.executable, script or str(Path(__file__).resolve()), '--engine', engine]
+	python = python or sys.executable
+	if script is not None:
+		argv = [python, script, '--engine', engine]
+	else:
+		argv = [python, '-m', 'qtliquidglass.playground', '--engine', engine]
 	if state:
 		argv += ['--state', str(state)]
 	if shot:
@@ -331,7 +333,7 @@ class Ground(QWidget):
 	def __init__(self, w, h, scale):
 		super().__init__()
 		self.scale = scale
-		array = glass_checker.grid(int(w * scale), int(h * scale), 40 * scale, line=2 * scale)
+		array = checker_grid(int(w * scale), int(h * scale), 40 * scale, line=2 * scale)
 		self.array = array
 		self.arrayLo = array.reshape(int(h * scale) // 2, 2, int(w * scale) // 2, 2, 3).mean(axis=(1, 3)).astype(np.float32) if scale % 2 == 0 and scale >= 2 else None
 		pixels = np.ascontiguousarray((array * 255 + .5).astype(np.uint8))
@@ -666,8 +668,8 @@ class Playground(QWidget):
 		self.gpu = []
 		self.gl = None
 		if engine == 'gpu':
-			import glass_gpu
-			self.gl = glass_gpu.GpuGround(self.ground.image, self._stacked, scale)
+			from . import gpu
+			self.gl = gpu.GpuGround(self.ground.image, self._stacked, scale)
 			self.gl.setParent(self.stage)
 			self.gl.setGeometry(0, 0, self.W, self.H)
 		else:
@@ -1251,7 +1253,7 @@ def main(argv=None):
 	p.add_argument('--shot')
 	p.add_argument('--scale', type=int, default=0, help='ground pixel ratio (default: the screen\'s)')
 	o = p.parse_args(argv)
-	import glass_gpu
+	from . import gpu as glass_gpu
 	glass_gpu.useCoreProfile()
 	app = QApplication([])
 	avail = availability(glProbe())

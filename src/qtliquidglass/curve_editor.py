@@ -1,4 +1,4 @@
-"""A curve editor for the glass bevel's cross-section (dev only, used by glass_playground.py).
+"""A curve editor for the glass bevel's cross-section (used by playground.py).
 
 A square plot of h(x), the bevel's height from the rim (left) to the flat (right), as the glass reads it: the points are
 joined by `glass.pchip`, the same monotone curve `decodeEdge` builds, and the faint line is the Snell table

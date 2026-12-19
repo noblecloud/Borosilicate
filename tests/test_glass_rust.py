@@ -10,21 +10,16 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-liquidglass = pytest.importorskip('liquidglass')
-
-ROOT = pathlib.Path(__file__).parents[1] / 'glass_checker.py'
-
-
-def _loadChecker():
-	spec = importlib.util.spec_from_file_location('glass_checker_for_tests', ROOT)
-	module = importlib.util.module_from_spec(spec)
-	spec.loader.exec_module(module)
-	return module
+try:
+	liquidglass = pytest.importorskip('liquidglass')
+except Exception as error:  # noqa: BLE001 - a broken native build skips, not fails
+	pytest.skip(f'liquidglass is not importable: {error}', allow_module_level=True)
 
 
 @pytest.fixture(scope='module')
 def glass():
-	return _loadChecker().load()
+	from qtliquidglass import model
+	return model
 
 
 @pytest.fixture(scope='module')

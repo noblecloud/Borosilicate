@@ -37,7 +37,7 @@ def _cacheDir() -> Path:
 		base = Path.home() / 'Library' / 'Caches'
 	else:
 		base = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-	return base / 'glass-playground' / 'native'
+	return base / 'qtliquidglass' / 'native'
 
 
 def _build() -> Optional[ctypes.CDLL]:

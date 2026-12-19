@@ -1,43 +1,93 @@
-# Glass Playground
+# QtLiquidGlass
 
-Interactive liquid-glass playground for Qt (PySide6) on macOS: drag glass cards over a detailed ground and tune
-them live. It carries our own GPU shader (`glass_gpu.py`, GLSL 4.1 core), the CPU reference model (`glass.py` with
-numpy/C/Rust kernels), an edge-shape editor, and the macOS native-glass comparison (`NSGlassEffectView` via PyObjC).
+Liquid glass for Qt (PySide6): a glass pane that refracts the backdrop through a rounded bevel (Snell's law, per-channel
+dispersion, rim light, tint, blur) with a **GPU shader** (OpenGL 4.1 core) and a **CPU fallback** (numpy, plus optional
+C and Rust kernels). Ships a `GlassView` widget, an interactive playground, and the checker renderer.
 
-Extracted from LevityDash devtools (`src/LevityDash/devtools/glass_*.py` and `lib/ui/glass.py`) so it can grow as
-its own project (see LevityDash task 23, publish liquid glass). Name and licence are still to be settled.
+Split out from LevityDash devtools so it can be installed and used on its own.
 
-## Run
+## Install
 
 ```sh
-python3 -m venv .venv && .venv/bin/pip install PySide6 numpy Pillow   # PyObjC optional: native engine
-.venv/bin/python glass_playground.py --engine gpu                     # or rust | c | numpy | native
-.venv/bin/python glass_playground.py --shot /tmp/playground.png       # render to a PNG
+python3 -m venv .venv && .venv/bin/pip install -e .
+# optional native macOS glass engine in the playground:
+.venv/bin/pip install -e '.[native]'
 ```
 
-The default layout includes a **metaball** cluster (three round liquid cards 8 px apart) and turns the merge checkbox
-on so the smooth-min blob shows on launch. Add-menu look **metaball** spawns another trio. Merge is GPU-only and off
-by default in the renderer (`glass_gpu.GpuGround.merge = False`); merge distance slider 0–160 px (default 80).
+For a checkout without installing: run `python examples/playground.py --engine gpu`.
 
-Engines: `gpu` (our GPU shader), `rust`/`c`/`numpy` (CPU face with kernels found by `native.backend()`), and
-`native` (macOS 26+ `NSGlassEffectView`/`NSVisualEffectView`, demo only). "Open in…" starts a second window with the
-same cards (`--state` JSON). The Rust extension is optional: `cd rust/liquidglass && maturin develop`.
+## Use from PySide6
+
+```python
+from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QApplication
+from qtliquidglass import GlassView
+
+app = QApplication([])
+view = GlassView(merge=True)                         # optional backdrop=QImage('bg.png')
+view.resize(900, 600)
+style = {'style': 'liquid', 'look': 'apple'}         # or 'frost', a Glass, or a spec dict
+view.addPane(QRectF(40, 40, 260, 200), style, radius=40)
+view.addPane(QRectF(318, 40, 200, 200), style, radius=40)   # within 80 px -> merges with merge=True
+view.show()
+app.exec()
+```
+
+`GlassView` draws its own backdrop (a QImage/path, or the built-in checker grid when none is given) and the panes over
+it: GPU when an OpenGL 4.1 core context can be created, CPU otherwise (`use_gpu=False` to force CPU). Panes are in
+logical widget coordinates and can be dragged with the mouse (`interactive=False` to disable). Add panes with
+`addPane(rect, style, radius, squircle, name)`; remove with `removePane(pane)` / `clearPanes()`.
+
+Qt properties: `merge` (bool; smooth-min nearby liquid panes of the same style into one blob, off by default),
+`mergeDistance` (float, logical px, default 80), `interactive` (bool). Access them from Python or QSS
+(`qproperty-merge: true`).
+
+Other API: `Glass`, `decode(spec)`, `render(ground, x, y, w, h, radius, glass, squircle)` (CPU face for your own
+painting), `edgeTable(edge)`, `decodeEdge`, `GlassPane`. `GlassView.gpu_active` says which tier drew it. Qt widgets
+share one `QApplication`; call `qtliquidglass.gpu.useCoreProfile()` before creating the app if you build other
+QOpenGLWidgets that need 4.1.
+
+## Playground
+
+```sh
+.venv/bin/python examples/playground.py --engine gpu      # or rust | c | numpy | native
+.venv/bin/python examples/playground.py --shot out.png    # render to a PNG
+```
+
+One engine per window (`--engine`): GPU shader, CPU Rust/C/numpy kernels, and macOS native `NSGlassEffectView` (demo
+only). "Open in…" starts a second window with the same cards (`--state` JSON). Live sliders cover every glass
+parameter; the edge list and spline editor edit the bevel cross-section. The default layout includes a **metaball**
+cluster (three round liquid cards 8 px apart) and turns the merge checkbox on; the add-menu look **metaball** spawns
+another trio.
+
+The optional Rust kernel crate is in `rust/liquidglass/` (`cd rust/liquidglass && maturin develop`); without it the C
+kernel (a `cc` compiler, compiled on first use) or numpy is used.
 
 ## Tests
 
 ```sh
-pip install pytest
-python -m pytest tests
+.venv/bin/pip install pytest
+.venv/bin/python -m pytest tests
 ```
 
-`test_glass_rust.py` skips unless the `liquidglass` Rust extension is built.
+`tests/test_glass_rust.py` is skipped unless the `liquidglass` Rust extension is importable.
 
 ## Layout
 
-- `glass_playground.py` — the app (engines, sliders, cards, native comparison)
-- `glass_gpu.py` — GPU liquid/frost shaders; merged groups via pairwise polynomial smooth-min (`uK[64]`)
-- `glass_checker.py` — standalone grid render (`--bench`), grid generator
-- `glass_curve_editor.py` — bevel edge spline editor
-- `glass.py` — Qt-free glass model: decode, edges/Snell tables, CPU render
-- `native/` — C kernels + ctypes loader; `rust/liquidglass/` — Rust kernel crate
+- `src/qtliquidglass/model.py` — Qt-free glass model: `Glass`, `decode`, edges/Snell tables, CPU `render`
+- `src/qtliquidglass/native/` — C kernels + ctypes loader; `rust/liquidglass/` — Rust kernel crate
+- `src/qtliquidglass/gpu.py` — GPU shaders; per-card pass and merged groups via pairwise polynomial smooth-min
+  (`uK[64]`)
+- `src/qtliquidglass/widgets.py` — `GlassView`, `GlassPane`, image helpers
+- `src/qtliquidglass/checker.py` — detailed checker grid + standalone renderer (`examples/checker.py`)
+- `src/qtliquidglass/playground.py` + `curve_editor.py` — the interactive playground
+- `examples/` — playground and checker launchers
 - `docs/glass-merge.md` — how macOS merges glass panes and our merge design (from LevityDash task 25)
+
+## Status / limits
+
+- GPU tier currently uses `QOpenGLWidget` GLSL 4.1 core (macOS Metal via Qt's GL, works on Apple silicon); a Qt RHI
+  (`QRhiWidget` → Metal/Vulkan/D3D) renderer is the planned port so it is not tied to OpenGL.
+- No `QGraphicsEffect`, QML module or `QProxyStyle` yet — `GlassView`/`GlassPane` are the supported widgets.
+- CPU tier ignores GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
+- Name: QtLiquidGlass (`import qtliquidglass`); licence not yet finalized.
