@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -40,6 +41,23 @@ def _cacheDir() -> Path:
 	return base / 'borosilicate' / 'native'
 
 
+def _cleanStaleTemps(parent: Path) -> None:
+	"""Remove build temp folders left by an interrupted or older process (best effort; never raises)."""
+	try:
+		now = time.time()
+		for entry in parent.iterdir():
+			if not entry.name.startswith('tmp') or not entry.is_dir():
+				continue
+			try:
+				if now - entry.stat().st_mtime < 3600:
+					continue
+			except OSError:
+				continue
+			shutil.rmtree(entry, ignore_errors=True)
+	except OSError:
+		pass
+
+
 def _build() -> Optional[ctypes.CDLL]:
 	if not _enabled() or not SOURCE.exists():
 		return None
@@ -58,14 +76,24 @@ def _build() -> Optional[ctypes.CDLL]:
 	target = _cacheDir() / f'kernels-{hashlib.sha1(text + compiler.encode()).hexdigest()[:12]}{suffix}'
 	if not target.exists():
 		target.parent.mkdir(parents=True, exist_ok=True)
-		with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-			out = Path(tmp) / target.name
+		_cleanStaleTemps(target.parent)
+		tmp = Path(tempfile.mkdtemp(prefix='tmp', dir=target.parent))
+		try:
+			out = tmp / target.name
 			# No -ffast-math and no -march=native: the same source must give the same pixels on every machine.
 			command = [compiler, '-O3', '-fPIC', '-shared', '-std=c99', str(SOURCE), '-o', str(out), '-lm']
 			done = subprocess.run(command, capture_output=True, timeout=120)
 			if done.returncode != 0 or not out.exists():
 				return None
-			os.replace(out, target)
+			try:
+				os.replace(out, target)
+			except OSError:
+				# Another process may have installed the same kernel while this one compiled. On Windows a loaded DLL
+				# cannot be replaced; use the existing complete file instead.
+				if not target.exists():
+					return None
+		finally:
+			shutil.rmtree(tmp, ignore_errors=True)
 	library = ctypes.CDLL(str(target))
 	_declare(library)
 	return library

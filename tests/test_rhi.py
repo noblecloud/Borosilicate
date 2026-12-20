@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from borosilicate import GlassPane, GlassView, model, rhi  # noqa: E402
 from borosilicate.widgets import imageToArray  # noqa: E402
+from gpu_artifacts import save_parity  # noqa: E402
 
 STYLE = {'style': 'liquid', 'look': 'thin'}
 FROST = {'style': 'frost', 'tint': (.2, .7, .8), 'tint-amount': .3}
@@ -332,16 +333,18 @@ def test_rhi_selected_automatically_and_resizes(app, monkeypatch):
 def test_rhi_frost_and_stacked_parity_with_cpu(app):
 	_need_rhi(app)
 	cases = [
-		[(QRectF(60, 50, 240, 160), FROST, 40, True)],
-		[(QRectF(50, 40, 220, 170), STYLE, 40, True),
-		 (QRectF(150, 110, 210, 150), FROST, 30, False)],
+		('frost', [(QRectF(60, 50, 240, 160), FROST, 40, True)]),
+		('stacked', [(QRectF(50, 40, 220, 170), STYLE, 40, True),
+		             (QRectF(150, 110, 210, 150), FROST, 30, False)]),
 	]
-	for panes in cases:
+	for name, panes in cases:
 		cpu, _ = _render(app, panes, gpu=False)
 		got, tier = _render(app, panes, gpu=True, tier='rhi')
 		assert tier == 'rhi'
 		diff = float(np.abs(cpu - got).mean())
-		assert diff < 4.0, f'RHI/CPU mean difference {diff:.2f}/255'
+		if diff >= 4.0:
+			save_parity(f'rhi_cpu_{name}', cpu, rhi=got)
+		assert diff < 4.0, f'RHI/CPU mean difference {diff:.2f}/255 ({name})'
 
 
 def test_rhi_and_opengl_tiers_agree(app):
@@ -349,12 +352,19 @@ def test_rhi_and_opengl_tiers_agree(app):
 	_need_gl()
 	panes = [(QRectF(50, 40, 220, 170), STYLE, 40, True),
 	         (QRectF(160, 120, 190, 140), FROST, 30, False)]
+	cpu, _ = _render(app, panes, gpu=False)
 	got_rhi, tier_rhi = _render(app, panes, gpu=True, tier='rhi')
 	assert tier_rhi == 'rhi'
 	got_gl, tier_gl = _render(app, panes, gpu=True, tier='opengl')
 	assert tier_gl == 'opengl'
-	diff = float(np.abs(got_rhi - got_gl).mean())
-	assert diff < 4.0, f'RHI/OpenGL mean difference {diff:.2f}/255'
+	d_rhi = float(np.abs(cpu - got_rhi).mean())
+	d_gl = float(np.abs(cpu - got_gl).mean())
+	d_cross = float(np.abs(got_rhi - got_gl).mean())
+	if max(d_rhi, d_gl, d_cross) >= 4.0:
+		save_parity('rhi_opengl_parity', cpu, rhi=got_rhi, opengl=got_gl)
+	assert d_rhi < 4.0, f'RHI/CPU mean difference {d_rhi:.2f}/255'
+	assert d_gl < 4.0, f'OpenGL/CPU mean difference {d_gl:.2f}/255'
+	assert d_cross < 4.0, f'RHI/OpenGL mean difference {d_cross:.2f}/255'
 
 
 def test_opengl_fallback_when_rhi_unavailable(app, monkeypatch):

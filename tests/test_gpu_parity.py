@@ -9,9 +9,18 @@ from PySide6.QtWidgets import QApplication
 
 from borosilicate import GlassView
 from borosilicate.widgets import imageToArray
+from gpu_artifacts import save_parity
 
 STYLE = {'style': 'liquid', 'look': 'thin'}
 W, H = 480, 360
+
+CASES = [
+	('lone_circle', [(QRectF(30, 30, 180, 180), 90)], False),
+	('rounded_rect', [(QRectF(60, 40, 240, 160), 40)], False),
+	('capsule', [(QRectF(40, 120, 260, 100), 50)], False),
+	('merged_trio', [(QRectF(60, 80, 110, 110), 55), (QRectF(176, 100, 90, 90), 45),
+	                 (QRectF(100, 196, 80, 80), 40)], True),
+]
 
 
 @pytest.fixture(scope='module')
@@ -19,8 +28,8 @@ def app():
 	return QApplication.instance() or QApplication([])
 
 
-def _render(app, panes, gpu, merge=False):
-	view = GlassView(use_gpu=gpu, merge=merge if gpu else False, merge_distance=80)
+def _render(app, panes, gpu, merge=False, tier=None):
+	view = GlassView(use_gpu=gpu, merge=merge if gpu else False, merge_distance=80, gpu_tier=tier)
 	view.resize(W, H)
 	for rect, radius in panes:
 		view.addPane(rect, STYLE, radius=radius, squircle=True)
@@ -28,34 +37,33 @@ def _render(app, panes, gpu, merge=False):
 	for _ in range(4):
 		app.processEvents()
 	image = view.grabImage()
+	used = view.gpu_tier
 	view.close()
 	view.deleteLater()
 	app.processEvents()
-	return imageToArray(image) * 255.0, view.gpu_active
+	return imageToArray(image) * 255.0, used
 
 
-def _check(app, panes, merge=False):
-	if not GlassView._glUsable():
+def _check(app, panes, merge=False, tier=None, label='auto'):
+	if tier == 'opengl' and not GlassView._glUsable():
 		pytest.skip('no OpenGL 4.1 core context here')
 	cpu, _ = _render(app, panes, gpu=False)
-	gpu, active = _render(app, panes, gpu=True, merge=merge)
-	if not active:
-		pytest.skip('no OpenGL 4.1 core context here')
-	diff = np.abs(cpu - gpu).mean()
-	assert diff < 4.0, f'mean RGB difference {diff:.2f}/255'
+	gpu, used = _render(app, panes, gpu=True, merge=merge, tier=tier)
+	if used == 'cpu':
+		pytest.skip('no GPU tier could start here')
+	if tier is not None:
+		assert used == tier, f'wanted {tier} tier, got {used}'
+	diff = float(np.abs(cpu - gpu).mean())
+	if diff >= 4.0:
+		save_parity(f'gpu_cpu_{label}', cpu, rhi=gpu if used == 'rhi' else None, opengl=gpu if used == 'opengl' else None)
+	assert diff < 4.0, f'{used}/CPU mean RGB difference {diff:.2f}/255 ({label})'
 
 
-def test_lone_circle(app):
-	_check(app, [(QRectF(30, 30, 180, 180), 90)])
+@pytest.mark.parametrize('label,panes,merge', CASES, ids=[case[0] for case in CASES])
+def test_gpu_matches_cpu(app, label, panes, merge):
+	_check(app, panes, merge=merge, label=label)
 
 
-def test_rounded_rect(app):
-	_check(app, [(QRectF(60, 40, 240, 160), 40)])
-
-
-def test_capsule(app):
-	_check(app, [(QRectF(40, 120, 260, 100), 50)])
-
-
-def test_merged_trio(app):
-	_check(app, [(QRectF(60, 80, 110, 110), 55), (QRectF(176, 100, 90, 90), 45), (QRectF(100, 196, 80, 80), 40)], merge=True)
+@pytest.mark.parametrize('label,panes,merge', CASES, ids=[case[0] for case in CASES])
+def test_opengl_tier_matches_cpu(app, label, panes, merge):
+	_check(app, panes, merge=merge, tier='opengl', label=f'opengl_{label}')
