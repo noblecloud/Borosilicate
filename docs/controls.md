@@ -249,8 +249,20 @@ examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=c
   field's text (non-editable) or the list below the field (editable), keyboard navigation and typeahead, and
   `currentIndexChanged`, `activated` and `textActivated` on choosing. `maxVisibleItems` and `setView()` are ignored; a
   long list scrolls as a `QMenu` does.
-- Spinner width morphing is exposed through `loadingProgress` but the button keeps its laid-out width.
-- `GlassSheet` is an in-window overlay (not a separate native dialog) and reflows on the next `open()` rather than on
-  every parent resize.
+- Loading morph: `loadingProgress` is a spring (0..1) that slides the spinner in at the leading side, dims the label and
+  grows `sizeHint` by the spinner width (an icon-only button swaps its icon for the spinner at constant width). A button
+  in a layout changes width through `updateGeometry`; a hand-placed one grows only when the label would not fit and gives
+  the width back (a fixed-width button never grows). Loading is not pressable, shows no hover, keeps focus, and sets the
+  accessible description to "... (loading)". Approximate: the spinner is a painted arc, not a shared-element morph.
+- `GlassSheet` is an in-window overlay (not a separate native dialog). It reflows on every parent resize and keeps the
+  active snap point; its scrim sits above the window's other children (it blocks them), Tab stays inside, focus returns on
+  close, and a scroll area inside only hands a downward drag to the sheet while it is at its top.
+- `GlassPopover.showAnimated()` presents it (default-button focus, Tab trap, Escape and outside click close it unless
+  `setDismissible(False)`); a plain `show()` is a static card. A non-modal `GlassDialog` closes on a click outside, a
+  modal one does not. The swell effect is removed at rest, so text is drawn directly and stays crisp; during the swell
+  it is a scaled pixmap (slightly soft by design).
+- Accessibility: unlabeled controls get an accessible name on first show (tool tip for icon-only buttons, a role word
+  otherwise), fixed interactive controls are at least 24 px, list rows draw a focus ring. Not covered: the menu and combo
+  boxes, and per-segment accessible children of the segmented control and tab bar.
 - Checkbox/radio check marks and slider lens refraction use the CPU/GPU glass face plus painted highlights rather than
   a per-control refraction shader; the lens state, scale, track magnifier and face fade follow the reference constants.

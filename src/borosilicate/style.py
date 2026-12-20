@@ -65,6 +65,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
                                QLineEdit, QMenu, QProgressBar, QProxyStyle, QPushButton, QRadioButton, QStyle,
                                QStyleOptionMenuItem, QTabBar, QTabWidget, QToolBar, QToolButton, QWidget)
 
+from PySide6.QtWidgets import QStyleOptionButton, QStyleOptionToolButton
+
 from . import model
 from ._ink import checkPath, focusHalo, raisedKnob
 from .palette import accent, isDark, role, withAlpha
@@ -184,6 +186,9 @@ class GlassStyle(QProxyStyle):
 		return super().drawPrimitive(element, option, painter, widget)
 
 	def drawControl(self, element, option, painter, widget=None):
+		shifted = self._loadingLabel(element, option, painter, widget)
+		if shifted:
+			return
 		if widget is not None and id(widget) not in self._active:
 			try:
 				if self._drawControlWidget(element, option, painter, widget):
@@ -192,6 +197,26 @@ class GlassStyle(QProxyStyle):
 				self._warnOnce(f'control:{type(error).__name__}', f'GlassStyle: glass control failed ({error}); '
 				                                                 'painting normally')
 		return super().drawControl(element, option, painter, widget)
+
+	def _loadingLabel(self, element, option, painter, widget) -> bool:
+		"""A loading button slides its label aside for the spinner (or fades an icon out); drawn by the base style."""
+		if widget is None or element != QStyle.ControlElement.CE_PushButtonLabel:
+			return False
+		hook = getattr(widget, '_labelShift', None)
+		if not callable(hook):
+			return False
+		shift, opacity = hook()
+		if not shift and opacity >= 1.0:
+			return False
+		moved = QStyleOptionButton(option)
+		moved.rect = option.rect.translated(int(round(shift)), 0)
+		painter.save()
+		painter.setOpacity(painter.opacity() * opacity)
+		try:
+			QProxyStyle.drawControl(self, element, moved, painter, widget)
+		finally:
+			painter.restore()
+		return True
 
 	def drawComplexControl(self, control, option, painter, widget=None):
 		if widget is not None and id(widget) not in self._active:
@@ -651,6 +676,10 @@ class GlassStyle(QProxyStyle):
 		radius = self._radius(widget, rect, kind)
 		isSquircle = self._squircle(widget) if squircle is None else squircle
 		glass = self._buttonGlass(widget, self._appearanceGlass(widget, glass, kind))
+		if getattr(widget, '_loading', False) and slot == 'panel':
+			# loading is not pressable and shows no hover; its face is a little flatter than an idle button
+			state = state & ~(QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Sunken)
+			glass = replace(glass, shine=glass.shine * 0.72)
 		modulated = self._stateGlass(glass, state)
 		decorated = slot == 'panel' and kind in ('pill', 'panel', 'field')
 		enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)
@@ -1165,7 +1194,19 @@ class GlassStyle(QProxyStyle):
 			try:
 				# Native styles draw their own button bevel inside CC_ToolButton over the face; draw only the label
 				# (text, icon and menu arrow) so the glass stays visible on every base style.
-				super().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, option, painter, widget)
+				hook = getattr(widget, '_labelShift', None)
+				shift, opacity = hook() if callable(hook) else (0.0, 1.0)
+				if shift or opacity < 1.0:
+					moved = QStyleOptionToolButton(option)
+					moved.rect = option.rect.translated(int(round(shift)), 0)
+					painter.save()
+					painter.setOpacity(painter.opacity() * opacity)
+					try:
+						super().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, moved, painter, widget)
+					finally:
+						painter.restore()
+				else:
+					super().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, option, painter, widget)
 			finally:
 				self._suppressPanels.discard(id(widget))
 			return True
