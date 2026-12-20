@@ -1,316 +1,544 @@
-"""The glass UI kit over a colourful glass backdrop: buttons, inputs, pickers, sliders, switches, segmented
-control, tabs, sidebar, lists, settings rows, colour swatches, cards, sparkline, weather/stat tiles, badge,
-spinner, notification, toast, media strip, toolbar, tooltip, popover, menu and dialog.
+"""The glass controls as a believable desktop app: a settings window inset in a soft wallpaper.
+
+The window has a floating glass sidebar, a glass toolbar (back and forward, title, view control, share, search),
+and a settings pane of grouped inset sections (segmented control, accent swatches, switches with descriptions,
+checkbox, radios, slider with labelled ends, labelled progress bar, stepper, pop-up button, text field and a
+button row) above a row of tiles (weather, stat, sparkline). Floating overlays show the overlay glass: a
+notification, a media-player capsule, a tooltip under a toolbar button and an open context menu.
 
 	python examples/glass_controls.py            # window (GPU tier when available, CPU fallback)
+	python examples/glass_controls.py --dark     # dark wallpaper and dark appearance
 	python examples/glass_controls.py --shot out.png
 	python examples/glass_controls.py --cpu      # force the CPU glass faces
+
+The inset sections (`Group`) are built here out of plain widgets; the kit has no grouped list container yet. Menus
+and tooltips are top-level windows, so `--shot` grabs them separately and composites them into the PNG.
 """
+import math
 import sys
 
 import _common as c
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPalette
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-W, H = 1360, 1340
+W, H = 1440, 900
+DARK = '--dark' in sys.argv
 app = c.app('--shot' in sys.argv)
 from borosilicate import GlassSurface
-from borosilicate.controls import (GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassBadge, GlassCard,
-								   GlassCheckBox, GlassColorSwatch, GlassComboBox, GlassDialog, GlassGroupBox,
-								   GlassLineEdit, GlassListWidget, GlassMediaControls, GlassMenu, GlassNotification,
-								   GlassPopover, GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
-								   GlassSegmentedControl, GlassSettingsRow, GlassSheet, GlassSidebar, GlassSlider,
-								   GlassSparkline, GlassSpinner, GlassStatTile, GlassStepper, GlassSwitch, GlassTabBar,
-								   GlassTabWidget, GlassToast, GlassToolBar, GlassToolButton, GlassTooltip,
+from borosilicate.controls import (GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassCheckBox, GlassColorSwatch, GlassComboBox,
+								   GlassLineEdit, GlassMediaControls, GlassMenu, GlassNotification, GlassPopover,
+								   GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
+								   GlassSegmentedControl, GlassSidebar, GlassSlider, GlassSparkline, GlassStatTile,
+								   GlassStepper, GlassSwitch, GlassToolBar, GlassToolButton, GlassTooltip,
 								   GlassWeatherTile)
+from borosilicate.palette import role
 
-PANE = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.10, 'blur': 0.025}
-INK = QColor('#1d1238')
+MATERIAL = GLASS_DARK if DARK else GLASS_REGULAR
+FIELD = GLASS_DARK if DARK else GLASS_FIELD
+WIN = QRectF(48, 92, 1344, 784)      # the app window in the wallpaper
+SIDE = QRectF(58, 102, 236, 764)     # the floating sidebar, inset 10 px
+RADIUS = 26
 
 
-def backdrop():
-	img, p = c.canvas(W, H)
-	c.vgrad(p, QRectF(0, 0, W, H), [(0, '#ffd9a8'), (.26, '#ff9ab8'), (.52, '#b491ff'), (.76, '#74bcff'),
-								   (1, '#75f0d2')])
-	c.glow(p, 170, 150, 440, '#fff2a8', .85)
-	c.glow(p, 1180, 130, 420, '#ff6fb5', .55)
-	c.glow(p, 680, 1020, 580, '#5b8cff', .60)
-	c.glow(p, 1250, 960, 400, '#ffb04a', .55)
-	p.setPen(c.rgba('#ffffff', .30))
-	for i in range(-25, 96):
-		p.drawLine(QPoint(i * 34, 0), QPoint(i * 34 + 440, H))
-	p.setPen(Qt.PenStyle.NoPen)
-	for i in range(0, W + 64, 64):
-		p.setBrush(c.rgba('#ff4f9a' if (i // 64) % 2 == 0 else '#1bb8ff', .20))
-		p.drawEllipse(c.QPointF(i + 32, 502), 24, 24)
+def setPalette():
+	pal = QPalette()
+	window = QColor(28, 28, 34) if DARK else QColor(244, 244, 247)
+	label = role('label', DARK)
+	for r in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+		pal.setColor(r, label)
+	pal.setColor(QPalette.ColorRole.Window, window)
+	pal.setColor(QPalette.ColorRole.Base, window)
+	pal.setColor(QPalette.ColorRole.Button, window)
+	pal.setColor(QPalette.ColorRole.PlaceholderText, role('secondaryLabel', DARK))
+	pal.setColor(QPalette.ColorRole.Highlight, role('accent', DARK))
+	pal.setColor(QPalette.ColorRole.HighlightedText, QColor('#ffffff'))
+	app.setPalette(pal)
+
+
+setPalette()
+
+
+# --- wallpaper ----------------------------------------------------------------------------------------------------
+
+def softLayer(draw, shrink):
+	"""A full-size layer drawn at 1/shrink size and scaled back up smoothly: big soft edges."""
+	small = QImage(W * 2 // shrink, H * 2 // shrink, QImage.Format.Format_ARGB32_Premultiplied)
+	small.fill(Qt.GlobalColor.transparent)
+	p = QPainter(small)
+	p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+	p.scale(2.0 / shrink, 2.0 / shrink)
+	draw(p)
 	p.end()
-	return img
+	return small.scaled(W * 2, H * 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
 
 
-def label(parent, text, x, y, w=600, h=26, size=15, weight=QFont.Weight.DemiBold, alpha=1.0):
-	item = QLabel(text, parent)
-	item.setGeometry(x, y, w, h)
+def blobPath(cx, cy, rx, ry, wobble, phase=0.0):
+	path = QPainterPath()
+	n = 48
+	for i in range(n + 1):
+		a = i / n * math.tau
+		k = 1 + wobble[0] * math.sin(2 * a + phase) + wobble[1] * math.sin(3 * a + phase * 1.7)
+		pt = QPointF(cx + rx * k * math.cos(a), cy + ry * k * math.sin(a))
+		path.moveTo(pt) if i == 0 else path.lineTo(pt)
+	path.closeSubpath()
+	return path
+
+
+def wallpaper():
+	img, p = c.canvas(W, H)
+	if DARK:
+		base = [(0, '#161a3a'), (.55, '#2a1c4e'), (1, '#10263a')]
+		shapes = [(260, 260, 520, 330, '#5b3fd0', .85, 0.3), (1180, 220, 480, 300, '#d2428f', .70, 1.1),
+				  (760, 780, 700, 300, '#1f9bb8', .75, 2.0), (80, 800, 380, 260, '#7a35c9', .70, 0.6)]
+		glows = [(1250, 760, 420, '#ff8a5c', .30), (300, 700, 380, '#3d7bff', .30)]
+	else:
+		base = [(0, '#ffe7d1'), (.5, '#f6d4e6'), (1, '#cfe0ff')]
+		shapes = [(250, 200, 560, 340, '#ff9f7a', .85, 0.3), (1200, 180, 520, 320, '#b9a2ff', .80, 1.1),
+				  (720, 800, 760, 300, '#7ed0e8', .80, 2.0), (60, 780, 400, 280, '#ffc8a0', .75, 0.6),
+				  (1340, 760, 380, 260, '#ff8fb8', .65, 1.5)]
+		glows = [(700, 380, 520, '#fff6d8', .55)]
+	c.vgrad(p, QRectF(0, 0, W, H), base)
+	p.end()
+	wp = QImage(img)
+
+	def draw(q):
+		q.setPen(Qt.PenStyle.NoPen)
+		for cx, cy, rx, ry, col, alpha, ph in shapes:
+			q.setBrush(c.rgba(col, alpha))
+			q.drawPath(blobPath(cx, cy, rx, ry, (.10, .06), ph))
+		for cx, cy, r, col, alpha in glows:
+			c.glow(q, cx, cy, r, col, alpha)
+	layer = softLayer(draw, 6)
+	q = QPainter(wp)
+	q.drawImage(0, 0, layer)
+	q.end()
+	return wp
+
+
+def withWindow(wp):
+	"""The wallpaper with the window baked in: a soft shadow outside it and a blurred, washed fill inside."""
+	out = QImage(wp)
+	rect = WIN
+	round_ = QPainterPath()
+	round_.addRoundedRect(rect, RADIUS, RADIUS)
+
+	def shadow(q):
+		q.setPen(Qt.PenStyle.NoPen)
+		q.setBrush(QColor(0, 0, 0, 140 if DARK else 48))
+		q.drawRoundedRect(rect.translated(0, 22), RADIUS, RADIUS)
+	sh = softLayer(shadow, 14)
+	sh = sh.scaled(W // 2, H // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+	sh = sh.scaled(W * 2, H * 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+	p = QPainter(out)
+	p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+	p.save()
+	outside = QPainterPath()
+	outside.addRect(QRectF(0, 0, W * 2, H * 2))
+	scaled = QPainterPath()
+	scaled.addRoundedRect(QRectF(rect.x() * 2, rect.y() * 2, rect.width() * 2, rect.height() * 2), RADIUS * 2, RADIUS * 2)
+	p.setClipPath(outside.subtracted(scaled))
+	p.drawImage(0, 0, sh)
+	p.restore()
+	blurred = out.scaled(W // 12, H // 12, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+	blurred = blurred.scaled(W * 2, H * 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+	p.scale(2, 2)
+	p.setClipPath(round_)
+	p.drawImage(QRectF(0, 0, W, H), blurred)
+	p.fillRect(QRectF(0, 0, W, H), QColor(12, 12, 18, 168) if DARK else QColor(255, 255, 255, 190))
+	p.setClipping(False)
+	p.setBrush(Qt.BrushStyle.NoBrush)
+	p.setPen(QPen(c.rgba('#ffffff', .16 if DARK else .85), 1))
+	p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), RADIUS, RADIUS)
+	p.end()
+	return out
+
+
+# --- small helpers ------------------------------------------------------------------------------------------------
+
+def text(parent, s, size=13, weight=QFont.Weight.Normal, kind='label'):
+	item = QLabel(s, parent)
 	font = QFont(item.font())
 	font.setPixelSize(size)
 	font.setWeight(weight)
 	item.setFont(font)
-	palette = item.palette()
-	color = QColor(INK)
-	color.setAlphaF(max(0.0, min(1.0, alpha)))
-	palette.setColor(QPalette.ColorRole.WindowText, color)
-	palette.setColor(QPalette.ColorRole.Text, color)
-	item.setPalette(palette)
+	pal = item.palette()
+	for r in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+		pal.setColor(r, role(kind, DARK))
+	item.setPalette(pal)
 	item.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 	return item
 
 
+def glyph(name, size=18, flip=False):
+	dpr = 2
+	pm = QPixmap(size * dpr, size * dpr)
+	pm.setDevicePixelRatio(dpr)
+	pm.fill(Qt.GlobalColor.transparent)
+	p = QPainter(pm)
+	p.setRenderHint(QPainter.RenderHint.Antialiasing)
+	if flip:
+		p.translate(size, 0)
+		p.scale(-1, 1)
+	c.icon(p, name, size / 2, size / 2, size * .8, role('label', DARK).name(QColor.NameFormat.HexArgb))
+	p.end()
+	return QIcon(pm)
+
+
+def toolButton(parent, name, flip=False):
+	b = GlassToolButton(parent, glass=MATERIAL)
+	b.setIcon(glyph(name, 18, flip))
+	b.setIconSize(QSize(18, 18))
+	b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+	b.setFixedSize(40, 34)
+	b.setProperty('glassRadius', 17)
+	return b
+
+
+class Group(QFrame):
+	"""An inset list: one rounded container, rows with a title and detail on the left and a control on the right,
+	hairline separators between rows."""
+
+	def __init__(self, parent=None):
+		super().__init__(parent)
+		self.setFrameShape(QFrame.Shape.NoFrame)
+		self._v = QVBoxLayout(self)
+		self._v.setContentsMargins(0, 4, 0, 4)
+		self._v.setSpacing(0)
+		self._rows = 0
+
+	def addRow(self, title, detail='', control=None, height=None):
+		if self._rows:
+			self._v.addWidget(Separator(self))
+		self._rows += 1
+		row = QWidget(self)
+		row.setFixedHeight(height or (56 if detail else 48))
+		h = QHBoxLayout(row)
+		h.setContentsMargins(16, 0, 16, 0)
+		h.setSpacing(14)
+		col = QVBoxLayout()
+		col.setContentsMargins(0, 0, 0, 0)
+		col.setSpacing(1)
+		col.addStretch(1)
+		col.addWidget(text(row, title, 13, QFont.Weight.Medium))
+		if detail:
+			col.addWidget(text(row, detail, 11, QFont.Weight.Normal, 'secondaryLabel'))
+		col.addStretch(1)
+		h.addLayout(col, 1)
+		if control is not None:
+			h.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+		self._v.addWidget(row)
+		return row
+
+	def paintEvent(self, event):
+		p = QPainter(self)
+		p.setRenderHint(QPainter.RenderHint.Antialiasing)
+		rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+		p.setPen(QPen(role('separator', DARK), 1))
+		p.setBrush(role('controlFill', DARK) if DARK else QColor(255, 255, 255, 150))
+		p.drawRoundedRect(rect, 14, 14)
+		p.end()
+
+
+class Separator(QWidget):
+	def __init__(self, parent):
+		super().__init__(parent)
+		self.setFixedHeight(1)
+
+	def paintEvent(self, event):
+		p = QPainter(self)
+		p.setPen(role('separator', DARK))
+		p.drawLine(16, 0, self.width() - 16, 0)
+		p.end()
+
+
+def section(title, group):
+	box = QWidget()
+	v = QVBoxLayout(box)
+	v.setContentsMargins(0, 0, 0, 0)
+	v.setSpacing(8)
+	header = text(box, title, 12, QFont.Weight.DemiBold, 'secondaryLabel')
+	header.setContentsMargins(14, 0, 0, 0)
+	v.addWidget(header)
+	v.addWidget(group)
+	return box
+
+
+def holder(*widgets, spacing=8):
+	box = QWidget()
+	h = QHBoxLayout(box)
+	h.setContentsMargins(0, 0, 0, 0)
+	h.setSpacing(spacing)
+	for w in widgets:
+		h.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+	return box
+
+
+# --- the window ---------------------------------------------------------------------------------------------------
+
 view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
 view.resize(W, H)
-view.setBackdrop(backdrop())
-view.addPane(QRectF(40, 112, 1280, 152), PANE, radius=28, name='inputs')
-view.addPane(QRectF(40, 282, 620, 248), PANE, radius=28, name='selection')
-view.addPane(QRectF(680, 282, 640, 248), PANE, radius=28, name='tabs')
-view.addPane(QRectF(40, 550, 620, 220), PANE, radius=28, name='rows')
-view.addPane(QRectF(680, 550, 640, 220), PANE, radius=28, name='tiles')
-view.addPane(QRectF(40, 790, 620, 250), PANE, radius=28, name='cards')
-view.addPane(QRectF(680, 790, 640, 250), PANE, radius=28, name='settings')
-view.addPane(QRectF(40, 1058, 1280, 134), PANE, radius=28, name='media')
-view.addPane(QRectF(40, 1204, 1280, 108), PANE, radius=28, name='motion')
+view.setBackdrop(withWindow(wallpaper()))
+view.setPalette(app.palette())
 
-label(view, 'Glass controls', 48, 32, size=32, weight=QFont.Weight.Bold)
-label(view, 'A reusable glass UI kit for Qt: inputs, pickers, switches, sliders, tabs, rows, tiles, cards and more',
-	  51, 74, w=780, size=15, weight=QFont.Weight.Medium, alpha=.82)
+# sidebar
+sidebar = GlassSidebar(view, glass=MATERIAL, radius=18)
+sidebar.setGeometry(SIDE.toRect())
+sl = sidebar.layout()
+sl.setContentsMargins(10, 18, 10, 14)
+sl.setSpacing(2)
+head = text(sidebar, 'Favourites', 11, QFont.Weight.DemiBold, 'secondaryLabel')
+head.setContentsMargins(10, 8, 0, 4)
+sl.addWidget(head)
+for i, (name, badge) in enumerate((('Inbox', '3'), ('Drafts', None), ('Sent', None), ('Archive', None))):
+	sidebar.addRow(name, badge=badge, selected=(i == 0))
+head = text(sidebar, 'Tags', 11, QFont.Weight.DemiBold, 'secondaryLabel')
+head.setContentsMargins(10, 18, 0, 4)
+sl.addWidget(head)
+for name in ('Work', 'Travel', 'Receipts'):
+	sidebar.addRow(name)
+sl.addStretch(1)
+for line, size, weight, kind in (('Alex Morgan', 13, QFont.Weight.Medium, 'label'), ('Signed in', 11, QFont.Weight.Normal, 'secondaryLabel')):
+	item = text(sidebar, line, size, weight, kind)
+	item.setContentsMargins(10, 0, 0, 0)
+	sl.addWidget(item)
 
-popover = GlassPopover(view, radius=22)
-popover.setGeometry(902, 22, 410, 80)
-popLayout = QVBoxLayout(popover)
-popLayout.setContentsMargins(14, 10, 14, 10)
-popLayout.setSpacing(4)
-popLayout.addWidget(label(popover, 'Glass popover', 0, 0, w=300, h=20, size=13))
-popLayout.addWidget(GlassSearchField(popover))
+# toolbar
+bar = GlassToolBar(view, glass=MATERIAL, radius=18)
+bar.setMovable(False)
+bar.setGeometry(310, 102, 1074, 56)
+bar.layout().setContentsMargins(10, 0, 10, 0)
+bar.layout().setSpacing(8)
+back = toolButton(bar, 'chevron', flip=True)
+forward = toolButton(bar, 'chevron')
+back.setFixedSize(36, 34)
+forward.setFixedSize(36, 34)
+bar.addWidget(back)
+bar.addWidget(forward)
+bar.addTitle('Preferences').setMinimumWidth(120)
+bar.addSpacer()
+views = GlassSegmentedControl(['List', 'Columns', 'Gallery'], 0, bar, glass=MATERIAL)
+views.setFixedSize(250, 34)
+bar.addWidget(views)
+share = toolButton(bar, 'share')
+bar.addWidget(share)
+search = GlassSearchField(bar, glass=FIELD)
+search.setPlaceholderText('Search')
+search.setFixedSize(190, 34)
+bar.addWidget(search)
 
-# inputs and buttons
-label(view, 'Buttons, fields and pickers', 64, 128)
-button = GlassPushButton('Open', view)
-button.setGeometry(64, 160, 120, 40)
-share = GlassPushButton('Share', view)
-share.setGeometry(196, 160, 120, 40)
-tool = GlassToolButton(view)
-tool.setText('Tool')
-tool.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-tool.setGeometry(328, 160, 86, 40)
-edit = GlassLineEdit(view)
-edit.setPlaceholderText('Project name')
-edit.setGeometry(444, 160, 200, 40)
-search = GlassSearchField(view)
-search.setGeometry(656, 160, 260, 40)
-combo = GlassComboBox(view)
-combo.addItems(['Thin glass', 'Frosted', 'Clear'])
-combo.setGeometry(928, 160, 170, 40)
-toggle = GlassSwitch(view, checked=True)
-toggle.setGeometry(1110, 165, 52, 30)
-badge = GlassBadge('9+', view)
-badge.move(1176, 168)
-badge.raise_()
-
-# selection and values
-label(view, 'Selection and values', 64, 298)
-checkA = GlassCheckBox('Sync', view)
-checkA.setGeometry(64, 332, 110, 32)
-checkA.setChecked(True)
-checkB = GlassCheckBox('Offline', view)
-checkB.setGeometry(180, 332, 120, 32)
-radioA = GlassRadioButton('Compact', view)
-radioA.setGeometry(320, 332, 115, 32)
-radioA.setChecked(True)
-radioB = GlassRadioButton('Detailed', view)
-radioB.setGeometry(444, 332, 120, 32)
-slider = GlassSlider(Qt.Orientation.Horizontal, view)
-slider.setGeometry(64, 384, 280, 36)
-slider.setValue(64)
-progress = GlassProgressBar(view)
-progress.setGeometry(360, 388, 196, 28)
-progress.setValue(68)
-spinner = GlassSpinner(view, 30)
-spinner.move(574, 387)
-spinner.start()
-segmented = GlassSegmentedControl(['Day', 'Week', 'Month'], 1, view)
-segmented.setGeometry(64, 442, 300, 36)
-switch2 = GlassSwitch(view, checked=False)
-switch2.setGeometry(400, 445, 52, 30)
-label(view, 'Quiet mode', 462, 448, w=120, h=24, size=14, weight=QFont.Weight.Medium)
-label(view, 'Accent', 64, 496, w=70, h=20, size=13, weight=QFont.Weight.Medium, alpha=.72)
-for i, color in enumerate(('#4aa8ff', '#ff6b8a', '#8e6bff', '#30d6a0', '#ffb347')):
-	swatch = GlassColorSwatch(color, view, selected=(i == 0))
-	swatch.move(132 + i * 44, 488)
-
-# tabs and one settings row
-label(view, 'Tabs and settings rows', 704, 298)
-tabs = GlassTabWidget(view)
-tabs.setGeometry(704, 326, 592, 118)
-for name in ('General', 'Sound', 'Display'):
-	page = QWidget()
-	tabs.addTab(page, name)
-	layout = QVBoxLayout(page)
-	layout.setContentsMargins(16, 8, 16, 8)
-	layout.setSpacing(4)
-	layout.addWidget(QLabel(name + ' options', page))
-	layout.addWidget(GlassSlider(Qt.Orientation.Horizontal, page))
-settingsRow = GlassSettingsRow('Reduce motion', 'Use shorter transitions', GlassSwitch(view, checked=True), view)
-settingsRow.setGeometry(704, 452, 592, 60)
-
-# sidebar and list
-label(view, 'Sidebar and list rows', 64, 566)
-sidebar = GlassSidebar(view, radius=18)
-sidebar.setGeometry(60, 594, 300, 164)
-sidebar.addRow('Inbox', '12 conversations', badge='3', selected=True)
-sidebar.addRow('Drafts', '4 saved')
-sidebar.addRow('Sent', 'Last week')
-listing = GlassListWidget(view)
-listing.setGeometry(380, 594, 256, 164)
-for name in ('Inbox', 'Drafts', 'Sent', 'Archive'):
-	listing.addItem(name)
-	listing.item(listing.count() - 1).setSizeHint(QSize(0, 30))
-listing.setCurrentRow(1)
-
-# weather and stat tiles
-label(view, 'Weather and stat tiles', 704, 566)
-weather = GlassWeatherTile('Reykjavik', '4°', 'Light rain · feels like 1°', values=[3, 2, 4, 5, 4, 6, 5], parent=view)
-weather.setGeometry(704, 594, 270, 156)
-stat = GlassStatTile('Wind', '18', 'km/h', 'Gusts up to 31 km/h', values=[12, 16, 14, 18, 21, 17, 19], parent=view)
-stat.setGeometry(990, 594, 306, 156)
-
-# cards and sparkline
-label(view, 'Glass cards and sparkline', 64, 806)
-card = GlassCard(view, 'Glass card', radius=20)
-card.setGeometry(60, 832, 280, 184)
-cardText = label(card, 'A reusable padded glass container for text or controls.', 0, 0, w=240, h=48,
-				 size=13, weight=QFont.Weight.Medium, alpha=.8)
-cardText.setWordWrap(True)
-cardText.setMinimumHeight(46)
-card.body().addWidget(cardText)
-card.body().addWidget(GlassBadge('Kit', card), 0, Qt.AlignmentFlag.AlignLeft)
-spark = GlassSparkline([12, 15, 14, 19, 22, 20, 26], view, radius=20)
-spark.setGeometry(360, 832, 276, 184)
-label(spark, 'Seven day trend', 16, 16, w=220, h=22, size=13, weight=QFont.Weight.DemiBold, alpha=.78)
-label(spark, '22°', 16, 40, w=160, h=42, size=28, weight=QFont.Weight.Bold)
-
-# settings rows, notifications, toast and popups
-label(view, 'Settings, notifications, menu and dialog', 704, 806)
-rowSync = GlassSettingsRow('Sync', 'Keep devices aligned', GlassSwitch(view, checked=True), view)
-rowSync.setGeometry(704, 832, 292, 56)
-rowAppear = GlassSettingsRow('Appearance', 'Choose a surface tone', GlassComboBox(view), view)
-rowAppear.control.addItems(['Light', 'Dark', 'Auto'])
-rowAppear.setGeometry(704, 896, 292, 56)
-rowTip = GlassSettingsRow('Tooltip', 'Hover or click the button', None, view)
-rowTip.setGeometry(704, 960, 292, 56)
-notification = GlassNotification('Update ready', 'A new build is waiting to install.', view)
-notification.setGeometry(1016, 832, 280, 78)
-toast = GlassToast('Settings saved', view, duration=0)
-toast.setGeometry(1016, 918, 280, 62)
-menuButton = GlassPushButton('Menu', view)
-menuButton.setGeometry(1016, 992, 86, 34)
-dialogButton = GlassPushButton('Dialog', view)
-dialogButton.setGeometry(1108, 992, 94, 34)
-tooltipButton = GlassPushButton('Tooltip', view)
-tooltipButton.setGeometry(1208, 992, 88, 34)
-rowTip.setControl(tooltipButton)
+# content
+pane = QWidget(view)
+pane.setGeometry(310, 176, 1074, 690)
+grid = QHBoxLayout(pane)
+grid.setContentsMargins(14, 0, 14, 0)
+grid.setSpacing(28)
 
 
-# media controls, toolbar and group box
-label(view, 'Media controls, toolbar and group box', 64, 1074)
-media = GlassMediaControls(view)
-media.setGeometry(64, 1102, 420, 54)
+def column():
+	box = QVBoxLayout()
+	box.setSpacing(20)
+	return box
+
+
+left, right = column(), column()
+
+# appearance
+appearance = Group()
+theme = GlassSegmentedControl(['Light', 'Dark', 'Auto'], 1 if DARK else 0, appearance, glass=MATERIAL)
+theme.setFixedSize(210, 32)
+appearance.addRow('Theme', 'Windows and controls follow this', theme)
+swatches = []
+for i, name in enumerate(('accent', 'purple', 'pink', 'orange', 'green')):
+	sw = GlassColorSwatch(role(name, DARK), appearance, size=24, selected=(i == 0), glass=MATERIAL)
+	swatches.append(sw)
+	sw.clicked.connect(lambda _=False, k=i: [s.setChecked(j == k) for j, s in enumerate(swatches)])
+appearance.addRow('Accent colour', '', holder(*swatches, spacing=10))
+left.addWidget(section('Appearance', appearance))
+
+# sync
+sync = Group()
+sync.addRow('Sync automatically', 'Keep your devices up to date in the background', GlassSwitch(sync, checked=True, glass=MATERIAL))
+sync.addRow('Use mobile data', 'Allow syncing when no Wi-Fi is available', GlassSwitch(sync, checked=False, glass=MATERIAL))
+attach = GlassCheckBox('Attachments', sync, glass=MATERIAL)
+attach.setChecked(True)
+sync.addRow('Include', '', attach, height=44)
+keepNewest, askMe = GlassRadioButton('Keep newest', sync, glass=MATERIAL), GlassRadioButton('Ask me', sync, glass=MATERIAL)
+keepNewest.setChecked(True)
+sync.addRow('When there is a conflict', '', holder(keepNewest, askMe, spacing=18), height=44)
+left.addWidget(section('Sync', sync))
+left.addStretch(1)
+
+# playback
+playback = Group()
+volume = GlassSlider(Qt.Orientation.Horizontal, playback, glass=MATERIAL)
+volume.setValue(62)
+volume.setFixedWidth(150)
+playback.addRow('Volume', '', holder(text(playback, 'Quiet', 11, QFont.Weight.Normal, 'secondaryLabel'), volume,
+									  text(playback, 'Loud', 11, QFont.Weight.Normal, 'secondaryLabel'), spacing=10))
+buffer = GlassProgressBar(playback, glass=MATERIAL)
+buffer.setValue(68)
+buffer.setTextVisible(False)
+buffer.setFixedWidth(150)
+playback.addRow('Buffering', 'Next track is downloading', holder(buffer, text(playback, '68%', 12, QFont.Weight.Medium, 'secondaryLabel')))
+stepper = GlassStepper(3, 0, 12, 1, playback, glass=MATERIAL)
+stepper.setFixedSize(92, 30)
+fadeLabel = text(playback, '3 seconds', 12, QFont.Weight.Medium, 'secondaryLabel')
+fadeLabel.setMinimumWidth(64)
+fadeLabel.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+stepper.valueChanged.connect(lambda v: fadeLabel.setText(f'{int(v)} seconds'))
+playback.addRow('Crossfade', '', holder(fadeLabel, stepper, spacing=10))
+output = GlassComboBox(playback, glass=FIELD)
+output.addItems(['Built-in speakers', 'Headphones', 'Studio monitors'])
+output.setFixedSize(176, 32)
+playback.addRow('Output', '', output)
+right.addWidget(section('Playback', playback))
+
+# profile
+profile = Group()
+name = GlassLineEdit(profile, glass=FIELD)
+name.setPlaceholderText('Your name')
+name.setText('Alex Morgan')
+name.setFixedSize(220, 32)
+profile.addRow('Display name', '', name)
+right.addWidget(section('Profile', profile))
+buttons = QWidget()
+bl = QHBoxLayout(buttons)
+bl.setContentsMargins(0, 0, 0, 0)
+bl.setSpacing(10)
+delete = GlassPushButton('Delete account', buttons, glass=MATERIAL, destructive=True)
+cancel = GlassPushButton('Cancel', buttons, glass=MATERIAL)
+save = GlassPushButton('Save changes', buttons, glass=MATERIAL, variant='filled')
+for b in (delete, cancel, save):
+	b.setFixedHeight(32)
+	b.setMinimumWidth(96)
+bl.addWidget(delete)
+bl.addStretch(1)
+bl.addWidget(cancel)
+bl.addWidget(save)
+right.addWidget(buttons)
+right.addStretch(1)
+
+grid.addLayout(left, 1)
+grid.addLayout(right, 1)
+
+# tiles
+tiles = QWidget(view)
+tiles.setGeometry(324, 604, 1046, 124)
+tl = QHBoxLayout(tiles)
+tl.setContentsMargins(0, 0, 0, 0)
+tl.setSpacing(20)
+weather = GlassWeatherTile('Reykjavik', '4°', 'Light rain, feels like 1°', values=[3, 2, 4, 5, 4, 6, 5], parent=tiles, glass=MATERIAL)
+stat = GlassStatTile('Wind', '18', 'km/h', 'Gusts up to 31 km/h', values=[12, 16, 14, 18, 21, 17, 19], parent=tiles, glass=MATERIAL)
+trend = GlassSparkline([12, 15, 14, 19, 22, 20, 26], tiles, glass=MATERIAL, radius=20)
+text(trend, 'Seven day trend', 12, QFont.Weight.DemiBold, 'secondaryLabel').move(16, 14)
+text(trend, '+8%', 24, QFont.Weight.Bold).move(16, 32)
+for t in (weather, stat, trend):
+	t.setFixedHeight(124)
+	tl.addWidget(t, 1)
+
+# floating overlays
+note = GlassNotification('Backup complete', 'Your 2,431 photos are safe.', view, glass=MATERIAL, radius=20)
+note.setGeometry(1040, 16, 344, 66)
+player = GlassPopover(view, glass=MATERIAL, radius=30)
+player.setGeometry(410, 786, 660, 64)
+pl = QHBoxLayout(player)
+pl.setContentsMargins(12, 8, 14, 8)
+pl.setSpacing(12)
+
+
+class Art(QWidget):
+	def paintEvent(self, event):
+		p = QPainter(self)
+		p.setRenderHint(QPainter.RenderHint.Antialiasing)
+		path = QPainterPath()
+		path.addRoundedRect(QRectF(self.rect()), 12, 12)
+		p.setClipPath(path)
+		c.vgrad(p, QRectF(self.rect()), [(0, '#ffb26b'), (.6, '#ff5d8f'), (1, '#6b4bff')])
+		p.end()
+
+
+art = Art(player)
+art.setFixedSize(46, 46)
+pl.addWidget(art)
+meta = QVBoxLayout()
+meta.setSpacing(1)
+meta.addStretch(1)
+meta.addWidget(text(player, 'Golden Hour Static', 13, QFont.Weight.DemiBold))
+meta.addWidget(text(player, 'Violet Harbour', 12, QFont.Weight.Normal, 'secondaryLabel'))
+meta.addStretch(1)
+pl.addLayout(meta)
+pl.addStretch(1)
+media = GlassMediaControls(player, glass='off')
 media.slider.setValue(42)
-toolbar = GlassToolBar(view)
-toolbar.setGeometry(500, 1104, 330, 50)
-for name in ('Open', 'Save', 'Share'):
-    toolbar.addAction(name)
-group = GlassGroupBox('Group box', view)
-group.setGeometry(850, 1102, 240, 76)
-groupLayout = QVBoxLayout(group)
-groupLayout.setContentsMargins(16, 20, 16, 8)
-groupLayout.addWidget(GlassCheckBox('Nested glass', group))
+media.setMinimumWidth(330)
+pl.addWidget(media)
 
-# faithful motion states: sizes, variants, loading, stepper, tab bar, indeterminate progress and sheet trigger
-label(view, 'Motion and faithful states', 64, 1218)
-small_button = GlassPushButton('Small', view, size='sm')
-small_button.setGeometry(64, 1246, 78, 28)
-medium_button = GlassPushButton('Medium', view, size='md')
-medium_button.setGeometry(152, 1244, 94, 32)
-large_button = GlassPushButton('Large', view, size='lg', variant='filled')
-large_button.setGeometry(256, 1240, 104, 40)
-delete_button = GlassPushButton('Delete', view, destructive=True, size='md')
-delete_button.setGeometry(370, 1244, 92, 32)
-busy_button = GlassPushButton('Saving', view, loading=True, size='md')
-busy_button.setGeometry(472, 1244, 100, 32)
-stepper = GlassStepper(3, 0, 10, 1, view, size='md')
-stepper.setGeometry(584, 1244, 108, 32)
-tabs_bar = GlassTabBar(['All', 'Favourites', 'Recent'], 0, view, radius=19)
-tabs_bar.setGeometry(706, 1242, 250, 36)
-indeterminate = GlassProgressBar(view)
-indeterminate.setRange(0, 0)
-indeterminate.setGeometry(972, 1246, 150, 24)
-label(view, 'Loading', 972, 1222, w=100, h=18, size=12, weight=QFont.Weight.Medium, alpha=.72)
-sheet_button = GlassPushButton('Sheet', view, size='sm')
-sheet_button.setGeometry(1136, 1246, 76, 28)
-sheet_holder = {}
+# tooltip and context menu (top-level windows)
+tip = GlassTooltip('Share this page', view, glass=MATERIAL)
+menu = GlassMenu(view, glass=MATERIAL)
+for label_ in ('Mark as read', 'Move to archive', 'Copy link'):
+	menu.addAction(label_)
+menu.addSeparator()
+menu.addAction('Delete')
+menu.setMinimumWidth(190)
 
 
-def show_sheet():
-    existing = sheet_holder.get('sheet')
-    if existing is not None:
-        existing.close()
-    sheet = GlassSheet(view, snap_points=(0.35, 0.6), active=0)
-    sheet.open()
-    view._demoSheet = sheet
+def showTip():
+	tip.showFor(share, below=True, gap=8)
 
 
-def show_menu(global_pos=None):
-	menu = GlassMenu(view)
-	menu.addAction('Copy')
-	menu.addAction('Paste')
-	menu.addSeparator()
-	menu.addAction('Select all')
-	menu.addAction('Deselect')
-	if global_pos is None:
-		global_pos = menuButton.mapToGlobal(QPoint(0, menuButton.height() + 6))
-	menu.popup(global_pos)
-	view._demoMenu = menu
+def showMenu(pos=None):
+	menu.popup(pos or pane.mapToGlobal(QPoint(540, 340)))
 
 
-def show_dialog():
-	dialog = GlassDialog(view, 'Glass dialog', radius=24)
-	dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-	layout = QVBoxLayout(dialog)
-	layout.setContentsMargins(24, 24, 24, 24)
-	layout.setSpacing(10)
-	title = QLabel('A glass dialog', dialog)
-	font = QFont(title.font())
-	font.setPixelSize(19)
-	font.setWeight(QFont.Weight.DemiBold)
-	title.setFont(font)
-	layout.addWidget(title)
-	layout.addWidget(GlassSearchField(dialog))
-	layout.addWidget(GlassCheckBox('Keep this setting', dialog))
-	layout.addWidget(GlassSegmentedControl(['Cancel', 'Save'], 0, dialog))
-	dialog.resize(380, 240)
-	dialog.show()
-	view._demoDialog = dialog
-
-
-def show_tooltip():
-	tip = GlassTooltip('Glass tooltips sit on the same face', view, radius=10)
-	tip.showFor(tooltipButton, below=False, gap=6)
-	view._demoTip = tip
-
-
-menuButton.clicked.connect(lambda: show_menu())
-menuButton.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-menuButton.customContextMenuRequested.connect(lambda pos: show_menu(menuButton.mapToGlobal(pos)))
-dialogButton.clicked.connect(show_dialog)
-tooltipButton.clicked.connect(show_tooltip)
-sheet_button.clicked.connect(show_sheet)
 print(f'glass tier: {view.gpu_tier}' + (f' ({view._gpu_failure})' if view._gpu_failure else ''))
-sys.exit(c.run(view, 'Glass controls'))
+
+
+def finish():
+	"""Grab the view, then composite the top-level tooltip and menu into the image."""
+	showTip()
+	where = view.mapToGlobal(QPoint(132, 436))
+	showMenu(where)
+	menu.move(where)
+	for _ in range(6):
+		app.processEvents()
+	image = view.grabImage(2.0)
+	origin = view.mapToGlobal(QPoint(0, 0))
+	p = QPainter(image)
+	p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+	base = QImage(image)
+	for top, radius in ((tip, 10), (menu, 14)):
+		shot = top.grab().toImage()
+		shot.setDevicePixelRatio(1.0)
+		size = (round(top.width() * 2), round(top.height() * 2))
+		shot = shot.scaled(*size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		at = top.mapToGlobal(QPoint(0, 0)) - origin
+		box = QRectF(at.x() * 2, at.y() * 2, size[0], size[1])
+		behind = base.copy(box.toRect()).scaled(max(1, size[0] // 8), max(1, size[1] // 8), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		behind = behind.scaled(*size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		clip = QPainterPath()
+		clip.addRoundedRect(box.adjusted(1, 1, -1, -1), radius * 2, radius * 2)
+		p.save()
+		p.setRenderHint(QPainter.RenderHint.Antialiasing)
+		p.setClipPath(clip)
+		p.drawImage(box.topLeft(), behind)
+		p.fillRect(box, QColor(20, 20, 28, 150) if DARK else QColor(255, 255, 255, 150))
+		p.restore()
+		p.drawImage(at.x() * 2, at.y() * 2, shot)
+	p.end()
+	return image
+
+
+opts = c.parse()
+view.setWindowTitle('Glass controls')
+if opts.shot:
+	view.show()
+	finish().save(opts.shot, 'PNG')
+	print('wrote', opts.shot)
+	sys.exit(0)
+view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+view.customContextMenuRequested.connect(lambda pos: showMenu(view.mapToGlobal(pos)))
+share.clicked.connect(showTip)
+view.show()
+sys.exit(app.exec())

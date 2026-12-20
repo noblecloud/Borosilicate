@@ -30,6 +30,7 @@ def parse(argv=None):
 	ap = argparse.ArgumentParser()
 	ap.add_argument('--shot', metavar='PATH', help='render a PNG at 2x and exit')
 	ap.add_argument('--cpu', action='store_true', help='use the CPU tier (the default for --shot, except merge)')
+	ap.add_argument('--dark', action='store_true', help='dark wallpaper and dark appearance (examples that support it)')
 	return ap.parse_args(argv)
 
 
