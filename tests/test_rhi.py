@@ -282,7 +282,7 @@ def _need_rhi(app):
 
 def _need_gl():
 	if not GlassView._glUsable():
-		pytest.skip('no OpenGL 4.1 core context here')
+		pytest.skip('OpenGL 4.1 core context is not usable here (software renderer or unsupported)')
 
 
 def _panes(view, panes):

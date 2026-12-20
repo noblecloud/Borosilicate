@@ -47,7 +47,7 @@ def _render(app, panes, gpu, merge=False, tier=None):
 
 def _check(app, panes, merge=False, tier=None, label='auto'):
 	if tier == 'opengl' and not GlassView._glUsable():
-		pytest.skip('no OpenGL 4.1 core context here')
+		pytest.skip('OpenGL 4.1 core context is not usable here (software renderer or unsupported)')
 	cpu, _, _ = _render(app, panes, gpu=False)
 	gpu, used, failure = _render(app, panes, gpu=True, merge=merge, tier=tier)
 	if used == 'cpu':

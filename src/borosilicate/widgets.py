@@ -255,8 +255,22 @@ class GlassView(QWidget):
 			surface.setFormat(context.format())
 			surface.create()
 			ok = context.makeCurrent(surface)
-			context.doneCurrent()
-			return bool(ok)
+			if not ok:
+				return False
+			try:
+				# macOS CI/VM software OpenGL reports a valid context but QOpenGLWidget is not supported and
+				# never paints; treat that software renderer as unavailable instead of showing a blank frame.
+				if sys.platform == 'darwin':
+					renderer = context.functions().glGetString(0x1F01)
+					if isinstance(renderer, (bytes, bytearray)):
+						renderer = renderer.decode('utf-8', 'replace')
+					if 'software' in str(renderer or '').lower():
+						return False
+			except Exception:
+				pass
+			finally:
+				context.doneCurrent()
+			return True
 		except Exception:  # noqa: BLE001 - no GL here: CPU tier carries on
 			return False
 
