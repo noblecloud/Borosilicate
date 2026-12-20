@@ -877,9 +877,16 @@ class GlassMenu(_GlassMixin, QMenu):
 		if self._menuBase is None:
 			self._menuBase = self.geometry()
 		self._closing = False
-		self._menuAnimating = True
-		self._menuMotion.open()
-		self._menuClock.start()
+		if self._menuTrigger is None or motion.prefers_reduced_motion():
+			# Without a trigger there is no origin box to morph from; open at the card geometry.
+			self._menuAnimating = False
+			self._menuClock.stop()
+			self._menuMotion.open(instant=True)
+			self.setWindowOpacity(1.0)
+		else:
+			self._menuAnimating = True
+			self._menuMotion.open()
+			self._menuClock.start()
 		try:
 			first = next((a for a in self.actions() if a.isEnabled() and not a.isSeparator()), None)
 			if first is not None:
