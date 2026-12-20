@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
+  filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
+  playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in
+  `examples/README.md`.
 - Faithful glass motion, materials and controls: add Qt-free `borosilicate.motion` with analytic damped springs, press
   physics (6 px mouse / 15 px touch growth, drag stretch and rubber follow, 120 ms keyboard hold, reduced motion,
   disabled guard), switch/slider lift springs, shared segmented/tab-bar selection engine, 21-point menu morph curves,

@@ -6,6 +6,9 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 
 | Example | What it shows |
 | --- | --- |
+| `calculator.py` | A simple working calculator: glass display and 4x5 keypad, keyboard input and button press physics. |
+| `todo.py` | A simple to-do app: add tasks, tick them off, filter All/Open/Done and clear finished items. |
+| `music.py` | A small music player: album art, transport buttons, seek and volume sliders, shuffle/repeat and a playlist. |
 | `media_player.py` | Now-playing card, round transport buttons and an up-next pill in liquid and frost glass over generated album art. |
 | `weather.py` | A weather widget: big temperature, hourly strip and a 6-day outlook over an evening sky. |
 | `settings.py` | A frosted sidebar beside a liquid-glass preferences sheet (slider, appearance picker, toggles). |
@@ -22,6 +25,8 @@ python examples/toolbar_merge.py --shot toolbar.png   # merging needs an OpenGL 
 ```
 
 `media_player`, `weather`, `settings` and `photo_viewer` use the CPU tier (`use_gpu=False`) so their screenshots match
-anywhere; drop that argument to draw them on the GPU. Screenshots are 2x because `--shot` sets `QT_SCALE_FACTOR=2`.
+anywhere; drop that argument to draw them on the GPU. `calculator`, `todo` and `music` use `GlassSurface` and run on
+the GPU tier when available, with `--cpu` to force the CPU fallback. Screenshots are 2x because `--shot` sets
+`QT_SCALE_FACTOR=2`.
 `qml_glass.py --gpu` needs a GPU Qt Quick backend (on macOS run with `QT_QPA_PLATFORM=cocoa`, and `QSG_RENDER_LOOP=basic`
 for `--shot`, since `grabWindow` hangs in the threaded render loop).
