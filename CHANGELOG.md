@@ -13,6 +13,10 @@
   titles/spacers/keyboard focus, keyboard/collapse `GlassSidebar`, animated `GlassMenu`, `GlassDialog` scrim/dismiss,
   `GlassSheet`, animated `GlassPopover`, and press feedback on swatches/rows/checks. Add deterministic stepping helpers,
   `tests/test_glass_motion.py`, `tests/test_glass_controls_faithful.py`, update `examples/glass_controls.py` and docs.
+  Follow-up fidelity fixes: default controls use the regular material, clear material tokens report the measured -60
+  refraction amount and size thresholds, destructive buttons honour the constructor flag, the switch off-track and
+  slider thumb/track have readable light/dark contrast, and dialog/popover animations scale and fade the whole
+  overlay rather than only its glass face.
 - Glass controls on the GPU tier: add `GlassSurface` (a `GlassView` subclass, `interactive=False` by default) and
   host `GlassStyle` child faces on any `GlassView` whose GPU tier is active. Each control's face is registered as a
   `GlassPane` mapped to view coordinates and kept in sync on move, resize, show/hide, stacking and destruction;

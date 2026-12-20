@@ -926,6 +926,20 @@ class GlassStyle(QProxyStyle):
 			cx = g.center().x()
 			g = QRectF(cx - 4.0, g.top(), 8.0, g.height())
 		self._paintControlFace(widget, painter, g, glass, state, 'pill', ground=ground, dpr=dpr, slot='groove')
+		text_color = widget.palette().color(QPalette.ColorRole.Text)
+		light_text = text_color.isValid() and text_color.lightness() > 128
+		rail = QColor(255, 255, 255, 58) if light_text else QColor(24, 24, 34, 58)
+		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or g.width() >= g.height()
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(rail)
+		if horizontal:
+			track_rail = QRectF(g.left() + 2.0, g.center().y() - 2.0, max(0.0, g.width() - 4.0), 4.0)
+		else:
+			track_rail = QRectF(g.center().x() - 2.0, g.top() + 2.0, 4.0, max(0.0, g.height() - 4.0))
+		painter.drawRoundedRect(track_rail, 2.0, 2.0)
+		painter.restore()
 		h = QRectF(handle)
 		if h.width() < 2 or h.height() < 2:
 			h = QRectF(g.center().x() - 9, g.center().y() - 9, 18, 18)
@@ -987,29 +1001,48 @@ class GlassStyle(QProxyStyle):
 			self._drawAccentPill(widget, painter, fill, 105)
 		elif host is not None:
 			host.removeGlassFace(widget, 'fill')
-		handleGlass = self._stateGlass(glass, state | QStyle.StateFlag.State_On, 1.0)
-		handleGlass = replace(handleGlass, tintAmount=handleGlass.tintAmount * (1.0 - 0.95 * min(1.0, lift)),
-							  shine=handleGlass.shine * (1.0 + 0.10 * min(1.0, lift)))
-		self._paintControlFace(widget, painter, lifted, handleGlass, state, 'circle', squircle=False, ground=ground,
-							   dpr=dpr, slot='handle')
-		if self._isFocused(widget, option):
-			self._drawFocusRing(widget, painter, lifted, min(lifted.width(), lifted.height()) / 2.0)
-		# The magnified track under the lens is drawn again over the groove so it reads through the thumb.
+		# The magnified track under the lens is drawn before the thumb so it reads through the faded lens face.
 		if lift > 0.01:
 			line = QRectF(g.left(), g.center().y() - max(1.5, 3.0 * (0.6 + 0.4 * min(1.0, lift))),
-						  g.width(), max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift))))
+					  g.width(), max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift)))) if horizontal else QRectF(
+						  g.center().x() - max(1.5, 3.0 * (0.6 + 0.4 * min(1.0, lift))), g.top(),
+						  max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift))), g.height())
 			fillAlpha = min(1.0, lift) * 0.85
-			rail = QColor(widget.palette().color(QPalette.ColorRole.Text))
+			rail = QColor(text_color)
 			rail.setAlpha(int(40 * fillAlpha))
 			painter.save()
 			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 			painter.setPen(Qt.PenStyle.NoPen)
 			painter.setBrush(rail)
-			painter.drawRoundedRect(line, line.height() / 2.0, line.height() / 2.0)
-			if fill.width() > 0.5:
+			painter.drawRoundedRect(line, min(line.width(), line.height()) / 2.0, min(line.width(), line.height()) / 2.0)
+			if fill.width() > 0.5 and fill.height() > 0.5:
 				accent = self._accentColor(widget)
 				accent.setAlpha(int(170 * fillAlpha))
 				painter.setBrush(accent)
-				painter.drawRoundedRect(fill.adjusted(0.0, (fill.height() - line.height()) / 2.0, 0.0,
-													 -(fill.height() - line.height()) / 2.0), line.height() / 2.0, line.height() / 2.0)
+				if horizontal:
+					painter.drawRoundedRect(fill.adjusted(0.0, (fill.height() - line.height()) / 2.0, 0.0,
+														 -(fill.height() - line.height()) / 2.0), line.height() / 2.0, line.height() / 2.0)
+				else:
+					painter.drawRoundedRect(fill.adjusted((fill.width() - line.width()) / 2.0, 0.0,
+														 -(fill.width() - line.width()) / 2.0, 0.0), line.width() / 2.0, line.width() / 2.0)
 			painter.restore()
+		handleGlass = self._stateGlass(glass, state | QStyle.StateFlag.State_On, 1.0)
+		handleGlass = replace(handleGlass, tintAmount=handleGlass.tintAmount * (1.0 - 0.95 * min(1.0, lift)),
+							  shine=handleGlass.shine * (1.0 + 0.10 * min(1.0, lift)))
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(QColor(0, 0, 0, 82))
+		painter.drawEllipse(lifted.translated(0.0, 1.8))
+		painter.restore()
+		self._paintControlFace(widget, painter, lifted, handleGlass, state, 'circle', squircle=False, ground=ground,
+							   dpr=dpr, slot='handle')
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		handle_rim = QColor(255, 255, 255, 165) if light_text else QColor(24, 24, 34, 78)
+		painter.setPen(QPen(handle_rim, 1.0))
+		painter.drawEllipse(lifted.adjusted(0.5, 0.5, -0.5, -0.5))
+		painter.restore()
+		if self._isFocused(widget, option):
+			self._drawFocusRing(widget, painter, lifted, min(lifted.width(), lifted.height()) / 2.0)

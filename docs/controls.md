@@ -22,8 +22,8 @@ sheet follows Qt's usual proxy style limits.
 
 ## Shared API
 
-Every control accepts `glass=` (a spec or a `Glass`, default `DEFAULT_GLASS` which is `{'style': 'liquid', 'look':
-'thin'}`), `radius=` (stored as `glassRadius`) and `squircle=` (stored as `glassSquircle`), and has
+Every control accepts `glass=` (a spec or a `Glass`, default `DEFAULT_GLASS` which is `GLASS_REGULAR`, the measured
+regular material), `radius=` (stored as `glassRadius`) and `squircle=` (stored as `glassSquircle`), and has
 `setGlass(glass, radius=None, squircle=None)`. The dynamic properties `glass`, `glassRadius`, `glassSquircle` and
 `glassBackdrop` work on any widget the style can see, so plain Qt widgets can opt in without a wrapper.
 
@@ -60,8 +60,8 @@ Widgets run their springs through a small 60 fps timer and expose deterministic 
 
 Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicate.materials`, `model.MATERIALS`,
 `GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` returns the
-size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)`, bleed `0.7 *
-radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
+size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)` regular (clear is
+`-60`), bleed `0.7 * radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
 alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
 spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
 accepted, including GPU panes; fields use `field`, while buttons, switches, sliders and surfaces accept any preset.
@@ -91,7 +91,8 @@ accepted, including GPU panes; fields use `field`, while buttons, switches, slid
   between its buttons with Left/Right/Home/End.
 - `GlassSidebar` moves selection with Up/Down/Home/End, collapses rows with Left (or `setCollapsed(True)` /
   `toggleCollapsed`) and expands with Right, exposing `isCollapsed` and `collapsedChanged`.
-- `GlassDialog` swells from 0.92 to 1, fades through window opacity, shows a scrim widget behind its parent and asks
+- `GlassDialog` swells from 0.92 to 1, scales and fades the whole dialog (face, children and text) through a
+  graphics effect, shows a scrim widget behind its parent and asks
   to close on Escape, an outside press or scrim click when `dismissible=True` (default). `dismiss()`/`reject()` use
   the close spring; `close()` is immediate. `dialogProgress`, `dialogScale`, `scrimOpacity`, `advanceDialog` and
   `dialogPaintRect` expose the animation. A non-dismissible dialog ignores Escape and outside presses.
@@ -235,9 +236,7 @@ examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=c
 - Menu close animation runs for Escape and `closeAnimated()`; a mouse click on an action still hides the native popup
   immediately. Menu geometry is a window geometry approximation of the capsule-to-card morph; card content is clipped
   by the window rather than transformed per item.
-- Dialog and popover scale is applied to the glass face rect while the child layout stays at its resting size; the
-  fade and scrim follow the full spring. Spinner width morphing is exposed through `loadingProgress` but the button
-  keeps its laid-out width.
+- Spinner width morphing is exposed through `loadingProgress` but the button keeps its laid-out width.
 - `GlassSheet` is an in-window overlay (not a separate native dialog) and reflows on the next `open()` rather than on
   every parent resize.
 - Checkbox/radio check marks and slider lens refraction use the CPU/GPU glass face plus painted highlights rather than

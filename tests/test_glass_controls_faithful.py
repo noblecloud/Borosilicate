@@ -98,6 +98,7 @@ def test_button_sizes_variants_loading_and_keyboard_press(app):
 	filled.setGeometry(20, 80, 120, 40)
 	destructive = GlassPushButton('Delete', parent, destructive=True)
 	destructive.setGeometry(160, 80, 120, 40)
+	assert destructive.isDestructive() and bool(destructive.property('destructive'))
 	with pytest.raises(ValueError):
 		GlassPushButton('Bad', variant='nope')
 	loading = GlassPushButton('Busy', parent)

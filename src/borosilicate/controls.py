@@ -25,8 +25,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGroupBox,
-							   QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGraphicsEffect,
+							   QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
 							   QVBoxLayout, QWidget)
 
@@ -42,13 +42,13 @@ __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLAS
 		   'GlassNotification', 'GlassToast', 'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow',
 		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile')
 
-#: Default spec for wrapper controls: clear thin glass.
-DEFAULT_GLASS = {'style': 'liquid', 'look': 'thin'}
 #: Neutral material presets: the measured regular, clear, field and dark tokens (see `model.MATERIALS`).
 GLASS_REGULAR = 'regular'
 GLASS_CLEAR = 'clear'
 GLASS_FIELD = 'field'
 GLASS_DARK = 'dark'
+#: Default spec for wrapper controls: the measured regular glass material.
+DEFAULT_GLASS = GLASS_REGULAR
 
 _LOCAL_STYLE: GlassStyle | None = None
 
@@ -89,6 +89,58 @@ class _MotionClock(QObject):
 		if result is False:
 			self._timer.stop()
 		return result
+
+
+class _GlassScaleEffect(QGraphicsEffect):
+	"""Scale and fade the whole rendered overlay (face, children and text) during its open/close swell."""
+
+	def __init__(self, parent=None):
+		super().__init__(parent)
+		self._scale = 1.0
+		self._opacity = 1.0
+
+	def setValues(self, scale: float, opacity: float):
+		scale = max(0.5, min(1.1, float(scale)))
+		opacity = max(0.0, min(1.0, float(opacity)))
+		if abs(scale - self._scale) > 1e-4 or abs(opacity - self._opacity) > 1e-4:
+			self._scale = scale
+			self._opacity = opacity
+			self.update()
+
+	def boundingRectFor(self, rect: QRectF) -> QRectF:
+		width = rect.width() * self._scale
+		height = rect.height() * self._scale
+		return QRectF(rect.center().x() - width / 2.0, rect.center().y() - height / 2.0, width, height)
+
+	def draw(self, painter: QPainter):
+		pixmap = self.sourcePixmap(Qt.CoordinateSystem.LogicalCoordinates, QPoint(0, 0),
+								   QGraphicsEffect.PixmapPadMode.NoPad)
+		if pixmap.isNull():
+			return
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+		painter.setOpacity(self._opacity)
+		center = QRectF(pixmap.rect()).center()
+		painter.translate(center)
+		painter.scale(self._scale, self._scale)
+		painter.translate(-center)
+		painter.drawPixmap(0, 0, pixmap)
+		painter.restore()
+
+
+def _set_overlay_effect(widget: QWidget, attr: str, scale: float, opacity: float) -> None:
+	"""Attach/update/remove the scale-fade effect for a dialog or popover."""
+	effect = getattr(widget, attr, None)
+	if scale >= 0.999 and opacity >= 0.999:
+		if effect is not None:
+			widget.setGraphicsEffect(None)
+			setattr(widget, attr, None)
+		return
+	if effect is None:
+		effect = _GlassScaleEffect(widget)
+		widget.setGraphicsEffect(effect)
+		setattr(widget, attr, effect)
+	effect.setValues(scale, opacity)
 
 
 def _set_font_px(widget: QWidget, pixels: float):
@@ -341,6 +393,7 @@ class _ButtonMixin(_PressGlassMixin):
 		if requested not in ('glass', 'filled'):
 			raise ValueError(f'button variant {variant!r} is not glass or filled')
 		self._variant = requested
+		self._destructive = bool(destructive)
 		self._tint = QColor(tint) if tint is not None else None
 		self._loading = bool(loading)
 		self._spinnerPhase = 0
@@ -1057,6 +1110,7 @@ class GlassPopover(_GlassMixin, QFrame):
 		self._popoverClock = _MotionClock(self, self._popoverStep)
 		self._popoverBase = None
 		self._popoverAnimating = False
+		self._scaleEffect = None
 		self.configureGlass(glass, radius, squircle)
 
 	def popoverProgress(self) -> float:
@@ -1069,14 +1123,13 @@ class GlassPopover(_GlassMixin, QFrame):
 		if self._popoverMotion.leaving and self._popoverMotion.spring.value < 0.02:
 			self._popoverAnimating = False
 			self._popoverClock.stop()
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self.hide()
 			return False
-		base = self._popoverBase
-		if base is not None:
-			self.setWindowOpacity(max(0.0, min(1.0, self._popoverMotion.opacity)))
+		_set_overlay_effect(self, '_scaleEffect', self._popoverMotion.scale, self._popoverMotion.opacity)
 		if self._popoverMotion.spring.settled:
 			self._popoverAnimating = False
-			self.setWindowOpacity(1.0)
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self._popoverClock.stop()
 			return False
 		return True
@@ -1087,15 +1140,17 @@ class GlassPopover(_GlassMixin, QFrame):
 		self._popoverMotion = motion.DialogMotion()
 		self.show()
 		if motion.prefers_reduced_motion():
-			self.setWindowOpacity(1.0)
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			return self
 		self._popoverMotion.open()
 		self._popoverAnimating = True
+		_set_overlay_effect(self, '_scaleEffect', self._popoverMotion.scale, self._popoverMotion.opacity)
 		self._popoverClock.start()
 		return self
 
 	def hideAnimated(self):
 		if not self.isVisible() or motion.prefers_reduced_motion():
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self.hide()
 			return self
 		if self._popoverBase is None:
@@ -1112,7 +1167,7 @@ class GlassPopover(_GlassMixin, QFrame):
 	def hideEvent(self, event):
 		self._popoverClock.stop()
 		self._popoverAnimating = False
-		self.setWindowOpacity(1.0)
+		_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 		super().hideEvent(event)
 
 
@@ -1173,6 +1228,7 @@ class GlassDialog(_GlassMixin, QDialog):
 		self._closing = False
 		self._scrimWidget = None
 		self._outsideFilter = False
+		self._scaleEffect = None
 		self.configureGlass(glass, radius, squircle)
 
 	def isDismissible(self) -> bool:
@@ -1217,10 +1273,12 @@ class GlassDialog(_GlassMixin, QDialog):
 			return False
 		base = self._dialogBase
 		if base is not None:
+			_set_overlay_effect(self, '_scaleEffect', self._dialogMotion.scale, 1.0)
 			self.setWindowOpacity(max(0.0, min(1.0, self._dialogMotion.opacity)))
 			self._set_scrim(self._dialogMotion.scrim_opacity)
 		if self._dialogMotion.spring.settled:
 			self._dialogAnimating = False
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self.setWindowOpacity(1.0)
 			self._dialogClock.stop()
 			return False
@@ -1239,6 +1297,7 @@ class GlassDialog(_GlassMixin, QDialog):
 		self._dialogAnimating = False
 		self._dialogClock.stop()
 		self._cleanup_overlay()
+		_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 		self.setWindowOpacity(1.0)
 		super().reject()
 
@@ -1263,10 +1322,12 @@ class GlassDialog(_GlassMixin, QDialog):
 		if self._animated:
 			self._dialogMotion.open()
 			self._dialogAnimating = True
+			_set_overlay_effect(self, '_scaleEffect', self._dialogMotion.scale, 1.0)
 			self._dialogClock.start()
 		else:
 			self._dialogMotion.open(instant=True)
 			self._dialogAnimating = False
+			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self.setWindowOpacity(1.0)
 		parent = self.parentWidget()
 		if parent is not None and self._scrimWidget is None:
@@ -1287,6 +1348,7 @@ class GlassDialog(_GlassMixin, QDialog):
 		self._dialogAnimating = False
 		self._closing = False
 		self._cleanup_overlay()
+		_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 		self.setWindowOpacity(1.0)
 		super().hideEvent(event)
 
@@ -1325,6 +1387,7 @@ class GlassDialog(_GlassMixin, QDialog):
 		self._dialogAnimating = False
 		self._closing = False
 		self._cleanup_overlay()
+		_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 		self.setWindowOpacity(1.0)
 		super().closeEvent(event)
 
@@ -1348,7 +1411,8 @@ class GlassDialog(_GlassMixin, QDialog):
 		painter = QPainter(self)
 		style = self.style()
 		if isinstance(style, GlassStyle):
-			style.paintWidgetGlass(self, painter, self.dialogPaintRect())
+			rect = QRectF(self.rect()) if self._scaleEffect is not None else self.dialogPaintRect()
+			style.paintWidgetGlass(self, painter, rect)
 		painter.end()
 		super().paintEvent(event)
 
@@ -1548,12 +1612,13 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 		text = self.palette().color(QPalette.ColorRole.Text)
 		if not text.isValid():
 			text = QColor('#ffffff')
-		off = QColor(18, 20, 30, 105) if text.lightness() > 128 else QColor(255, 255, 255, 95)
+		light_text = text.lightness() > 128
+		off = QColor(255, 255, 255, 78) if light_text else QColor(18, 20, 30, 74)
 		accent = self.palette().color(QPalette.ColorRole.Highlight)
 		if not accent.isValid():
 			accent = QColor('#34c759')
 		# The track: off colour with the on fill fading over it through the colour spring.
-		painter.setPen(QPen(QColor(255, 255, 255, 55), 1.0))
+		painter.setPen(QPen(QColor(255, 255, 255, 65) if light_text else QColor(0, 0, 0, 55), 1.0))
 		painter.setBrush(off)
 		painter.drawRoundedRect(track, trackRadius, trackRadius)
 		fillAlpha = self._switchPhysics.fill
@@ -1578,14 +1643,15 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 		y = (h - d) / 2.0
 		thumb = QRectF(x + d / 2.0 - (d * scale) / 2.0, y + d / 2.0 - (d * scale) / 2.0, d * scale, d * scale)
 		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(QColor(0, 0, 0, int(58 * (1.0 - 0.5 * lift))))
-		painter.drawEllipse(thumb.translated(0.0, 1.6))
+		painter.setBrush(QColor(0, 0, 0, int(86 * (1.0 - 0.5 * lift))))
+		painter.drawEllipse(thumb.translated(0.0, 1.8))
 		faceAlpha = max(0.0, 1.0 - 0.85 * lift)
 		gradient = QLinearGradient(thumb.left(), thumb.top(), thumb.left(), thumb.bottom())
 		gradient.setColorAt(0.0, QColor(255, 255, 255, int(255 * faceAlpha)))
-		gradient.setColorAt(1.0, QColor(226, 232, 240, int(255 * faceAlpha)))
+		gradient.setColorAt(1.0, QColor(232, 236, 244, int(248 * faceAlpha)))
 		painter.setBrush(gradient)
-		painter.setPen(QPen(QColor(255, 255, 255, int((150 + 90 * lift))), 1.0 + 0.3 * lift))
+		rim = QColor(255, 255, 255, int(150 + 90 * lift)) if light_text else QColor(24, 24, 34, int(64 + 50 * lift))
+		painter.setPen(QPen(rim, 1.0 + 0.3 * lift))
 		painter.drawEllipse(thumb)
 		if lift > 0.01:
 			painter.setBrush(Qt.BrushStyle.NoBrush)

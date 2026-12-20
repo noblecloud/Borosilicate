@@ -284,6 +284,7 @@ def test_material_tokens_measured_values_and_decode():
 	assert big['blurOpacity'] == pytest.approx(0.8)
 	clear = model.materialTokens('clear', 100.0)
 	assert clear['blur'] == pytest.approx(8.611111)
+	assert clear['refractionAmount'] == pytest.approx(-60.0)
 	assert clear['bleed'] == 0.0 and clear['blurOpacity'] == 1.0
 	assert clear['keyFillHighlightSpread'] == pytest.approx(1.308996938995747)
 	assert clear['keyFillHighlightAmount'] == pytest.approx(0.4)

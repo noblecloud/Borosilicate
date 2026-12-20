@@ -64,7 +64,7 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 	elif clear:
 		blur = 8.611111
 		refraction_height = min(20.0, r / 2.0)
-		refraction_amount = -min(60.0, r)
+		refraction_amount = -60.0
 		bleed = 0.0
 		highlight = {'height': 0.5, 'angle': math.pi / 2.0, 'spread': 1.308996938995747, 'amount': 0.4,
 					 'offset': -0.5, 'color_bias': -0.25, 'fill_radius': 0.0, 'lighten': 0.0, 'normal': 0.0}
@@ -97,7 +97,7 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 		white, black, saturation = 0.96, 0.4, 1.2
 		fill = (1.0, 1.0, 1.0)
 		fill_alpha = 0.109162
-	blur_opacity = 1.0 if clear else (0.8 if r >= 200 else 0.55 if r >= 80 else 0.4)
+	blur_opacity = 1.0 if clear else (0.8 if r >= 80 else 0.55 if r >= 50 else 0.4)
 	return {
 		'name': key, 'radius': r, 'dark': bool(dark_face), 'blur': blur, 'blurRadius': blur,
 		'blurOpacity': blur_opacity, 'blurOpacity0': blur_opacity, 'blurOpacity1': blur_opacity,

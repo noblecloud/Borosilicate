@@ -252,6 +252,7 @@ tabs_bar.setGeometry(706, 1242, 250, 36)
 indeterminate = GlassProgressBar(view)
 indeterminate.setRange(0, 0)
 indeterminate.setGeometry(972, 1246, 150, 24)
+label(view, 'Loading', 972, 1222, w=100, h=18, size=12, weight=QFont.Weight.Medium, alpha=.72)
 sheet_button = GlassPushButton('Sheet', view, size='sm')
 sheet_button.setGeometry(1136, 1246, 76, 28)
 sheet_holder = {}
