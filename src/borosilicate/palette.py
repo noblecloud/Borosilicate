@@ -49,7 +49,16 @@ def isDark(widget=None, glass=None) -> bool:
 		return True
 	if widget is not None:
 		try:
-			return widget.palette().color(QPalette.ColorRole.Window).lightness() < 110
+			palette = widget.palette()
+			# the text colour decides: an application that sets dark text on a system dark window wants the light
+			# appearance (inherited palette colours do not count as set on a child, so the text is read directly)
+			text = palette.color(QPalette.ColorRole.WindowText).lightness()
+			window = palette.color(QPalette.ColorRole.Window).lightness()
+			if text < 100:
+				return False
+			if text > 170:
+				return True
+			return window < 110
 		except Exception:  # noqa: BLE001 - not a widget: light
 			return False
 	return False

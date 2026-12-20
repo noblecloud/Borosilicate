@@ -74,3 +74,21 @@ def test_prominent_button_is_high_contrast(app, dark):
 	relative = float(lin @ np.array([.2126, .7152, .0722], np.float32))
 	assert 1.05 / (relative + 0.05) >= 3.0, (luma, relative)
 	win.close()
+
+
+def test_chosen_text_colour_outranks_a_dark_system_window(app):
+	from PySide6.QtGui import QColor, QPalette
+	from PySide6.QtWidgets import QWidget
+	from borosilicate.palette import isDark
+	widget = QWidget()
+	palette = widget.palette()
+	palette.setColor(QPalette.ColorRole.Window, QColor('#1e1e1e'))
+	palette.setColor(QPalette.ColorRole.WindowText, QColor('#f5f5f7'))
+	widget.setPalette(palette)
+	assert isDark(widget)
+	palette.setColor(QPalette.ColorRole.WindowText, QColor('#10233a'))
+	widget.setPalette(palette)
+	assert not isDark(widget)
+	palette.setColor(QPalette.ColorRole.WindowText, QColor('#f5f5f7'))
+	widget.setPalette(palette)
+	assert isDark(widget)
