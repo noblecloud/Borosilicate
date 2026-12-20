@@ -173,6 +173,7 @@ The custom controls paint their content in `paintEvent` or a layout on top of th
 | `GlassSidebar` | glass sidebar of selectable glass rows with subtitles and badges | `addRow(text, subtitle='', badge=None, selected=False)`, `setCurrentIndex(i)`, `currentIndex()`, `currentChanged(int)` |
 | `GlassListRow` | selectable glass pill row used by sidebars and custom lists | `setSelected(bool)`, `isSelected()`, `clicked` signal |
 | `GlassSettingsRow` | settings row with title, detail and trailing control | `setDetail(text)`, `setControl(widget)`, `control`, `titleLabel`, `detailLabel` |
+| `GlassSettingsGroup` | grouped inset list: small header above one rounded container of settings rows with inset hairlines | `GlassSettingsGroup(parent, title)`, `addRow(title, detail, control)`, `add(row)`, `rows()`, `setTitle(text)` |
 | `GlassSwitch` / `GlassToggle` | checkable glass track with sliding knob | `checked=`, standard `clicked` and `toggled(bool)` |
 | `GlassSegmentedControl` | glass capsule with equal-width segments and a raised selected pill | `segments()`, `currentIndex()`, `setCurrentIndex(i)`, `currentChanged(int)`, arrow keys and click |
 | `GlassSpinner` / `GlassActivityIndicator` | glass disc with rotating accent arc | `start(interval=None)`, `stop()`, `isRunning()`, `advance()` |

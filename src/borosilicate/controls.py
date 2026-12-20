@@ -24,7 +24,7 @@ backdrop, `GlassView` pane or other glass card. On the CPU tier the face is pain
 from __future__ import annotations
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGraphicsEffect,
 							   QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboB
 from . import motion
 from ._ink import dimmed, focusHalo, raisedKnob
 from .palette import accent, isDark, role, withAlpha
+from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
 from .style import GlassStyle
 
 __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLASS_DARK', 'GlassPushButton',
@@ -42,7 +43,7 @@ __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLAS
 		   'GlassListRow', 'GlassSidebar', 'GlassSwitch', 'GlassToggle', 'GlassSegmentedControl', 'GlassTabBar',
 		   'GlassStepper', 'GlassSheet', 'GlassSpinner', 'GlassActivityIndicator', 'GlassBadge', 'GlassPill',
 		   'GlassNotification', 'GlassToast', 'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow',
-		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile')
+		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile', 'GlassSettingsGroup')
 
 #: Neutral material presets: the measured regular, clear, field and dark tokens (see `model.MATERIALS`).
 GLASS_REGULAR = 'regular'
@@ -209,19 +210,17 @@ def _tunePlaceholder(widget: QWidget):
 
 
 def _closeIcon(widget: QWidget) -> QIcon:
-    size = 18
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    color = widget.palette().color(QPalette.ColorRole.Text)
-    if not color.isValid():
-        color = QColor('#1d1238')
-    painter.setPen(QPen(color, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    painter.drawLine(QPointF(4.8, 4.8), QPointF(13.2, 13.2))
-    painter.drawLine(QPointF(13.2, 4.8), QPointF(4.8, 13.2))
-    painter.end()
-    return QIcon(pixmap)
+	size = 14
+	pixmap = QPixmap(size * 2, size * 2)
+	pixmap.setDevicePixelRatio(2.0)
+	pixmap.fill(Qt.GlobalColor.transparent)
+	painter = QPainter(pixmap)
+	painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+	painter.setPen(QPen(_role('secondaryLabel', _isDark(widget)), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+	painter.drawLine(QPointF(4.2, 4.2), QPointF(9.8, 9.8))
+	painter.drawLine(QPointF(9.8, 4.2), QPointF(4.2, 9.8))
+	painter.end()
+	return QIcon(pixmap)
 
 
 class _GlassMixin:
@@ -408,8 +407,31 @@ class _ButtonMixin(_PressGlassMixin):
 			self.setProperty('tint', self._tint.name())
 		if size is not None:
 			self.setSize(size)
+		font = QFont(self.font())
+		font.setWeight(QFont.Weight.Medium)
+		self.setFont(font)
 		if self._loading:
 			self._startLoading()
+		self._syncButtonColors()
+
+	def _syncButtonColors(self):
+		"""Label colours: white on a prominent button, red for destructive, secondary while loading, 40% when disabled."""
+		dark = _isDark(self)
+		if self._variant == 'filled':
+			color = QColor(255, 255, 255)
+		elif self._destructive:
+			color = _role('red', dark)
+		elif self._loading:
+			color = _role('secondaryLabel', dark)
+		else:
+			color = _role('label', dark)
+		palette = QPalette(self.palette())
+		for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+			for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+				palette.setColor(group, part, color)
+		for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+			palette.setColor(QPalette.ColorGroup.Disabled, part, _withAlpha(color, 0.55))
+		self.setPalette(palette)
 
 	def variant(self) -> str:
 		return self._variant
@@ -420,6 +442,7 @@ class _ButtonMixin(_PressGlassMixin):
 			raise ValueError(f'button variant {variant!r} is not glass or filled')
 		self._variant = variant
 		self.setProperty('buttonVariant', variant)
+		self._syncButtonColors()
 		self.update()
 		return self
 
@@ -429,6 +452,7 @@ class _ButtonMixin(_PressGlassMixin):
 	def setDestructive(self, destructive: bool):
 		self._destructive = bool(destructive)
 		self.setProperty('destructive', self._destructive)
+		self._syncButtonColors()
 		self.update()
 		return self
 
@@ -457,6 +481,7 @@ class _ButtonMixin(_PressGlassMixin):
 			self._startLoading()
 		else:
 			self._spinnerTimer.stop()
+		self._syncButtonColors()
 		self.update()
 		return self
 
@@ -508,8 +533,7 @@ class _ButtonMixin(_PressGlassMixin):
 			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 			cx, cy = self._loadingPos().x(), self._loadingPos().y()
 			r = max(5.0, min(8.0, self.height() * 0.22))
-			pen = QPen(self.palette().color(QPalette.ColorRole.Text), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-			pen.setColor(self.palette().color(QPalette.ColorRole.Text))
+			pen = QPen(_role('secondaryLabel', _isDark(self)) if self._variant != 'filled' else QColor(255, 255, 255, 220), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
 			painter.setPen(pen)
 			rect = QRectF(cx - r, cy - r, r * 2, r * 2)
@@ -546,9 +570,18 @@ class GlassLineEdit(_PressGlassMixin, QLineEdit):
 		if clearable:
 			self.setClearButtonEnabled(True)
 		self._trailingWidget = None
+		self.setTextMargins(8, 0, 0, 0)
+		self._syncFieldColors()
 		if trailing is not None:
 			self.setTrailingWidget(trailing)
 		self.configureGlass(glass, radius, squircle)
+
+	def _syncFieldColors(self):
+		dark = _isDark(self)
+		palette = QPalette(self.palette())
+		palette.setColor(QPalette.ColorRole.PlaceholderText, _role('tertiaryLabel', dark))
+		palette.setColor(QPalette.ColorRole.Text, _role('label', dark))
+		self.setPalette(palette)
 
 	def controlSize(self):
 		return self._sizeSpec
@@ -576,7 +609,7 @@ class GlassLineEdit(_PressGlassMixin, QLineEdit):
 				widget.setParent(self)
 			else:
 				self.addAction(widget, QLineEdit.ActionPosition.TrailingPosition)
-		left = 34 if isinstance(self, GlassSearchField) else 0
+		left = 34 if isinstance(self, GlassSearchField) else 8
 		self.setTextMargins(left, 0, 32 if widget is not None else 0, 0)
 		self.update()
 		return self
@@ -589,6 +622,8 @@ class GlassLineEdit(_PressGlassMixin, QLineEdit):
 
 class GlassSearchField(GlassLineEdit):
 	"""A glass line edit with a leading magnifier, placeholder and a clear button."""
+
+	_capsuleField = True
 
 	def __init__(self, *args, glass=GLASS_FIELD, radius=None, squircle=None, size=None, clearable=True, trailing=None,
 				 **kwargs):
@@ -607,18 +642,14 @@ class GlassSearchField(GlassLineEdit):
 		super().paintEvent(event)
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		color = self.palette().color(QPalette.ColorRole.PlaceholderText)
-		if not color.isValid():
-			color = self.palette().color(QPalette.ColorRole.Text)
+		color = _role('secondaryLabel', _isDark(self))
 		if not self.isEnabled():
-			color.setAlpha(110)
-		else:
-			color.setAlpha(190)
-		pen = QPen(color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+			color = _withAlpha(color, 0.5)
+		pen = QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
 		painter.setPen(pen)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
 		cx, cy = 17.0, self.height() / 2.0
-		s = 5.2
+		s = 4.6
 		painter.drawEllipse(QRectF(cx - s, cy - s - 0.8, 2 * s, 2 * s))
 		painter.drawLine(QRectF(cx + s * 0.65, cy + s * 0.65 - 0.8, 2.6, 2.2).topLeft(),
 						 QRectF(cx + s * 0.65, cy + s * 0.65 - 0.8, 2.6, 2.2).bottomRight())
@@ -1430,8 +1461,9 @@ class GlassListRow(_PressGlassMixin, QFrame):
 	"""A selectable row that shows a glass pill when selected. Emits `clicked` on a left click."""
 
 	clicked = Signal()
+	_rowSelection = True
 
-	def __init__(self, parent=None, selected=False, glass=DEFAULT_GLASS, radius=12, squircle=None):
+	def __init__(self, parent=None, selected=False, glass=DEFAULT_GLASS, radius=8, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
 		self._rowGlass = _glassValue(glass)
@@ -1449,6 +1481,26 @@ class GlassListRow(_PressGlassMixin, QFrame):
 
 	def isSelected(self) -> bool:
 		return self._selected
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		if not self._selected and self.isEnabled() and self.underMouse():
+			painter = QPainter(self)
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(_role('selection', _isDark(self)))
+			rect = QRectF(self.rect())
+			radius = min(float(self.property('glassRadius') or 8.0), 9.0)
+			painter.drawRoundedRect(rect, radius, radius)
+			painter.end()
+
+	def enterEvent(self, event):
+		self.update()
+		super().enterEvent(event)
+
+	def leaveEvent(self, event):
+		self.update()
+		super().leaveEvent(event)
 
 	def setSelected(self, selected: bool):
 		selected = bool(selected)
@@ -2188,11 +2240,19 @@ GlassActivityIndicator = GlassSpinner
 
 
 class GlassBadge(_GlassMixin, QWidget):
-	"""A compact glass capsule for counts or short labels."""
+	"""A compact capsule: a red count (white text) for numbers, neutral glass for short labels.
 
-	def __init__(self, text='', parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None):
+	`tone` is `'auto'` (digits, `+` and `99+` are counts), `'count'` or `'neutral'`.
+	"""
+
+	_rim = True
+
+	def __init__(self, text='', parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None, tone='auto'):
 		super().__init__(parent)
 		self._text = str(text)
+		self._tone = str(tone).casefold()
+		if self._tone not in ('auto', 'count', 'neutral'):
+			raise ValueError(f'badge tone {tone!r} is not auto, count or neutral')
 		self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 		self.configureGlass(glass, radius, squircle)
 		self._syncSize()
@@ -2205,10 +2265,26 @@ class GlassBadge(_GlassMixin, QWidget):
 		self._syncSize()
 		self.update()
 
+	def isCount(self) -> bool:
+		if self._tone != 'auto':
+			return self._tone == 'count'
+		return bool(self._text) and all(ch.isdigit() or ch in '+,.' for ch in self._text)
+
+	def _badgeFont(self) -> QFont:
+		font = QFont(self.font())
+		font.setPixelSize(11)
+		font.setWeight(QFont.Weight.DemiBold)
+		return font
+
 	def _syncSize(self):
-		metrics = self.fontMetrics()
-		width = max(22, metrics.horizontalAdvance(self._text) + 16)
-		height = max(20, metrics.height() + 6)
+		self.setProperty('_flatPaint', self.isCount())
+		metrics = QFontMetrics(self._badgeFont())
+		if self.isCount():
+			width = max(18, metrics.horizontalAdvance(self._text) + 12)
+			height = 18
+		else:
+			width = max(22, metrics.horizontalAdvance(self._text) + 16)
+			height = 20
 		self.setFixedSize(width, height)
 
 	def sizeHint(self) -> QSize:
@@ -2217,12 +2293,28 @@ class GlassBadge(_GlassMixin, QWidget):
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		font = QFont(self.font())
-		font.setWeight(QFont.Weight.DemiBold)
-		painter.setFont(font)
-		color = self.palette().color(QPalette.ColorRole.Text)
-		painter.setPen(color)
-		painter.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), self._text)
+		painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+		dark = _isDark(self)
+		rect = QRectF(self.rect())
+		plain = self.property('glass') in (None, False, '', 'off', 'none', 'false')
+		if self.isCount() and not plain:
+			fill = _role('red', dark)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(fill)
+			painter.drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+			rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+			rim.setColorAt(0.0, QColor(255, 255, 255, 120))
+			rim.setColorAt(0.5, QColor(255, 255, 255, 0))
+			rim.setColorAt(1.0, QColor(0, 0, 0, 40))
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(QBrush(rim), 1.0))
+			inner = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+			painter.drawRoundedRect(inner, inner.height() / 2.0, inner.height() / 2.0)
+			painter.setPen(QColor(255, 255, 255))
+		else:
+			painter.setPen(_role('label', dark))
+		painter.setFont(self._badgeFont())
+		painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), self._text)
 		painter.end()
 
 
@@ -2230,23 +2322,21 @@ class GlassNotification(_GlassMixin, QFrame):
 	"""A glass notification card with a title, optional message and close button."""
 
 	dismissed = Signal()
+	_rim = True
 
-	def __init__(self, title, message='', parent=None, glass=DEFAULT_GLASS, radius=18, squircle=None):
+	def __init__(self, title, message='', parent=None, glass=DEFAULT_GLASS, radius=20, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
 		self.configureGlass(glass, radius, squircle)
 		layout = QHBoxLayout(self)
-		layout.setContentsMargins(16, 12, 12, 12)
+		layout.setContentsMargins(18, 14, 12, 14)
 		layout.setSpacing(10)
 		textLayout = QVBoxLayout()
 		textLayout.setContentsMargins(0, 0, 0, 0)
 		textLayout.setSpacing(2)
-		self.titleLabel = QLabel(str(title), self)
-		titleFont = QFont(self.titleLabel.font())
-		titleFont.setWeight(QFont.Weight.DemiBold)
-		self.titleLabel.setFont(titleFont)
+		self.titleLabel = _textLabel(self, title, 13, QFont.Weight.DemiBold)
 		textLayout.addWidget(self.titleLabel)
-		self.messageLabel = QLabel(str(message), self)
+		self.messageLabel = _textLabel(self, message, 13, QFont.Weight.Normal, .6)
 		self.messageLabel.setWordWrap(True)
 		self.messageLabel.setVisible(bool(message))
 		textLayout.addWidget(self.messageLabel)
@@ -2254,8 +2344,8 @@ class GlassNotification(_GlassMixin, QFrame):
 		self.closeButton = GlassToolButton(self)
 		self.closeButton.setIcon(_closeIcon(self))
 		self.closeButton.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-		self.closeButton.setFixedSize(28, 28)
-		self.closeButton.setProperty('glassRadius', 14)
+		self.closeButton.setFixedSize(24, 24)
+		self.closeButton.setProperty('glassRadius', 12)
 		self.closeButton.clicked.connect(self.dismiss)
 		layout.addWidget(self.closeButton, 0, Qt.AlignmentFlag.AlignTop)
 		self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -2317,14 +2407,14 @@ class GlassMediaControls(_GlassMixin, QWidget):
 
 
 def _textLabel(parent, text, size=13, weight=QFont.Weight.Medium, alpha=1.0):
+	"""A label in the `label` role, or `secondaryLabel` for the dimmer (alpha under 0.85) lines."""
 	label = QLabel(str(text), parent)
 	font = QFont(label.font())
 	font.setPixelSize(int(size))
 	font.setWeight(weight)
 	label.setFont(font)
+	color = _role('label' if alpha >= 0.85 else 'secondaryLabel', _isDark(parent))
 	palette = label.palette()
-	color = palette.color(QPalette.ColorRole.Text)
-	color.setAlphaF(max(0.0, min(1.0, float(alpha))))
 	palette.setColor(QPalette.ColorRole.WindowText, color)
 	palette.setColor(QPalette.ColorRole.Text, color)
 	label.setPalette(palette)
@@ -2333,6 +2423,8 @@ def _textLabel(parent, text, size=13, weight=QFont.Weight.Medium, alpha=1.0):
 
 class GlassCard(_GlassMixin, QFrame):
 	"""A glass card container with a padded vertical layout and an optional title."""
+
+	_rim = True
 
 	def __init__(self, parent=None, title='', glass=DEFAULT_GLASS, radius=22, squircle=None):
 		super().__init__(parent)
@@ -2347,7 +2439,7 @@ class GlassCard(_GlassMixin, QFrame):
 
 	def setTitle(self, title: str):
 		if self.titleLabel is None:
-			self.titleLabel = _textLabel(self, title, 15, QFont.Weight.DemiBold)
+			self.titleLabel = _textLabel(self, title, 14, QFont.Weight.DemiBold)
 			self._body.insertWidget(0, self.titleLabel)
 		else:
 			self.titleLabel.setText(str(title))
@@ -2366,15 +2458,16 @@ class GlassSidebar(_GlassMixin, QFrame):
 
 	currentChanged = Signal(int)
 	collapsedChanged = Signal(bool)
+	_rim = True
 
-	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=20, squircle=None):
+	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=18, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
 		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.configureGlass(glass, radius, squircle)
 		self._layout = QVBoxLayout(self)
-		self._layout.setContentsMargins(10, 10, 10, 10)
-		self._layout.setSpacing(6)
+		self._layout.setContentsMargins(8, 8, 8, 8)
+		self._layout.setSpacing(2)
 		self._rows = []
 		self._current = -1
 		self._collapsed = False
@@ -2424,17 +2517,17 @@ class GlassSidebar(_GlassMixin, QFrame):
 
 	def addRow(self, text, subtitle='', badge=None, selected=False):
 		index = len(self._rows)
-		row = GlassListRow(self, selected=False, radius=12)
+		row = GlassListRow(self, selected=False, radius=8)
 		rowLayout = QHBoxLayout(row)
-		rowLayout.setContentsMargins(12, 8, 12, 8)
-		rowLayout.setSpacing(10)
+		rowLayout.setContentsMargins(10, 5 if not subtitle else 6, 8, 5 if not subtitle else 6)
+		rowLayout.setSpacing(8)
 		textLayout = QVBoxLayout()
 		textLayout.setContentsMargins(0, 0, 0, 0)
 		textLayout.setSpacing(1)
-		title = _textLabel(row, text, 14, QFont.Weight.DemiBold)
+		title = _textLabel(row, text, 13, QFont.Weight.Medium)
 		textLayout.addWidget(title)
 		if subtitle:
-			detail = _textLabel(row, subtitle, 12, QFont.Weight.Medium, .68)
+			detail = _textLabel(row, subtitle, 11, QFont.Weight.Normal, .6)
 			textLayout.addWidget(detail)
 		rowLayout.addLayout(textLayout, 1)
 		if badge is not None:
@@ -2814,6 +2907,8 @@ class GlassSheet(_GlassMixin, QFrame):
 class GlassTooltip(_GlassMixin, QWidget):
 	"""A glass tooltip window with a single text line."""
 
+	_rim = True
+
 	def __init__(self, text='', parent=None, glass=DEFAULT_GLASS, radius=10, squircle=None):
 		super().__init__(parent, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
 		self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -2821,9 +2916,9 @@ class GlassTooltip(_GlassMixin, QWidget):
 		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 		self.setProperty('_glassSelfPaint', True)
 		layout = QHBoxLayout(self)
-		layout.setContentsMargins(12, 7, 12, 7)
+		layout.setContentsMargins(10, 5, 10, 5)
 		layout.setSpacing(0)
-		self.label = _textLabel(self, text, 12, QFont.Weight.Medium)
+		self.label = _textLabel(self, text, 12, QFont.Weight.Normal)
 		layout.addWidget(self.label)
 		self.configureGlass(glass, radius, squircle)
 		self.adjustSize()
@@ -3076,21 +3171,28 @@ class GlassWeatherTile(GlassStatTile):
 
 
 class GlassSettingsRow(_GlassMixin, QFrame):
-	"""A glass settings row with a title, optional detail and a trailing control."""
+	"""A settings row: title, optional detail and a trailing control.
+
+	On its own it is a glass card; inside a `GlassSettingsGroup` it is a plain row of the group's inset list.
+	"""
+
+	_rim = True
 
 	def __init__(self, title, detail='', control=None, parent=None, glass=DEFAULT_GLASS, radius=14, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
+		self._rowGlass = _glassValue(glass)
+		self._grouped = False
 		self.configureGlass(glass, radius, squircle)
 		self._layout = QHBoxLayout(self)
-		self._layout.setContentsMargins(14, 10, 12, 10)
+		self._layout.setContentsMargins(16, 9, 14, 9)
 		self._layout.setSpacing(12)
 		textLayout = QVBoxLayout()
 		textLayout.setContentsMargins(0, 0, 0, 0)
 		textLayout.setSpacing(1)
-		self.titleLabel = _textLabel(self, title, 14, QFont.Weight.DemiBold)
+		self.titleLabel = _textLabel(self, title, 13, QFont.Weight.Normal)
 		textLayout.addWidget(self.titleLabel)
-		self.detailLabel = _textLabel(self, detail, 12, QFont.Weight.Medium, .66)
+		self.detailLabel = _textLabel(self, detail, 11, QFont.Weight.Normal, .6)
 		self.detailLabel.setVisible(bool(detail))
 		textLayout.addWidget(self.detailLabel)
 		self._layout.addLayout(textLayout, 1)
@@ -3098,6 +3200,23 @@ class GlassSettingsRow(_GlassMixin, QFrame):
 		if control is not None:
 			self.setControl(control)
 		self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+	def isGrouped(self) -> bool:
+		return self._grouped
+
+	def setGrouped(self, grouped: bool):
+		"""Drop the row's own glass face (a `GlassSettingsGroup` draws one face for all its rows)."""
+		grouped = bool(grouped)
+		if grouped == self._grouped:
+			return self
+		self._grouped = grouped
+		self.setProperty('glass', 'off' if grouped else _glassValue(self._rowGlass))
+		self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, not grouped)
+		style = _ensureStyle(self)
+		style.unpolish(self)
+		style.polish(self)
+		self.update()
+		return self
 
 	def setDetail(self, detail):
 		self.detailLabel.setText(str(detail))
@@ -3113,6 +3232,81 @@ class GlassSettingsRow(_GlassMixin, QFrame):
 				control.setParent(self)
 			self._layout.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
 		return self
+
+
+class _SettingsBody(_GlassMixin, QFrame):
+	"""The rounded container of a settings group: one glass face, hairlines between the rows."""
+
+	_rim = True
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		rows = [self.layout().itemAt(i).widget() for i in range(self.layout().count())]
+		rows = [row for row in rows if row is not None and row.isVisible()]
+		if len(rows) < 2:
+			return
+		painter = QPainter(self)
+		painter.setPen(QPen(_role('separator', _isDark(self)), 1.0))
+		for row in rows[:-1]:
+			y = row.geometry().bottom() + 0.5
+			margins = row.layout().contentsMargins() if row.layout() is not None else None
+			left = row.geometry().left() + (margins.left() if margins is not None else 16)
+			painter.drawLine(QPointF(left, y), QPointF(self.width() - 1.0, y))
+		painter.end()
+
+
+class GlassSettingsGroup(QWidget):
+	"""A grouped inset list: an optional small header above one rounded container of settings rows.
+
+		group = GlassSettingsGroup(parent, 'Appearance')
+		group.addRow('Dark mode', 'Follow the system', GlassSwitch(checked=True))
+		group.addRow('Accent', control=GlassComboBox())
+
+	Rows are `GlassSettingsRow`s without a face of their own; hairline separators sit between them, inset from the
+	left by the row padding.
+	"""
+
+	def __init__(self, parent=None, title='', glass=DEFAULT_GLASS, radius=14, squircle=None):
+		super().__init__(parent)
+		self._rows = []
+		outer = QVBoxLayout(self)
+		outer.setContentsMargins(0, 0, 0, 0)
+		outer.setSpacing(6)
+		self.headerLabel = _textLabel(self, title, 12, QFont.Weight.Medium, .6)
+		self.headerLabel.setContentsMargins(16, 0, 0, 0)
+		self.headerLabel.setVisible(bool(title))
+		outer.addWidget(self.headerLabel)
+		self._body = _SettingsBody(self)
+		self._body.setFrameShape(QFrame.Shape.NoFrame)
+		self._body.configureGlass(glass, radius, squircle)
+		self._bodyLayout = QVBoxLayout(self._body)
+		self._bodyLayout.setContentsMargins(0, 0, 0, 0)
+		self._bodyLayout.setSpacing(0)
+		outer.addWidget(self._body)
+		outer.addStretch(1)
+		self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+
+	def setTitle(self, title: str):
+		self.headerLabel.setText(str(title))
+		self.headerLabel.setVisible(bool(title))
+		return self
+
+	def title(self) -> str:
+		return self.headerLabel.text()
+
+	def rows(self):
+		return list(self._rows)
+
+	def add(self, row: 'GlassSettingsRow'):
+		row.setGrouped(True)
+		row.setMinimumHeight(44)
+		self._rows.append(row)
+		self._bodyLayout.addWidget(row)
+		self._body.update()
+		return row
+
+	def addRow(self, title, detail='', control=None) -> 'GlassSettingsRow':
+		return self.add(GlassSettingsRow(title, detail, control, self._body))
 
 
 class GlassToast(GlassNotification):
