@@ -59,13 +59,14 @@ from dataclasses import replace
 
 import numpy as np
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QComboBox, QGroupBox,
                                QLineEdit, QMenu, QProgressBar, QProxyStyle, QPushButton, QRadioButton, QStyle,
                                QStyleOptionMenuItem, QTabBar, QTabWidget, QToolBar, QToolButton, QWidget)
 
 from . import model
+from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
 from .widgets import GlassView, _loadImage, arrayToImage, imageToArray
 
 __all__ = ('GlassStyle',)
@@ -220,6 +221,8 @@ class GlassStyle(QProxyStyle):
 			return short / 2.0
 		if kind == 'check':
 			return min(self.radius, short * 0.32)
+		if kind == 'field':
+			return max(6.0, min(10.0, short * 0.3))
 		if kind == 'circle':
 			return short / 2.0
 		if kind == 'tab':
@@ -423,19 +426,46 @@ class GlassStyle(QProxyStyle):
 		host = self._gpuHost(widget)
 		if host is not None:
 			if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
+				if getattr(widget, '_rim', False):
+					self._drawRim(widget, painter, rect, radius)
 				return True
 		self._active.add(id(widget))
 		try:
 			dpr = self._dpr(painter, widget)
 			ground = self._ground(widget, dpr)
-			return self._drawFace(widget, painter, rect, glass, radius, squircle, ground, dpr)
+			drawn = self._drawFace(widget, painter, rect, glass, radius, squircle, ground, dpr)
 		finally:
 			self._active.discard(id(widget))
+		if drawn and getattr(widget, '_rim', False):
+			self._drawRim(widget, painter, rect, radius)
+		return drawn
 
 	def _drawWidgetGlass(self, widget: QWidget, painter: QPainter, state=None) -> bool:
 		if isinstance(widget, _OWN_PANEL) or bool(widget.property('_glassSelfPaint')):
 			return False
+		if getattr(widget, '_rowSelection', False):
+			if self._glassSpec(widget) is None:
+				return False
+			return self._paintRowSelection(widget, painter)
+		if widget.property('_flatPaint'):
+			return True
 		return self.paintWidgetGlass(widget, painter, state=state)
+
+	def _paintRowSelection(self, widget: QWidget, painter: QPainter) -> bool:
+		"""A selected row is a rounded accent wash, not a pane of glass."""
+		rect = QRectF(widget.rect())
+		press = getattr(widget, '_pressRect', None)
+		if callable(press):
+			rect = press(rect)
+		dark = _isDark(widget)
+		radius = min(self._radius(widget, rect, 'panel'), 9.0)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(_withAlpha(_accent(widget), 0.26 if dark else 0.14))
+		painter.drawRoundedRect(rect, radius, radius)
+		painter.restore()
+		return True
 
 	def _stateGlass(self, glass, state, strength: float = 1.0):
 		try:
@@ -467,20 +497,60 @@ class GlassStyle(QProxyStyle):
 		return bool(widget.hasFocus())
 
 	def _drawFocusRing(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float):
-		r = QRectF(rect).adjusted(1.2, 1.2, -1.2, -1.2)
-		if r.width() < 1.0 or r.height() < 1.0:
+		"""A 3 px accent halo (about 50% alpha) that follows the control's exact corner shape.
+
+		A widget cannot paint outside its own box, so the halo fills the outermost 3 px of `rect`.
+		"""
+		r = QRectF(rect)
+		if r.width() < 8.0 or r.height() < 8.0:
 			return
-		color = widget.palette().color(QPalette.ColorRole.Highlight)
-		if not color.isValid():
-			color = QColor('#7cc4ff')
-		color.setAlpha(230)
+		color = _withAlpha(_accent(widget), 0.5)
+		width = 3.0
+		half = r.adjusted(width / 2, width / 2, -width / 2, -width / 2)
+		rad = max(0.0, min(radius - width / 2, half.width() / 2.0, half.height() / 2.0))
 		path = QPainterPath()
-		rad = min(max(0.0, radius), r.width() / 2.0, r.height() / 2.0)
+		path.addRoundedRect(half, rad, rad)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		painter.setPen(QPen(color, width))
+		painter.drawPath(path)
+		painter.restore()
+
+	def _drawRim(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float, strength: float = 1.0):
+		"""A 1 px glass rim: bright along the top edge, fading toward the sides, a faint shade at the bottom."""
+		r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+		if r.width() < 2.0 or r.height() < 2.0:
+			return
+		dark = _isDark(widget)
+		rad = max(0.0, min(radius - 0.5, r.width() / 2.0, r.height() / 2.0))
+		grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+		if dark:
+			top, mid, low = QColor(255, 255, 255, 96), QColor(255, 255, 255, 20), QColor(255, 255, 255, 34)
+		else:
+			top, mid, low = QColor(255, 255, 255, 235), QColor(255, 255, 255, 40), QColor(0, 0, 0, 26)
+		for stop, color in ((0.0, top), (0.45, mid), (1.0, low)):
+			color = QColor(color)
+			color.setAlphaF(color.alphaF() * strength)
+			grad.setColorAt(stop, color)
+		path = QPainterPath()
 		path.addRoundedRect(r, rad, rad)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
-		painter.setPen(QPen(color, 1.8))
+		painter.setPen(QPen(QBrush(grad), 1.0))
+		painter.drawPath(path)
+		painter.restore()
+
+	def _drawHairline(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float):
+		r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
+		rad = max(0.0, min(radius - 0.5, r.width() / 2.0, r.height() / 2.0))
+		path = QPainterPath()
+		path.addRoundedRect(r, rad, rad)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		painter.setPen(QPen(_role('separator', _isDark(widget)), 1.0))
 		painter.drawPath(path)
 		painter.restore()
 
@@ -492,14 +562,14 @@ class GlassStyle(QProxyStyle):
 		if not variant and not destructive and not tint:
 			return glass
 		if str(variant).casefold() == 'filled':
-			color = QColor(tint) if tint else widget.palette().color(QPalette.ColorRole.Highlight)
+			if destructive:
+				color = _role('red', _isDark(widget))
+			else:
+				color = QColor(tint) if tint else _accent(widget)
 			if not color.isValid():
 				color = QColor('#0088ff')
 			rgb = (color.redF(), color.greenF(), color.blueF())
-			return replace(glass, tint=rgb, tintAmount=max(0.72, glass.tintAmount), haze=min(0.15, glass.haze), shine=max(0.65, glass.shine))
-		if destructive:
-			rgb = (1.0, 0.22, 0.25)
-			return replace(glass, tint=rgb, tintAmount=max(0.68, glass.tintAmount), haze=min(0.15, glass.haze))
+			return replace(glass, tint=rgb, tintAmount=max(0.86, glass.tintAmount), haze=min(0.10, glass.haze), shine=max(0.65, glass.shine))
 		if tint:
 			color = QColor(tint)
 			if color.isValid():
@@ -517,16 +587,27 @@ class GlassStyle(QProxyStyle):
 		isSquircle = self._squircle(widget) if squircle is None else squircle
 		glass = self._buttonGlass(widget, glass)
 		modulated = self._stateGlass(glass, state)
-		host = self._gpuHost(widget)
-		if host is not None:
-			if host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind):
-				if focus and self._isFocused(widget, None):
-					self._drawFocusRing(widget, painter, rect, radius)
-				return
-		dpr = dpr or self._dpr(painter, widget)
-		if not self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr):
-			return
-		if focus and self._isFocused(widget, None):
+		decorated = slot == 'panel' and kind in ('pill', 'panel', 'field')
+		enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)
+		if not enabled:
+			painter.save()
+			painter.setOpacity(painter.opacity() * 0.45)
+		try:
+			host = self._gpuHost(widget)
+			if host is not None and host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind):
+				drawn = True
+			else:
+				dpr = dpr or self._dpr(painter, widget)
+				drawn = self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr)
+			if drawn and decorated:
+				if kind == 'field':
+					self._drawHairline(widget, painter, rect, radius)
+				else:
+					self._drawRim(widget, painter, rect, radius)
+		finally:
+			if not enabled:
+				painter.restore()
+		if drawn and focus and enabled and self._isFocused(widget, None):
 			self._drawFocusRing(widget, painter, rect, radius)
 
 	# --- primitives ---------------------------------------------------------------------------------------------
@@ -549,7 +630,8 @@ class GlassStyle(QProxyStyle):
 			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
 			return True
 		if element == pe.PE_PanelLineEdit:
-			self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, 'pill', focus=True, slot='panel')
+			kind = 'pill' if getattr(widget, '_capsuleField', False) else 'field'
+			self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, kind, focus=True, slot='panel')
 			return True
 		if element in (pe.PE_FrameLineEdit, pe.PE_FrameTabBarBase, pe.PE_FrameDefaultButton):
 			return True
@@ -646,24 +728,22 @@ class GlassStyle(QProxyStyle):
 		except Exception:  # noqa: BLE001
 			pass
 		host = self._gpuHost(widget)
+		if host is not None:
+			host.removeGlassFace(widget, slot)
 		if not (selected or hover):
-			if host is not None:
-				host.removeGlassFace(widget, slot)
 			return
-		rect = QRectF(option.rect).adjusted(2.0, 1.0, -2.0, -1.0)
+		rect = QRectF(option.rect).adjusted(4.0, 1.0, -4.0, -1.0)
 		if rect.width() < 2 or rect.height() < 2:
 			return
-		faceRect = rect
-		if host is not None:
-			try:
-				if isinstance(widget, QAbstractItemView):
-					faceRect = rect.translated(widget.viewport().pos())
-			except Exception:  # noqa: BLE001
-				faceRect = rect
-		modulated = self._stateGlass(glass, state, 1.4 if selected else 1.0)
-		if selected:
-			modulated = replace(modulated, tintAmount=min(1.0, modulated.tintAmount + 0.08), shine=modulated.shine * 1.05)
-		self._paintControlFace(widget, painter, faceRect, modulated, state, 'pill', slot=slot)
+		dark = _isDark(widget)
+		fill = _withAlpha(_accent(widget), 0.26 if dark else 0.14) if selected else _role('selection', dark)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(fill)
+		radius = min(8.0, rect.height() / 2.0)
+		painter.drawRoundedRect(rect, radius, radius)
+		painter.restore()
 
 	# --- controls -----------------------------------------------------------------------------------------------
 
@@ -820,7 +900,7 @@ class GlassStyle(QProxyStyle):
 		kind = getattr(option, 'menuItemType', None)
 		sep = getattr(QStyleOptionMenuItem, 'MenuItemType', None)
 		try:
-			if sep is not None and kind in (sep.Separator, sep.NoItem, sep.TearOff):
+			if sep is not None and kind in (sep.NoItem, sep.TearOff):
 				if host is not None:
 					host.removeGlassFace(widget, slot)
 				return False
@@ -828,20 +908,104 @@ class GlassStyle(QProxyStyle):
 			pass
 		selected = bool(state & QStyle.StateFlag.State_Selected)
 		enabled = bool(state & QStyle.StateFlag.State_Enabled)
-		if selected and enabled:
-			rect = QRectF(option.rect).adjusted(4.0, 1.0, -4.0, -1.0)
-			if rect.width() > 2 and rect.height() > 2:
-				modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.16), shine=glass.shine * 1.15)
-				self._paintControlFace(widget, painter, rect, modulated, state, 'pill', slot=slot)
-		elif host is not None:
-			host.removeGlassFace(widget, slot)
+		dark = _isDark(widget)
+		full = QRectF(option.rect)
 		try:
-			copy = option.__class__(option)
-			copy.state = option.state & ~QStyle.StateFlag.State_Selected & ~QStyle.StateFlag.State_MouseOver
+			separator = kind == sep.Separator
 		except Exception:  # noqa: BLE001
-			copy = option
-		super().drawControl(QStyle.ControlElement.CE_MenuItem, copy, painter, widget)
+			separator = False
+		if host is not None:
+			host.removeGlassFace(widget, slot)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		if separator:
+			painter.setPen(QPen(_role('separator', dark), 1.0))
+			y = round(full.center().y()) + 0.5
+			painter.drawLine(QPointF(full.left() + 14.0, y), QPointF(full.right() - 14.0, y))
+			painter.restore()
+			return True
+		row = full.adjusted(5.0, 1.0, -5.0, -1.0)
+		if selected and enabled:
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(_accent(widget))
+			painter.drawRoundedRect(row, 7.0, 7.0)
+			label = QColor(255, 255, 255)
+			secondary = QColor(255, 255, 255, 190)
+		else:
+			label = _role('label', dark)
+			secondary = _role('secondaryLabel', dark)
+			if not enabled:
+				label = _withAlpha(_role('label', dark), 0.4)
+				secondary = _withAlpha(secondary, 0.6)
+		font = QFont(option.font)
+		painter.setFont(font)
+		text = str(getattr(option, 'text', ''))
+		name, _, shortcut = text.partition('\t')
+		left = row.left() + 9.0
+		checkable = bool(getattr(option, 'menuHasCheckableItems', False))
+		if checkable:
+			if bool(getattr(option, 'checked', False)):
+				painter.setPen(QPen(label, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+				painter.setBrush(Qt.BrushStyle.NoBrush)
+				cx, cy = left + 6.0, row.center().y()
+				check = QPainterPath()
+				check.moveTo(cx - 4.0, cy + 0.2)
+				check.lineTo(cx - 1.2, cy + 3.2)
+				check.lineTo(cx + 4.2, cy - 3.0)
+				painter.drawPath(check)
+			left += 18.0
+		icon = getattr(option, 'icon', None)
+		if icon is not None and not icon.isNull():
+			side = 16
+			mode = QIcon.Mode.Normal if enabled else QIcon.Mode.Disabled
+			pixmap = icon.pixmap(QSize(side, side), painter.device().devicePixelRatio() if painter.device() is not None else 1.0, mode)
+			painter.drawPixmap(QPointF(left, row.center().y() - side / 2.0), pixmap)
+			left += side + 7.0
+		right = row.right() - 9.0
+		try:
+			submenu = kind == sep.SubMenu
+		except Exception:  # noqa: BLE001
+			submenu = False
+		if submenu:
+			painter.setPen(QPen(secondary if not (selected and enabled) else label, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			cx, cy = right - 3.0, row.center().y()
+			chevron = QPainterPath()
+			chevron.moveTo(cx - 1.6, cy - 3.6)
+			chevron.lineTo(cx + 1.6, cy)
+			chevron.lineTo(cx - 1.6, cy + 3.6)
+			painter.drawPath(chevron)
+			right -= 12.0
+		if shortcut:
+			painter.setPen(secondary)
+			painter.drawText(QRectF(left, row.top(), right - left, row.height()), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), shortcut)
+		painter.setPen(label)
+		metrics = painter.fontMetrics()
+		avail = int(max(10.0, right - left - (metrics.horizontalAdvance(shortcut) + 24 if shortcut else 0)))
+		painter.drawText(QRectF(left, row.top(), avail, row.height()), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+		                 metrics.elidedText(name, Qt.TextElideMode.ElideRight, avail))
+		painter.restore()
 		return True
+
+	def pixelMetric(self, metric, option=None, widget=None):
+		if isinstance(widget, QMenu) and self._glassSpec(widget) is not None:
+			pm = QStyle.PixelMetric
+			if metric in (pm.PM_MenuHMargin, pm.PM_MenuVMargin):
+				return 6
+			if metric == pm.PM_MenuPanelWidth:
+				return 0
+		return super().pixelMetric(metric, option, widget)
+
+	def sizeFromContents(self, contents, option, size, widget=None):
+		result = super().sizeFromContents(contents, option, size, widget)
+		if contents == QStyle.ContentsType.CT_MenuItem and isinstance(widget, QMenu) and self._glassSpec(widget) is not None:
+			sep = QStyleOptionMenuItem.MenuItemType
+			if getattr(option, 'menuItemType', None) == sep.Separator:
+				result.setHeight(9)
+			else:
+				result.setHeight(max(result.height(), 26))
+				result.setWidth(result.width() + 16)
+		return result
 
 	def _drawComplex(self, control, option, painter, widget: QWidget) -> bool:
 		cc = QStyle.ComplexControl
@@ -860,6 +1024,9 @@ class GlassStyle(QProxyStyle):
 			finally:
 				self._suppressPanels.discard(id(widget))
 			return True
+		if control == cc.CC_GroupBox and isinstance(widget, QGroupBox):
+			self._paintGroupBox(widget, painter, glass, state)
+			return True
 		if control == cc.CC_ComboBox:
 			self._paintComboBox(widget, option, painter, glass, state)
 			return True
@@ -868,9 +1035,24 @@ class GlassStyle(QProxyStyle):
 			return True
 		return False
 
+	def _paintGroupBox(self, widget, painter, glass, state):
+		"""One face for the whole box and the title as plain text on it (no title plate)."""
+		self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, 'panel', slot='panel')
+		title = widget.title()
+		if title:
+			font = QFont(widget.font())
+			font.setPixelSize(12)
+			font.setWeight(QFont.Weight.DemiBold)
+			painter.save()
+			painter.setFont(font)
+			painter.setPen(_role('secondaryLabel', _isDark(widget)))
+			painter.drawText(QRectF(16.0, 6.0, widget.width() - 32.0, 18.0), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+			                 painter.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, int(widget.width() - 32)))
+			painter.restore()
+
 	def _paintComboBox(self, widget, option, painter, glass, state):
 		rect = QRectF(widget.rect())
-		self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
+		self._paintControlFace(widget, painter, rect, glass, state, 'field', focus=True, slot='panel')
 		try:
 			copy = option.__class__(option)
 			super().drawControl(QStyle.ControlElement.CE_ComboBoxLabel, copy, painter, widget)
@@ -888,19 +1070,24 @@ class GlassStyle(QProxyStyle):
 			arrow = QRect(widget.width() - 28, 0, 24, widget.height())
 		if arrow.width() > 2 and arrow.height() > 2:
 			cx, cy = arrow.center().x() + 0.5, arrow.center().y() + 0.5
-			s = max(2.6, min(arrow.width(), arrow.height()) * 0.20)
-			color = widget.palette().color(QPalette.ColorRole.Text)
-			if not color.isValid():
-				color = QColor('#ffffff')
-			path = QPainterPath()
-			path.moveTo(cx - s, cy - s * 0.45)
-			path.lineTo(cx, cy + s * 0.55)
-			path.lineTo(cx + s, cy - s * 0.45)
+			s = 3.0
+			color = _role('secondaryLabel', _isDark(widget))
+			if not (state & QStyle.StateFlag.State_Enabled):
+				color = _withAlpha(color, 0.6)
 			painter.save()
 			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(color, max(1.4, s * 0.42), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-			painter.drawPath(path)
+			painter.setPen(QPen(color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+			up = QPainterPath()
+			up.moveTo(cx - s, cy - 2.2)
+			up.lineTo(cx, cy - 2.2 - s * 0.8)
+			up.lineTo(cx + s, cy - 2.2)
+			down = QPainterPath()
+			down.moveTo(cx - s, cy + 2.2)
+			down.lineTo(cx, cy + 2.2 + s * 0.8)
+			down.lineTo(cx + s, cy + 2.2)
+			painter.drawPath(up)
+			painter.drawPath(down)
 			painter.restore()
 
 	def _paintSlider(self, widget, option, painter, glass, state):
