@@ -322,7 +322,8 @@ def holder(*widgets, spacing=8):
 # --- the window ---------------------------------------------------------------------------------------------------
 
 view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
-view.resize(W, H)
+# fixed: the layout, the baked shadows and the window wash are drawn for this size, so the system must not shrink it
+view.setFixedSize(W, H)
 view.setPalette(app.palette())
 
 # sidebar
