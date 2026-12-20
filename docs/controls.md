@@ -234,12 +234,23 @@ examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=c
 
 ## Fidelity limits
 
-- Menu close animation runs for Escape and `closeAnimated()`; a mouse click on an action still hides the native popup
-  immediately. Menu geometry is a window geometry approximation of the capsule-to-card morph; card content is clipped
-  by the window rather than transformed per item.
+- `GlassMenu` opens as the trigger's capsule growing into the card: the face is painted at the animated rectangle
+  (trigger box to card, capsule radius to the card radius) inside a window that already has its final size, and rows are
+  clipped to the growing card and fade in one after another. A popup window cannot paint outside itself, so when the
+  menu sits below (or above) the trigger the capsule starts at the card's own top (or bottom) edge instead of on the
+  trigger; only a trigger that overlaps the card (a combo box's field) is covered exactly. Rows do not scale or blur
+  as in the reference morph, they fade and settle by a few pixels.
+- Choosing an action (click, Return/Enter, Space or a `&` mnemonic) blinks the row off then on (60 ms each), then fires
+  the action once through the normal `QMenu` path and fades the card out with the close spring. `QMenu` closes itself with
+  `close()` after an action, so `GlassMenu` ignores that close request while choosing and runs the spring first; a click
+  outside the popup still closes at once, Escape runs the spring without firing anything. Typeahead moves the highlight
+  (a repeated letter steps to the next match). With reduced motion the native immediate path is used.
+- `GlassComboBox` shows its list as a `GlassMenu` (`popupMenu()`): a check on the current row, the current row over the
+  field's text (non-editable) or the list below the field (editable), keyboard navigation and typeahead, and
+  `currentIndexChanged`, `activated` and `textActivated` on choosing. `maxVisibleItems` and `setView()` are ignored; a
+  long list scrolls as a `QMenu` does.
 - Spinner width morphing is exposed through `loadingProgress` but the button keeps its laid-out width.
 - `GlassSheet` is an in-window overlay (not a separate native dialog) and reflows on the next `open()` rather than on
   every parent resize.
 - Checkbox/radio check marks and slider lens refraction use the CPU/GPU glass face plus painted highlights rather than
   a per-control refraction shader; the lens state, scale, track magnifier and face fade follow the reference constants.
-- Editable combo boxes still keep their native popup list; use `GlassMenu` or `GlassPopover` with `GlassListWidget`.

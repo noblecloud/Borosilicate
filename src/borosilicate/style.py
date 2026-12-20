@@ -1023,6 +1023,7 @@ class GlassStyle(QProxyStyle):
 
 	def _drawMenuItem(self, widget, option, painter, glass, state) -> bool:
 		slot = ('item', str(getattr(option, 'text', '')))
+		action = None
 		try:
 			if isinstance(widget, QMenu):
 				action = widget.actionAt(option.rect.center())
@@ -1041,6 +1042,9 @@ class GlassStyle(QProxyStyle):
 		except Exception:  # noqa: BLE001
 			pass
 		selected = bool(state & QStyle.StateFlag.State_Selected)
+		blinkOff = getattr(widget, 'itemBlinkedOff', None)
+		if selected and action is not None and callable(blinkOff) and blinkOff(action):
+			selected = False
 		enabled = bool(state & QStyle.StateFlag.State_Enabled)
 		dark = _isDark(widget)
 		full = QRectF(option.rect)
@@ -1052,6 +1056,13 @@ class GlassStyle(QProxyStyle):
 			host.removeGlassFace(widget, slot)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		morph = getattr(widget, 'itemMorph', None)
+		morph = morph(action) if callable(morph) and action is not None else None
+		if morph is not None:
+			# While the menu grows out of its trigger the rows are clipped to the growing card and fade in one after another.
+			painter.setClipPath(morph['clip'])
+			painter.setOpacity(painter.opacity() * morph['opacity'])
+			painter.translate(0.0, morph['dy'])
 		if separator:
 			painter.setPen(QPen(_role('separator', dark), 1.0))
 			y = round(full.center().y()) + 0.5

@@ -23,12 +23,16 @@ backdrop, `GlassView` pane or other glass card. On the CPU tier the face is pain
 """
 from __future__ import annotations
 
+import math
+import time
+
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QKeyEvent, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette,
+						   QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGraphicsEffect,
 							   QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
-							   QVBoxLayout, QWidget)
+							   QVBoxLayout, QWidget, QWidgetAction)
 
 from . import motion
 from ._ink import dimmed, focusHalo, raisedKnob
@@ -667,10 +671,15 @@ class GlassSearchField(GlassLineEdit):
 
 
 class GlassComboBox(_PressGlassMixin, QComboBox):
+	"""A glass pop-up button. Its list is a `GlassMenu`: a check on the current row, which sits over the field (over
+	the field's text when not editable, below the field when editable), arrow keys, typeahead and the menu's blink."""
+
 	def __init__(self, *args, glass=GLASS_FIELD, radius=None, squircle=None, size=None, **kwargs):
 		super().__init__(*args, **kwargs)
 		self._initPress()
 		self._sizeSpec = size
+		self._popupMenu = None
+		self._popupClosedAt = 0.0
 		if size is not None:
 			_apply_control_size(self, size)
 		self.configureGlass(glass, radius, squircle)
@@ -684,6 +693,74 @@ class GlassComboBox(_PressGlassMixin, QComboBox):
 		self.updateGeometry()
 		self.update()
 		return self
+
+	def popupMenu(self):
+		"""The glass menu of the open popup (or of the last one shown)."""
+		return self._popupMenu
+
+	def _buildPopup(self) -> GlassMenu:
+		menu = GlassMenu(self.window(), glass=DEFAULT_GLASS, radius=14)
+		menu.setTrigger(self)
+		model = self.model()
+		root = self.rootModelIndex()
+		current = self.currentIndex()
+		for row in range(self.count()):
+			if self.itemData(row, Qt.ItemDataRole.AccessibleDescriptionRole) == 'separator':
+				menu.addSeparator()
+				continue
+			action = menu.addAction(self.itemIcon(row), self.itemText(row).replace('&', '&&'))
+			action.setCheckable(True)
+			action.setChecked(row == current)
+			flags = model.flags(model.index(row, self.modelColumn(), root))
+			action.setEnabled(bool(flags & Qt.ItemFlag.ItemIsEnabled))
+			action.triggered.connect(lambda checked=False, i=row: self._popupChosen(i))
+			if row == current:
+				menu.setInitialAction(action)
+		menu.aboutToHide.connect(self._popupHidden)
+		return menu
+
+	def _popupChosen(self, index: int):
+		self.setCurrentIndex(index)
+		self.activated.emit(index)
+		self.textActivated.emit(self.itemText(index))
+
+	def _popupHidden(self):
+		self._popupClosedAt = time.monotonic()
+
+	def showPopup(self):
+		if not self.isEnabled() or self.count() == 0:
+			return
+		old = self._popupMenu
+		if old is not None and old.isVisible():
+			old.closeAnimated()
+			return
+		if time.monotonic() - self._popupClosedAt < 0.2 and self.underMouse():
+			# the click that dismissed the popup landed on the field; do not open it again
+			return
+		if old is not None:
+			old.deleteLater()
+		menu = self._popupMenu = self._buildPopup()
+		menu.ensurePolished()
+		menu.sizeHint()  # lays the rows out so actionGeometry is valid
+		origin = self.mapToGlobal(QPoint(0, 0))
+		if self.isEditable():
+			menu.setMinimumWidth(self.width())
+			pos = QPoint(origin.x(), origin.y() + self.height() + 4)
+		else:
+			menu.setMinimumWidth(self.width() + 16)
+			pos = QPoint(origin.x() - 8, origin.y())
+			current = next((a for a in menu.actions() if a.isChecked()), None) or (menu.actions() or [None])[0]
+			if current is not None:
+				row = menu.actionGeometry(current)
+				pos.setY(origin.y() + (self.height() - row.height()) // 2 - row.top())
+		menu.popup(pos)
+
+	def hidePopup(self):
+		menu = self._popupMenu
+		if menu is not None and menu.isVisible():
+			menu.closeAnimated()
+		else:
+			super().hidePopup()
 
 
 class GlassCheckBox(_PressGlassMixin, QCheckBox):
@@ -845,7 +922,16 @@ class GlassTabWidget(_GlassMixin, QTabWidget):
 
 
 class GlassMenu(_GlassMixin, QMenu):
-	"""A glass menu with an opening capsule-to-card morph, row highlight plate and keyboard focus."""
+	"""A glass menu: its card grows out of the trigger's capsule, rows fade in, a chosen row blinks, then the card fades out.
+
+	A click, Return/Enter or Space on an enabled action blinks that row (off then on, `BLINK_OFF_MS` / `BLINK_ON_MS`),
+	then the action fires exactly once through the normal `QMenu` path (so `triggered`, `exec()` and submenu chains work)
+	and the close spring runs before the popup hides. Escape closes with the same spring; a click outside closes at once.
+	"""
+
+	BLINK_OFF_MS = 60.0
+	BLINK_ON_MS = 60.0
+	TYPEAHEAD_S = 1.0
 
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=14, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
@@ -856,7 +942,25 @@ class GlassMenu(_GlassMixin, QMenu):
 		self._menuTrigger = None
 		self._menuAnimating = False
 		self._closing = False
+		self._morph = None
+		self._morphSetup = None
+		self._cardRadius = float(radius)
+		self._cardSquircle = None
+		self._holdClose = False
+		self._forceHide = False
+		self._flash = None
+		self._blinkOff = False
+		self._chosenAction = None
+		self._replay = None
+		self._typeahead = ''
+		self._typeaheadAt = 0.0
+		self._initialAction = None
 		self.configureGlass(glass, radius, squircle)
+
+	def setInitialAction(self, action):
+		"""The row that is highlighted when the menu opens (default: the first enabled row)."""
+		self._initialAction = action
+		return self
 
 	def setTrigger(self, widget: QWidget | None):
 		"""Name the control a menu opens from; the morph starts at its box."""
@@ -872,56 +976,178 @@ class GlassMenu(_GlassMixin, QMenu):
 	def morphProgress(self) -> float:
 		return self._menuMotion.progress
 
+	def morphRect(self) -> QRectF | None:
+		"""The card's current rectangle in menu coordinates while it grows or shrinks (None when settled)."""
+		return QRectF(self._morph['rect']) if self._morph is not None else None
+
+	def isChoosing(self) -> bool:
+		"""True from the click or key that chose an action until the menu has hidden."""
+		return self._chosenAction is not None or self._holdClose
+
+	# --- morph -----------------------------------------------------------------------------------------------------
+
+	def _pressRect(self, rect):
+		return QRectF(self._morph['rect']) if self._morph is not None else rect
+
+	def _setupMorph(self):
+		"""Where the capsule starts (the trigger's box in menu coordinates) and which side the card grows towards."""
+		card = QRectF(self.rect())
+		trigger = self._menuTrigger
+		start = None
+		if trigger is not None and trigger.isVisibleTo(trigger.window()):
+			top_left = self.mapFromGlobal(trigger.mapToGlobal(QPoint(0, 0)))
+			start = QRectF(top_left.x(), top_left.y(), trigger.width(), trigger.height())
+		if start is None:
+			start = QRectF(card.right() - 44.0, 0.0, 44.0, 28.0)
+		up = start.center().y() > card.center().y()
+		align = self.property('glassMenuAlign')
+		if align in ('start', 'end'):
+			trailing = align != 'start'
+		else:
+			trailing = abs(start.right() - card.right()) <= abs(start.left() - card.left())
+		self._morphSetup = {'start': start, 'up': up, 'trailing': trailing, 'valid': trigger is not None}
+
+	def _morphFrame(self) -> dict:
+		setup = self._morphSetup
+		card = QRectF(self.rect())
+		start = setup['start']
+		fw, fh = min(start.width(), card.width()), min(start.height(), card.height())
+		up, trailing = setup['up'], setup['trailing']
+		layout = self._menuMotion.layout(fw, fh, card.width(), card.height(), self._cardRadius, trailing=trailing, up=up)
+		t = max(0.0, min(1.0, self._menuMotion.progress))
+		grown = max(0.0, min(1.0, (t - 0.27) / 0.73)) ** 1.45
+		left0 = card.width() - fw if trailing else 0.0
+		top0 = card.height() - fh if up else 0.0
+		# Carry the capsule from the trigger's own place to where the card stands as it grows.
+		k = 1.0 - grown
+		x = layout['left'] + (start.left() - left0) * k
+		y = layout['top'] + (start.top() - top0) * k
+		w = min(card.width(), max(2.0, layout['width']))
+		# The reference morph bulges taller than wide early on; that must start from the trigger's own height.
+		dip = math.sin((math.pi * t) / 0.4) ** 2 if t < 0.4 else 0.0
+		plain = fh * (1.0 - 0.2 * dip) + (card.height() - fh) * grown
+		ramp = max(0.0, min(1.0, t / 0.12))
+		h = min(card.height(), max(2.0, plain + (layout['height'] - plain) * ramp))
+		x = max(0.0, min(card.width() - w, x))
+		y = max(0.0, min(card.height() - h, y))
+		rect = QRectF(x, y, w, h)
+		corner = min(layout['corner'], w / 2.0, h / 2.0)
+		path = QPainterPath()
+		path.addRoundedRect(rect, corner, corner)
+		return {'rect': rect, 'corner': corner, 'clip': path, 'content': layout['content_opacity'], 'opacity': layout['opacity'],
+				'up': up, 'settled': layout['settled']}
+
+	def itemMorph(self, action):
+		"""Per row while the card grows: the shared clip, a staggered fade and a small settle (None when settled)."""
+		morph = self._morph
+		if morph is None:
+			return None
+		actions = [a for a in self.actions() if a.isVisible()]
+		try:
+			index = actions.index(action)
+		except ValueError:
+			index = 0
+		spread = 0.6
+		count = max(1, len(actions))
+		fade = max(0.0, min(1.0, morph['content'] * (1.0 + spread) - spread * index / count))
+		return {'clip': morph['clip'], 'opacity': fade, 'dy': (1.0 - fade) * (6.0 if morph['up'] else -6.0)}
+
+	def itemBlinkedOff(self, action) -> bool:
+		return bool(self._blinkOff and action is self._chosenAction)
+
+	def _morphShape(self, frame):
+		"""Corner radius of this frame; a very round card is a true round rect so the face and its rim agree."""
+		if self._cardSquircle is None:
+			self._cardSquircle = self.property('glassSquircle')
+		self.setProperty('glassRadius', frame['corner'])
+		self.setProperty('glassSquircle', False if frame['corner'] > self._cardRadius * 1.15 else self._cardSquircle)
+
+	def _endMorph(self):
+		self._morph = None
+		self.setProperty('glassRadius', self._cardRadius)
+		if self._cardSquircle is not None:
+			self.setProperty('glassSquircle', self._cardSquircle)
+			self._cardSquircle = None
+		self.setWindowOpacity(1.0)
+		self.update()
+
 	def _menuStep(self, dt: float):
+		if self._flash is not None:
+			return self._flashStep(dt)
 		progress = self._menuMotion.step(dt)
 		if self._menuAnimating and self._menuBase is not None:
-			from_w, from_h, valid_trigger = 44.0, 28.0, False
-			if self._menuTrigger is not None and self._menuTrigger.isVisible():
-				try:
-					box = self._menuTrigger.rect()
-					from_w, from_h, valid_trigger = box.width(), box.height(), True
-				except Exception:  # noqa: BLE001
-					valid_trigger = False
-			to = self._menuBase
-			trailing = bool(self.property('glassMenuAlign') != 'start')
-			layout = self._menuMotion.layout(from_w, from_h, to.width(), to.height(),
-											float(self.window().property('glassRadius') or 14.0), trailing=trailing)
+			if self._morphSetup is None:
+				self._setupMorph()
 			if self._menuMotion.leaving and progress <= 0.0:
 				self._menuAnimating = False
 				self._menuClock.stop()
-				super().hide()
+				self._endMorph()
+				self._finishHide()
 				return False
-			if layout['settled']:
+			frame = self._morphFrame()
+			if frame['settled'] and not self._menuMotion.leaving:
 				self._menuAnimating = False
-				self.setGeometry(to)
-				self.setWindowOpacity(1.0)
 				self._menuClock.stop()
+				self._endMorph()
 				return False
-			x = to.x() + layout['left']
-			y = to.y() + layout['top'] - (layout['fall'] if valid_trigger else 0.0)
-			w = max(8, int(round(layout['width'])))
-			h = max(8, int(round(layout['height'])))
-			self.setGeometry(int(round(x)), int(round(y)), w, h)
-			self.setWindowOpacity(max(0.05, min(1.0, layout['opacity'])))
+			self._morph = frame
+			self._morphShape(frame)
+			self.setWindowOpacity(max(0.05, min(1.0, frame['opacity'])))
+			self.update()
 		return not self._menuMotion.settled
+
+	def _finishHide(self):
+		self._forceHide = True
+		try:
+			super().setVisible(False)
+		finally:
+			self._forceHide = False
+
+	def setVisible(self, visible):
+		# A chosen action makes Qt hide the popup straight away; keep it up and run the close spring first.
+		if not visible and self._holdClose and not self._forceHide and self.isVisible() and not motion.prefers_reduced_motion():
+			if not self._closing:
+				self.closeAnimated()
+			return
+		super().setVisible(visible)
+
+	def closeEvent(self, event):
+		# QMenu closes itself with `close()` after an action fires; keep it up for the close spring.
+		if self._holdClose and not self._forceHide and self.isVisible() and not motion.prefers_reduced_motion():
+			event.ignore()
+			if not self._closing:
+				self.closeAnimated()
+			return
+		super().closeEvent(event)
 
 	def showEvent(self, event):
 		super().showEvent(event)
 		if self._menuBase is None:
 			self._menuBase = self.geometry()
 		self._closing = False
+		self._holdClose = False
+		self._chosenAction = None
+		self._flash = None
+		self._blinkOff = False
+		self._cardRadius = float(self.property('glassRadius') or self._cardRadius)
+		self._setupMorph()
 		if self._menuTrigger is None or motion.prefers_reduced_motion():
 			# Without a trigger there is no origin box to morph from; open at the card geometry.
 			self._menuAnimating = False
 			self._menuClock.stop()
 			self._menuMotion.open(instant=True)
-			self.setWindowOpacity(1.0)
+			self._endMorph()
 		else:
 			self._menuAnimating = True
 			self._menuMotion.open()
+			self._morph = self._morphFrame()
+			self._morphShape(self._morph)
+			self.setWindowOpacity(max(0.05, self._morph['opacity']))
 			self._menuClock.start()
 		try:
-			first = next((a for a in self.actions() if a.isEnabled() and not a.isSeparator()), None)
+			first = self._initialAction
+			if first is None or first not in self.actions() or not first.isEnabled():
+				first = next((a for a in self.actions() if a.isEnabled() and not a.isSeparator()), None)
 			if first is not None:
 				self.setActiveAction(first)
 		except Exception:  # noqa: BLE001
@@ -931,7 +1157,14 @@ class GlassMenu(_GlassMixin, QMenu):
 		self._menuAnimating = False
 		self._menuClock.stop()
 		self._menuBase = None
-		self.setWindowOpacity(1.0)
+		self._holdClose = False
+		self._chosenAction = None
+		self._replay = None
+		self._flash = None
+		self._blinkOff = False
+		self._closing = False
+		self._morphSetup = None
+		self._endMorph()
 		super().hideEvent(event)
 
 	def popup(self, *args, **kwargs):
@@ -949,17 +1182,163 @@ class GlassMenu(_GlassMixin, QMenu):
 		if not self.isVisible():
 			self.close()
 			return
+		if self._closing:
+			return
 		if self._menuBase is None:
 			self._menuBase = self.geometry()
+		if self._morphSetup is None:
+			self._setupMorph()
 		self._closing = True
 		self._menuAnimating = True
 		self._menuMotion.close()
 		self._menuClock.start()
 
+	# --- choosing an action ----------------------------------------------------------------------------------------
+
+	@staticmethod
+	def _choosable(action) -> bool:
+		return (action is not None and action.isEnabled() and action.isVisible() and not action.isSeparator()
+				and action.menu() is None and not isinstance(action, QWidgetAction))
+
+	def _menuChain(self):
+		menu = self
+		while isinstance(menu, GlassMenu):
+			yield menu
+			menu = menu.parentWidget()
+
+	def _beginChoose(self, action, replay):
+		"""Start the blink of `action`; `replay` is the native event that fires it when the blink is over."""
+		self._chosenAction = action
+		self._replay = replay
+		self.setActiveAction(action)
+		for menu in self._menuChain():
+			menu._holdClose = True
+		self._flash = 0.0
+		self._blinkOff = True
+		self.update()
+		self._menuClock.start()
+
+	def _flashStep(self, dt: float):
+		self._flash += dt * 1000.0
+		if self._flash < self.BLINK_OFF_MS:
+			off = True
+		elif self._flash < self.BLINK_OFF_MS + self.BLINK_ON_MS:
+			off = False
+		else:
+			self._flash = None
+			self._blinkOff = False
+			self.update()
+			self._commitChoice()
+			return not self._menuMotion.settled or self._closing
+		if off != self._blinkOff:
+			self._blinkOff = off
+			self.update()
+		return True
+
+	def _commitChoice(self):
+		"""Fire the chosen action once through the native path; its hide request starts the close spring."""
+		action, replay = self._chosenAction, self._replay
+		self._replay = None
+		if action is None or replay is None:
+			return
+		self.setActiveAction(action)
+		try:
+			replay()
+		finally:
+			if not self._closing and self.isVisible():
+				# The native path did not fire it (disabled meanwhile, say): carry on as an open menu.
+				self._chosenAction = None
+				for menu in self._menuChain():
+					menu._holdClose = False
+			elif self._closing:
+				self._menuClock.start()
+
+	def mousePressEvent(self, event):
+		if self._closing or self._flash is not None:
+			event.accept()
+			return
+		super().mousePressEvent(event)
+
+	def mouseMoveEvent(self, event):
+		if self._closing or self._flash is not None:
+			event.accept()
+			return
+		super().mouseMoveEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		if self._closing or self._flash is not None:
+			event.accept()
+			return
+		if event.button() == Qt.MouseButton.LeftButton and not motion.prefers_reduced_motion():
+			action = self.actionAt(event.position().toPoint())
+			if self._choosable(action):
+				copy = QMouseEvent(event)
+				self._beginChoose(action, lambda: QMenu.mouseReleaseEvent(self, copy))
+				event.accept()
+				return
+		super().mouseReleaseEvent(event)
+
+	def _typeaheadStep(self, event) -> bool:
+		text = event.text()
+		if not text or not text.isprintable() or text.isspace():
+			return False
+		if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
+			return False
+		now = time.monotonic()
+		if now - self._typeaheadAt > self.TYPEAHEAD_S:
+			self._typeahead = ''
+		self._typeaheadAt = now
+		self._typeahead += text.casefold()
+		rows = [a for a in self.actions() if a.isEnabled() and a.isVisible() and not a.isSeparator()]
+		if len(self._typeahead) == 1:
+			for action in rows:
+				name = action.text()
+				at = name.find('&')
+				if at >= 0 and at + 1 < len(name) and name[at + 1].casefold() == self._typeahead and self._choosable(action):
+					self._typeahead = ''
+					self._chooseByKey(action)
+					return True
+
+		def clean(action):
+			return action.text().replace('&', '').partition('\t')[0].strip().casefold()
+
+		active = self.activeAction()
+		ordered = rows
+		if active in rows and len(set(self._typeahead)) == 1:
+			# the same letter again steps to the next row that starts with it
+			index = rows.index(active)
+			ordered = rows[index + 1:] + rows[:index + 1]
+			needle = self._typeahead[0]
+		else:
+			needle = self._typeahead
+		match = next((a for a in ordered if clean(a).startswith(needle)), None)
+		if match is None:
+			return False
+		self.setActiveAction(match)
+		return True
+
+	def _chooseByKey(self, action):
+		def fire():
+			QMenu.keyPressEvent(self, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
+		self._beginChoose(action, fire)
+
 	def keyPressEvent(self, event):
-		if event.key() == Qt.Key.Key_Escape:
+		if self._closing or self._flash is not None:
+			event.accept()
+			return
+		key = event.key()
+		if key == Qt.Key.Key_Escape:
 			event.accept()
 			self.closeAnimated()
+			return
+		if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and not event.isAutoRepeat() and not motion.prefers_reduced_motion():
+			action = self.activeAction()
+			if self._choosable(action):
+				event.accept()
+				self._chooseByKey(action)
+				return
+		if key not in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self._typeaheadStep(event):
+			event.accept()
 			return
 		super().keyPressEvent(event)
 
