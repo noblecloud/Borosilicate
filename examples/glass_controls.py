@@ -38,6 +38,10 @@ MATERIAL = GLASS_DARK if DARK else GLASS_REGULAR
 FIELD = GLASS_DARK if DARK else GLASS_FIELD
 WIN = QRectF(48, 92, 1344, 784)      # the app window in the wallpaper
 SIDE = QRectF(58, 102, 236, 764)     # the floating sidebar, inset 10 px
+BAR = QRectF(310, 102, 1072, 56)     # the toolbar, inset 10 px from the window's right edge
+PANE = QRectF(310, 176, 1072, 690)   # the settings pane: 16 px side margins, columns 32 px apart
+NOTE = QRectF(1040, 16, 344, 66)
+PLAYER = QRectF(516, 768, 660, 64)   # centred in the content area (310 to 1382)
 RADIUS = 26
 
 
@@ -95,7 +99,7 @@ def wallpaper():
 	else:
 		base = [(0, '#ffe7d1'), (.5, '#f6d4e6'), (1, '#cfe0ff')]
 		shapes = [(250, 200, 560, 340, '#ff9f7a', .85, 0.3), (1200, 180, 520, 320, '#b9a2ff', .80, 1.1),
-				  (720, 800, 760, 300, '#7ed0e8', .80, 2.0), (60, 780, 400, 280, '#ffc8a0', .75, 0.6),
+				  (720, 800, 760, 300, '#7ed0e8', .80, 2.0), (120, 520, 360, 420, '#ff9a8a', .85, 0.6),
 				  (1340, 760, 380, 260, '#ff8fb8', .65, 1.5)]
 		glows = [(700, 380, 520, '#fff6d8', .55)]
 	c.vgrad(p, QRectF(0, 0, W, H), base)
@@ -116,8 +120,47 @@ def wallpaper():
 	return wp
 
 
-def withWindow(wp):
-	"""The wallpaper with the window baked in: a soft shadow outside it and a blurred, washed fill inside."""
+def shadowImage(w, h, radius, blur, alpha):
+	"""A blurred rounded-rect shadow at 2x: the shape is (w, h) logical px and the image has 2 * blur of margin on each side."""
+	pad = int(blur * 2)
+	img = QImage((int(w) + 2 * pad) * 2, (int(h) + 2 * pad) * 2, QImage.Format.Format_ARGB32_Premultiplied)
+	img.fill(Qt.GlobalColor.transparent)
+	q = QPainter(img)
+	q.setRenderHint(QPainter.RenderHint.Antialiasing)
+	q.setPen(Qt.PenStyle.NoPen)
+	q.setBrush(QColor(0, 0, 0))
+	q.drawRoundedRect(QRectF(pad * 2, pad * 2, w * 2, h * 2), radius * 2, radius * 2)
+	q.end()
+	f = max(2, int(blur))
+	for k in (f, max(2, f // 2)):
+		small = img.scaled(max(1, img.width() // k), max(1, img.height() // k), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		img = small.scaled(img.size(), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+	out = QImage(img.size(), QImage.Format.Format_ARGB32_Premultiplied)
+	out.fill(Qt.GlobalColor.transparent)
+	q = QPainter(out)
+	q.setOpacity(alpha)
+	q.drawImage(0, 0, img)
+	q.end()
+	return out
+
+
+def drawShadow(p, rect, radius, blur, dy, light, dark):
+	"""Paint a soft contact shadow for `rect` (logical px, p is in logical px) with the shape itself cut out."""
+	img = shadowImage(rect.width(), rect.height(), radius, blur, dark if DARK else light)
+	pad = int(blur * 2)
+	p.save()
+	p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+	hole = QPainterPath()
+	hole.addRect(QRectF(rect.adjusted(-pad * 2, -pad * 2, pad * 2, pad * 2 + dy + 8)))
+	shape = QPainterPath()
+	shape.addRoundedRect(rect, radius, radius)
+	p.setClipPath(hole.subtracted(shape))
+	p.drawImage(QRectF(rect.x() - pad, rect.y() - pad + dy, img.width() / 2, img.height() / 2), img)
+	p.restore()
+
+
+def withWindow(wp, pieces=()):
+	"""The wallpaper with the window baked in: a soft shadow outside it, a blurred, washed fill inside and the shadows of the floating pieces."""
 	out = QImage(wp)
 	rect = WIN
 	round_ = QPainterPath()
@@ -125,7 +168,7 @@ def withWindow(wp):
 
 	def shadow(q):
 		q.setPen(Qt.PenStyle.NoPen)
-		q.setBrush(QColor(0, 0, 0, 140 if DARK else 48))
+		q.setBrush(QColor(0, 0, 0, 150 if DARK else 56))
 		q.drawRoundedRect(rect.translated(0, 22), RADIUS, RADIUS)
 	sh = softLayer(shadow, 14)
 	sh = sh.scaled(W // 2, H // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
@@ -145,11 +188,13 @@ def withWindow(wp):
 	p.scale(2, 2)
 	p.setClipPath(round_)
 	p.drawImage(QRectF(0, 0, W, H), blurred)
-	p.fillRect(QRectF(0, 0, W, H), QColor(12, 12, 18, 168) if DARK else QColor(255, 255, 255, 190))
+	p.fillRect(QRectF(0, 0, W, H), QColor(12, 12, 18, 150) if DARK else QColor(255, 255, 255, 140))
 	p.setClipping(False)
 	p.setBrush(Qt.BrushStyle.NoBrush)
 	p.setPen(QPen(c.rgba('#ffffff', .16 if DARK else .85), 1))
 	p.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), RADIUS, RADIUS)
+	for rect_, radius_, blur_, dy_, light_, dark_ in pieces:
+		drawShadow(p, rect_, radius_, blur_, dy_, light_, dark_)
 	p.end()
 	return out
 
@@ -258,7 +303,7 @@ def section(title, group):
 	v.setContentsMargins(0, 0, 0, 0)
 	v.setSpacing(8)
 	header = text(box, title, 12, QFont.Weight.DemiBold, 'secondaryLabel')
-	header.setContentsMargins(14, 0, 0, 0)
+	header.setContentsMargins(16, 0, 0, 0)
 	v.addWidget(header)
 	v.addWidget(group)
 	return box
@@ -278,7 +323,6 @@ def holder(*widgets, spacing=8):
 
 view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
 view.resize(W, H)
-view.setBackdrop(withWindow(wallpaper()))
 view.setPalette(app.palette())
 
 # sidebar
@@ -306,7 +350,7 @@ for line, size, weight, kind in (('Alex Morgan', 13, QFont.Weight.Medium, 'label
 # toolbar
 bar = GlassToolBar(view, glass=MATERIAL, radius=18)
 bar.setMovable(False)
-bar.setGeometry(310, 102, 1074, 56)
+bar.setGeometry(BAR.toRect())
 bar.layout().setContentsMargins(10, 0, 10, 0)
 bar.layout().setSpacing(8)
 back = toolButton(bar, 'chevron', flip=True)
@@ -329,15 +373,15 @@ bar.addWidget(search)
 
 # content
 pane = QWidget(view)
-pane.setGeometry(310, 176, 1074, 690)
+pane.setGeometry(PANE.toRect())
 grid = QHBoxLayout(pane)
-grid.setContentsMargins(14, 0, 14, 0)
-grid.setSpacing(28)
+grid.setContentsMargins(16, 0, 16, 0)
+grid.setSpacing(32)
 
 
 def column():
 	box = QVBoxLayout()
-	box.setSpacing(20)
+	box.setSpacing(24)
 	return box
 
 
@@ -424,24 +468,24 @@ grid.addLayout(right, 1)
 
 # tiles
 tiles = QWidget(view)
-tiles.setGeometry(324, 604, 1046, 124)
+tiles.setGeometry(326, 600, 1040, 136)
 tl = QHBoxLayout(tiles)
 tl.setContentsMargins(0, 0, 0, 0)
-tl.setSpacing(20)
+tl.setSpacing(16)
 weather = GlassWeatherTile('Reykjavik', '4°', 'Light rain, feels like 1°', values=[3, 2, 4, 5, 4, 6, 5], parent=tiles, glass=MATERIAL)
 stat = GlassStatTile('Wind', '18', 'km/h', 'Gusts up to 31 km/h', values=[12, 16, 14, 18, 21, 17, 19], parent=tiles, glass=MATERIAL)
 trend = GlassSparkline([12, 15, 14, 19, 22, 20, 26], tiles, glass=MATERIAL, radius=20)
 text(trend, 'Seven day trend', 12, QFont.Weight.DemiBold, 'secondaryLabel').move(16, 14)
 text(trend, '+8%', 24, QFont.Weight.Bold).move(16, 32)
 for t in (weather, stat, trend):
-	t.setFixedHeight(124)
+	t.setFixedHeight(136)
 	tl.addWidget(t, 1)
 
 # floating overlays
 note = GlassNotification('Backup complete', 'Your 2,431 photos are safe.', view, glass=MATERIAL, radius=20)
-note.setGeometry(1040, 16, 344, 66)
+note.setGeometry(NOTE.toRect())
 player = GlassPopover(view, glass=MATERIAL, radius=30)
-player.setGeometry(410, 786, 660, 64)
+player.setGeometry(PLAYER.toRect())
 pl = QHBoxLayout(player)
 pl.setContentsMargins(12, 8, 14, 8)
 pl.setSpacing(12)
@@ -474,6 +518,14 @@ media.slider.setValue(42)
 media.setMinimumWidth(330)
 pl.addWidget(media)
 
+# the backdrop: wallpaper, window and the shadows of the floating pieces, from the real widget geometries
+tl.activate()
+shadows = [(SIDE, 18, 16, 3, .10, .35)]
+for t in (weather, stat, trend):
+	shadows.append((QRectF(t.mapTo(view, QPoint(0, 0)), QSize(t.width(), t.height())), 20, 10, 3, .08, .30))
+shadows += [(NOTE, 20, 20, 8, .16, .45), (PLAYER, 30, 20, 6, .14, .42)]
+view.setBackdrop(withWindow(wallpaper(), shadows))
+
 # tooltip and context menu (top-level windows)
 tip = GlassTooltip('Share this page', view, glass=MATERIAL)
 menu = GlassMenu(view, glass=MATERIAL)
@@ -481,7 +533,7 @@ for label_ in ('Mark as read', 'Move to archive', 'Copy link'):
 	menu.addAction(label_)
 menu.addSeparator()
 menu.addAction('Delete')
-menu.setMinimumWidth(190)
+menu.setMinimumWidth(168)
 
 
 def showTip():
@@ -498,7 +550,9 @@ print(f'glass tier: {view.gpu_tier}' + (f' ({view._gpu_failure})' if view._gpu_f
 def finish():
 	"""Grab the view, then composite the top-level tooltip and menu into the image."""
 	showTip()
-	where = view.mapToGlobal(QPoint(132, 436))
+	drafts = sidebar._rows[1]
+	pointer = drafts.mapTo(view, QPoint(86, drafts.height() // 2))
+	where = view.mapToGlobal(pointer + QPoint(6, 6))
 	showMenu(where)
 	menu.move(where)
 	for _ in range(6):
@@ -515,6 +569,10 @@ def finish():
 		shot = shot.scaled(*size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
 		at = top.mapToGlobal(QPoint(0, 0)) - origin
 		box = QRectF(at.x() * 2, at.y() * 2, size[0], size[1])
+		p.save()
+		p.scale(2, 2)
+		drawShadow(p, QRectF(at.x(), at.y(), top.width(), top.height()), radius, 12 if top is tip else 24, 4 if top is tip else 10, .16 if top is tip else .22, .40 if top is tip else .50)
+		p.restore()
 		behind = base.copy(box.toRect()).scaled(max(1, size[0] // 8), max(1, size[1] // 8), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
 		behind = behind.scaled(*size, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
 		clip = QPainterPath()
