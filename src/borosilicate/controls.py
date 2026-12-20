@@ -1676,6 +1676,10 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 		painter.setPen(Qt.PenStyle.NoPen)
 		painter.setBrush(role('controlFillStrong', dark))
 		painter.drawRoundedRect(track, trackRadius, trackRadius)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		painter.setPen(QPen(role('separator', dark), 1.0))
+		painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), trackRadius, trackRadius)
+		painter.setPen(Qt.PenStyle.NoPen)
 		fillAlpha = max(0.0, min(1.0, self._switchPhysics.fill))
 		if fillAlpha > 0.001:
 			painter.setBrush(withAlpha(accent(self, dark), fillAlpha))

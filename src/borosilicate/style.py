@@ -374,6 +374,17 @@ class GlassStyle(QProxyStyle):
 				if ground is not None:
 					return ground
 		else:
+			# The whole stack of ancestors, painted down from the window, over the colour behind it: an ancestor with
+			# a faint translucent face (a settings group, a card) must be seen through, not read as an opaque colour.
+			top = widget.window()
+			if top is not widget:
+				try:
+					origin = widget.mapTo(top, QPoint(0, 0))
+				except Exception:  # noqa: BLE001
+					origin = widget.pos()
+				ground = self._renderStack(top, widget, QRect(origin, widget.size()), dpr, w, h)
+				if ground is not None:
+					return ground
 			ancestor = widget.parentWidget()
 			while ancestor is not None:
 				try:
@@ -385,6 +396,35 @@ class GlassStyle(QProxyStyle):
 					return ground
 				ancestor = ancestor.parentWidget()
 		return self._syntheticGround(widget, w, h)
+
+	def _renderStack(self, top: QWidget, widget: QWidget, region: QRect, dpr: float, w: int, h: int):
+		"""`top` rendered over `region`, composited (alpha respected) over what lies behind the window, or None."""
+		pixmap = QPixmap(w, h)
+		pixmap.setDevicePixelRatio(dpr)
+		pixmap.fill(Qt.GlobalColor.transparent)
+		painter = QPainter(pixmap)
+		try:
+			top.render(painter, QPoint(0, 0), QRegion(region), QWidget.RenderFlag(0))
+		finally:
+			painter.end()
+		image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+		if image.isNull() or image.width() < 1 or image.height() < 1:
+			return None
+		iw, ih = image.width(), image.height()
+		raw = np.frombuffer(image.constBits(), dtype=np.uint8, count=image.sizeInBytes()).reshape(ih, image.bytesPerLine())
+		rgba = raw[:, :iw * 4].reshape(ih, iw, 4).astype(np.float32) / 255.0
+		if float(rgba[..., 3].max()) <= 0.0:
+			return None
+		alpha = rgba[..., 3:4]
+		if float(alpha.min()) < 0.999:
+			base = self._gpuBackdropGround(top, region, dpr)
+			if base is None:
+				base = self._syntheticGround(widget, iw, ih)
+			base = _fitArray(base, iw, ih)
+			rgb = rgba[..., :3] + base * (1.0 - alpha)
+		else:
+			rgb = rgba[..., :3]
+		return _fitArray(np.clip(rgb, 0.0, 1.0), w, h)
 
 	def _drawFace(self, widget: QWidget, painter: QPainter, rect: QRectF, glass, radius: float, squircle: bool,
 	              ground: np.ndarray | None = None, dpr: float | None = None) -> bool:
@@ -433,6 +473,8 @@ class GlassStyle(QProxyStyle):
 		press = getattr(widget, '_pressRect', None)
 		if callable(press):
 			rect = press(rect)
+		if min(widget.width(), widget.height()) <= 56:
+			glass = self._appearanceGlass(widget, glass, 'pill')
 		if radius is None:
 			radius = self._radius(widget, rect, 'panel')
 		if squircle is None:
@@ -568,6 +610,13 @@ class GlassStyle(QProxyStyle):
 		painter.drawPath(path)
 		painter.restore()
 
+	def _appearanceGlass(self, widget: QWidget, glass, kind: str):
+		"""A small control in a dark appearance is dark translucent glass: a light wash over the ground, not a dark tint."""
+		if kind not in ('pill', 'field') or not _isDark(widget):
+			return glass
+		amount = 0.09 if kind == 'field' else 0.12
+		return replace(glass, tint=(1.0, 1.0, 1.0), tintAmount=amount, haze=min(glass.haze, 0.10), saturate=min(glass.saturate, 1.2))
+
 	def _buttonGlass(self, widget: QWidget, glass):
 		"""Tint or fill a button face for its variant, destructive flag or tint colour."""
 		variant = widget.property('buttonVariant')
@@ -581,9 +630,11 @@ class GlassStyle(QProxyStyle):
 			else:
 				color = QColor(tint) if tint else _accent(widget)
 			if not color.isValid():
-				color = QColor('#0088ff')
+				color = _accent(widget)
+			if not _isDark(widget):
+				color = color.darker(112)
 			rgb = (color.redF(), color.greenF(), color.blueF())
-			return replace(glass, tint=rgb, tintAmount=max(0.86, glass.tintAmount), haze=min(0.10, glass.haze), shine=max(0.65, glass.shine))
+			return replace(glass, tint=rgb, tintAmount=0.96, haze=0.0, shine=0.4, saturate=1.0)
 		if tint:
 			color = QColor(tint)
 			if color.isValid():
@@ -599,7 +650,7 @@ class GlassStyle(QProxyStyle):
 			rect = press(rect)
 		radius = self._radius(widget, rect, kind)
 		isSquircle = self._squircle(widget) if squircle is None else squircle
-		glass = self._buttonGlass(widget, glass)
+		glass = self._buttonGlass(widget, self._appearanceGlass(widget, glass, kind))
 		modulated = self._stateGlass(glass, state)
 		decorated = slot == 'panel' and kind in ('pill', 'panel', 'field')
 		enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)

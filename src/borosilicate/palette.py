@@ -20,7 +20,7 @@ ROLES = {
 	# lines and fills
 	'separator': ('#0000001a', '#ffffff1a'),
 	'controlFill': ('#0000000d', '#ffffff14'),
-	'controlFillStrong': ('#0000001f', '#ffffff29'),
+	'controlFillStrong': ('#0000002b', '#ffffff29'),
 	'track': ('#00000014', '#ffffff1f'),
 	'selection': ('#0000000f', '#ffffff1a'),
 	'knob': ('#ffffffff', '#f2f2f7ff'),
