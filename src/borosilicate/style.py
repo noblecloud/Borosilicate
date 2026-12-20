@@ -599,16 +599,15 @@ class GlassStyle(QProxyStyle):
 		partial = bool(state & QStyle.StateFlag.State_NoChange)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		if not checked and not partial:
-			outline = QColor(color)
-			outline.setAlpha(120)
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(outline, max(1.3, min(rect.width(), rect.height()) * 0.07)))
-			if radio:
-				painter.drawEllipse(rect.adjusted(2.4, 2.4, -2.4, -2.4))
-			else:
-				rad = self._radius(widget, rect, 'check')
-				painter.drawRoundedRect(rect.adjusted(1.8, 1.8, -1.8, -1.8), max(0.0, rad - 1.0), max(0.0, rad - 1.0))
+		outline = QColor(color)
+		outline.setAlpha(150 if (checked or partial) else 120)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		painter.setPen(QPen(outline, max(1.3, min(rect.width(), rect.height()) * 0.07)))
+		if radio:
+			painter.drawEllipse(rect.adjusted(2.4, 2.4, -2.4, -2.4))
+		else:
+			rad = self._radius(widget, rect, 'check')
+			painter.drawRoundedRect(rect.adjusted(1.8, 1.8, -1.8, -1.8), max(0.0, rad - 1.0), max(0.0, rad - 1.0))
 		if radio:
 			if checked:
 				painter.setPen(Qt.PenStyle.NoPen)
