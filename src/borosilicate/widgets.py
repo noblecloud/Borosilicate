@@ -279,6 +279,7 @@ class GlassView(QWidget):
 			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
+			view.failed.connect(self._glFailed, Qt.ConnectionType.QueuedConnection)
 			view.show()
 		except Exception:
 			view.deleteLater()
@@ -322,6 +323,25 @@ class GlassView(QWidget):
 		# A window that already holds a QRhiWidget must not also host a QOpenGLWidget: on macOS the
 		# Metal layer and a late NSOpenGLContext collide. Fall back to CPU here; choosing the OpenGL
 		# tier is still automatic when QRhiWidget is unavailable up front, or via gpu_tier='opengl'.
+		self._warnCpuMerge()
+		self.update()
+
+	def _glFailed(self, reason):
+		if self._gpu_tier != 'opengl' or self._gl is None:
+			return
+		reason = reason or getattr(self._gl, 'error', '') or 'OpenGL tier failed to initialize'
+		self._gpu_failure = reason
+		view = self._gl
+		self._gl = None
+		try:
+			view.failed.disconnect(self._glFailed)
+		except Exception:
+			pass
+		view.hide()
+		view.setParent(None)
+		view.deleteLater()
+		self._gpu_tier = 'cpu'
+		warnings.warn(f'OpenGL tier failed ({reason}); falling back to the CPU tier', RuntimeWarning, stacklevel=2)
 		self._warnCpuMerge()
 		self.update()
 

@@ -13,6 +13,7 @@ import math
 
 import numpy as np
 
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -568,6 +569,8 @@ class GpuGround(QOpenGLWidget):
 	below it) and bends that, so glass refracts the glass beneath it. `items()` gives the cards bottom first; each has
 	`geometry()`, and either `face` (a QImage, a CPU card) or `style`, `radius` and `squircle` (a GPU card)."""
 
+	failed = Signal(str)
+
 	def __init__(self, image: QImage, items, scale):
 		super().__init__()
 		fmt = QSurfaceFormat()
@@ -580,6 +583,7 @@ class GpuGround(QOpenGLWidget):
 		self.scale = scale
 		self.ok = False
 		self.error = ''
+		self._failed_sent = False
 		self.faces = {}  # card -> (QImage key, QOpenGLTexture)
 		self.merge = False            # merge nearby liquid cards into one smooth-min pass per group (off by default)
 		self.mergeDistance = 80.0     # proximity / smooth-min distance, logical px (scaled by the device pixel ratio)
@@ -614,7 +618,21 @@ class GpuGround(QOpenGLWidget):
 			# a script that exits without closing the view never emits aboutToBeDestroyed before the textures are collected
 			atexit.register(lambda: ref() is not None and ref()._release())
 		except Exception as error:  # a missing GL is a message on the card, not a crash
-			self.error = str(error)
+			self._fail(error)
+
+	def _fail(self, message):
+		self.error = str(message or 'OpenGL initialization failed')
+		if not self._failed_sent:
+			self._failed_sent = True
+			self.failed.emit(self.error)
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		if not self.ok:
+			if self.isValid():
+				self._fail(self.error or 'OpenGL shaders failed to initialize')
+			else:
+				self._fail(self.error or 'QOpenGLWidget is not supported on this platform')
 
 	def _release(self):
 		"""Free every GL object while the widget's context is current (QOpenGLTexture.destroy needs one)."""

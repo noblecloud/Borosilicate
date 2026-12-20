@@ -38,19 +38,20 @@ def _render(app, panes, gpu, merge=False, tier=None):
 		app.processEvents()
 	image = view.grabImage()
 	used = view.gpu_tier
+	failure = view._gpu_failure
 	view.close()
 	view.deleteLater()
 	app.processEvents()
-	return imageToArray(image) * 255.0, used
+	return imageToArray(image) * 255.0, used, failure
 
 
 def _check(app, panes, merge=False, tier=None, label='auto'):
 	if tier == 'opengl' and not GlassView._glUsable():
 		pytest.skip('no OpenGL 4.1 core context here')
-	cpu, _ = _render(app, panes, gpu=False)
-	gpu, used = _render(app, panes, gpu=True, merge=merge, tier=tier)
+	cpu, _, _ = _render(app, panes, gpu=False)
+	gpu, used, failure = _render(app, panes, gpu=True, merge=merge, tier=tier)
 	if used == 'cpu':
-		pytest.skip('no GPU tier could start here')
+		pytest.skip(f'no {tier or "GPU"} tier could start here: {failure or "unknown"}')
 	if tier is not None:
 		assert used == tier, f'wanted {tier} tier, got {used}'
 	diff = float(np.abs(cpu - gpu).mean())

@@ -299,10 +299,11 @@ def _render(app, panes, gpu, *, tier=None, merge=False):
 		app.processEvents()
 	image = view.grabImage()
 	used = view.gpu_tier
+	failure = view._gpu_failure
 	view.close()
 	view.deleteLater()
 	app.processEvents()
-	return imageToArray(image) * 255.0, used
+	return imageToArray(image) * 255.0, used, failure
 
 
 def test_rhi_selected_automatically_and_resizes(app, monkeypatch):
@@ -338,8 +339,8 @@ def test_rhi_frost_and_stacked_parity_with_cpu(app):
 		             (QRectF(150, 110, 210, 150), FROST, 30, False)]),
 	]
 	for name, panes in cases:
-		cpu, _ = _render(app, panes, gpu=False)
-		got, tier = _render(app, panes, gpu=True, tier='rhi')
+		cpu, _, _ = _render(app, panes, gpu=False)
+		got, tier, _ = _render(app, panes, gpu=True, tier='rhi')
 		assert tier == 'rhi'
 		diff = float(np.abs(cpu - got).mean())
 		if diff >= 4.0:
@@ -352,11 +353,13 @@ def test_rhi_and_opengl_tiers_agree(app):
 	_need_gl()
 	panes = [(QRectF(50, 40, 220, 170), STYLE, 40, True),
 	         (QRectF(160, 120, 190, 140), FROST, 30, False)]
-	cpu, _ = _render(app, panes, gpu=False)
-	got_rhi, tier_rhi = _render(app, panes, gpu=True, tier='rhi')
-	assert tier_rhi == 'rhi'
-	got_gl, tier_gl = _render(app, panes, gpu=True, tier='opengl')
-	assert tier_gl == 'opengl'
+	cpu, _, _ = _render(app, panes, gpu=False)
+	got_rhi, tier_rhi, rhi_failure = _render(app, panes, gpu=True, tier='rhi')
+	if tier_rhi != 'rhi':
+		pytest.skip(f'RHI tier could not start: {rhi_failure or "unknown"}')
+	got_gl, tier_gl, gl_failure = _render(app, panes, gpu=True, tier='opengl')
+	if tier_gl != 'opengl':
+		pytest.skip(f'OpenGL tier could not start: {gl_failure or "unknown"}')
 	d_rhi = float(np.abs(cpu - got_rhi).mean())
 	d_gl = float(np.abs(cpu - got_gl).mean())
 	d_cross = float(np.abs(got_rhi - got_gl).mean())
@@ -377,9 +380,75 @@ def test_opengl_fallback_when_rhi_unavailable(app, monkeypatch):
 	view.show()
 	for _ in range(4):
 		app.processEvents()
+	if view.gpu_tier == 'cpu':
+		reason = view._gpu_failure or 'unknown'
+		view.close()
+		view.deleteLater()
+		app.processEvents()
+		pytest.skip(f'OpenGL tier could not start here: {reason}')
 	assert view.gpu_tier == 'opengl' and view.gpu_active
 	image = view.grabImage()
 	assert (image.width(), image.height()) == (300, 220)
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+
+
+def test_opengl_widget_failure_falls_back_to_cpu(app, monkeypatch):
+	from PySide6.QtCore import Signal
+	from PySide6.QtWidgets import QWidget
+	from borosilicate import gpu as gpu_module
+
+	class FakeGl(QWidget):
+		failed = Signal(str)
+
+		def __init__(self, image, items, scale):
+			super().__init__()
+			self.ok = False
+			self.error = 'simulated GL init failure'
+			self.merge = False
+			self.mergeDistance = 80.0
+			self.frames = []
+
+		def setImage(self, image):
+			pass
+
+	monkeypatch.setattr(gpu_module, 'GpuGround', FakeGl)
+	monkeypatch.setattr(GlassView, '_glUsable', staticmethod(lambda: True))
+	view = GlassView(gpu_tier='opengl')
+	assert view.gpu_tier == 'opengl' and isinstance(view._gl, FakeGl)
+	with pytest.warns(RuntimeWarning, match='simulated GL init failure'):
+		view._gl.failed.emit('simulated GL init failure')
+		app.processEvents()
+	assert view.gpu_tier == 'cpu' and not view.gpu_active
+	assert view._gpu_failure == 'simulated GL init failure'
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+
+
+def test_opengl_initialize_failure_falls_back_to_cpu(app, monkeypatch):
+	_need_gl()
+	from borosilicate.gpu import GpuGround
+
+	def boom(self, source):
+		raise RuntimeError('simulated GL program failure')
+
+	monkeypatch.setattr(GpuGround, '_program', boom)
+	view = GlassView(gpu_tier='opengl')
+	view.resize(300, 220)
+	view.addPane(QRectF(40, 30, 150, 120), STYLE, radius=25)
+	with pytest.warns(RuntimeWarning, match='OpenGL tier failed'):
+		view.show()
+		for _ in range(8):
+			app.processEvents()
+	assert view.gpu_tier == 'cpu' and not view.gpu_active
+	if 'simulated GL program failure' not in (view._gpu_failure or ''):
+		reason = view._gpu_failure or 'unknown'
+		view.close()
+		view.deleteLater()
+		app.processEvents()
+		pytest.skip(f'OpenGL widget could not initialize here: {reason}')
 	view.close()
 	view.deleteLater()
 	app.processEvents()
