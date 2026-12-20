@@ -4,10 +4,10 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget
 
 import borosilicate
 from borosilicate import GlassStyle, model, motion, materials
@@ -106,12 +106,15 @@ def test_button_sizes_variants_loading_and_keyboard_press(app):
 	clicks = []
 	loading.clicked.connect(lambda: clicks.append(True))
 	loading.setLoading(True)
-	assert loading.isLoading() and loading.loadingProgress() == 1.0
+	loading.advanceLoading(100); loading.advanceLoading(100); loading.advanceLoading(100); loading.advanceLoading(100); loading.advanceLoading(100); loading.advanceLoading(100)
+	assert loading.isLoading() and loading.loadingProgress() > 0.99
 	QTest.mouseClick(loading, Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
 	_pump(app)
 	assert not clicks
 	loading.setLoading(False)
-	assert loading.loadingProgress() == 0.0
+	for _ in range(8):
+		loading.advanceLoading(100)
+	assert loading.loadingProgress() < 0.01
 	QTest.mouseClick(loading, Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
 	assert clicks == [True]
 	# Keyboard press lights and holds at least 120 ms.
@@ -668,4 +671,336 @@ def test_popover_animated_show_and_hide(app):
 		assert not popover.isVisible()
 	finally:
 		popover.close()
+		parent.close()
+
+
+# --- loading morph, sheet reflow, overlays, accessibility ----------------------------------------------------------
+
+def _settle(widget, method, rounds=80):
+	for _ in range(rounds):
+		getattr(widget, method)(16.0)
+
+
+def test_button_loading_morph_width_label_and_semantics(app):
+	motion.set_reduced_motion(False)
+	parent = Backdrop()
+	parent.resize(500, 200)
+	layout = QHBoxLayout(parent)
+	button = GlassPushButton('Save', parent, size='lg')
+	icon_only = GlassToolButton(parent)
+	icon_only.setIcon(parent.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+	icon_only.setToolTip('Play')
+	icon_only.setSize('lg')
+	button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+	icon_only.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+	layout.addWidget(button)
+	layout.addWidget(icon_only)
+	parent.show()
+	_pump(app)
+	try:
+		idle_width = button.sizeHint().width()
+		clicks = []
+		button.clicked.connect(lambda: clicks.append(1))
+		button.setLoading(True)
+		assert button.loadingProgress() < 1.0
+		widths = []
+		for _ in range(40):
+			button.advanceLoading(16.0)
+			widths.append(button.sizeHint().width())
+		assert widths[0] <= widths[10] <= widths[-1]
+		assert widths[-1] > idle_width + 12 and button.loadingProgress() == pytest.approx(1.0, abs=1e-3)
+		_pump(app)
+		assert button.width() == widths[-1]
+		assert 'loading' in button.accessibleDescription()
+		# not pressable, no hover, no press growth, but still focusable
+		QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+		QTest.keyClick(button, Qt.Key.Key_Space)
+		assert clicks == [] and button.pressProgress() == (1.0, 1.0, 0.0, 0.0)
+		assert button.focusPolicy() != Qt.FocusPolicy.NoFocus and button.isEnabled()
+		shift, opacity = button._labelShift()
+		assert shift > 5 and opacity == 1.0
+		# the spinner sits left of the label with a gap
+		assert button._loadingPos().x() < button.width() / 2.0
+		button.setLoading(False)
+		for _ in range(80):
+			button.advanceLoading(16.0)
+		assert button.sizeHint().width() == idle_width and 'loading' not in button.accessibleDescription()
+		# icon-only: the icon gives way to the spinner and the width does not change
+		before = icon_only.sizeHint()
+		icon_only.setLoading(True)
+		for _ in range(60):
+			icon_only.advanceLoading(16.0)
+		shift, opacity = icon_only._labelShift()
+		assert opacity < 0.05 and shift == 0.0 and icon_only.sizeHint() == before
+		# reduced motion snaps
+		motion.set_reduced_motion(True)
+		button.setLoading(True)
+		assert button.loadingProgress() == 1.0
+	finally:
+		motion.set_reduced_motion(False)
+		parent.close()
+
+
+def test_loading_button_looks_different_and_free_geometry_grows(app):
+	parent = Backdrop()
+	parent.resize(300, 120)
+	button = GlassPushButton('Uploading now', parent, size='md')
+	button.setGeometry(20, 20, 100, 32)
+	parent.show()
+	_pump(app)
+	try:
+		idle = parent.grab(QRect(0, 0, 300, 100)).toImage()
+		button.setLoading(True)
+		for _ in range(60):
+			button.advanceLoading(16.0)
+		_pump(app)
+		assert button.width() > 100
+		busy = parent.grab(QRect(0, 0, 300, 100)).toImage()
+		assert busy != idle
+		button.setLoading(False)
+		for _ in range(80):
+			button.advanceLoading(16.0)
+		assert button.width() == 100
+	finally:
+		parent.close()
+
+
+def test_sheet_reflows_on_parent_resize_and_keeps_snap(app):
+	parent = Backdrop()
+	parent.resize(600, 600)
+	parent.show()
+	_pump(app)
+	sheet = GlassSheet(parent, snap_points=(0.3, 0.65), active=1)
+	sheet.open()
+	_pump(app)
+	try:
+		_settle(sheet, 'advanceSheet', 100)
+		old = (sheet.width(), sheet.y(), sheet.height())
+		parent.resize(900, 400)
+		_pump(app)
+		_settle(sheet, 'advanceSheet', 100)
+		assert sheet.width() > old[0] and sheet.activeIndex() == 1
+		assert sheet.scrimWidget().geometry() == parent.rect()
+		assert sheet.y() + sheet.height() == 400 - 8
+		assert sheet.sheetPhysics().value == pytest.approx(sheet.sheetPhysics().rests[1], abs=1.0)
+		# a changed snap list does not throw the sheet off screen
+		sheet.setSnapPoints((0.4, 0.8))
+		_settle(sheet, 'advanceSheet', 100)
+		assert sheet.isVisible() and sheet.y() < 400
+	finally:
+		sheet.close()
+		_settle(sheet, 'advanceSheet', 120)
+		parent.close()
+
+
+def test_sheet_rubber_band_scrim_order_focus_trap_and_scroll_content(app):
+	parent = Backdrop()
+	parent.resize(600, 600)
+	below = GlassPushButton('Behind', parent)
+	below.setGeometry(20, 20, 100, 36)
+	parent.show()
+	_pump(app)
+	sheet = GlassSheet(parent, snap_points=(0.3, 0.6), active=1)
+	inner = QVBoxLayout(sheet)
+	inner.setContentsMargins(20, 30, 20, 20)
+	first = GlassPushButton('One', sheet)
+	second = GlassPushButton('Two', sheet)
+	area = QScrollArea(sheet)
+	body = QWidget()
+	body_layout = QVBoxLayout(body)
+	for i in range(30):
+		body_layout.addWidget(QLabel(f'row {i}'))
+	area.setWidget(body)
+	area.setWidgetResizable(True)
+	for w in (first, second, area):
+		inner.addWidget(w)
+	sheet.open()
+	_pump(app)
+	try:
+		_settle(sheet, 'advanceSheet', 100)
+		physics = sheet.sheetPhysics()
+		# the scrim sits over the window's own children, so it blocks them, and the sheet is above it
+		siblings = parent.children()
+		assert siblings.index(sheet.scrimWidget()) > siblings.index(below) and siblings.index(sheet) > siblings.index(sheet.scrimWidget())
+		QTest.mouseClick(below, Qt.MouseButton.LeftButton)
+		# Tab cycles inside the sheet
+		first.setFocus()
+		seen = set()
+		for _ in range(8):
+			QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+			seen.add(QApplication.focusWidget())
+		assert below not in seen and first in seen and second in seen
+		# rubber band: dragging past the top moves less than the finger
+		QTest.mousePress(sheet, Qt.MouseButton.LeftButton, pos=QPoint(300, 8))
+		QTest.mouseMove(sheet, QPoint(300, 8 - 20))
+		QTest.mouseMove(sheet, QPoint(300, 8 - 400))
+		assert physics.value > physics.rests[-1] - 400 and physics.value < physics.rests[-1]
+		QTest.mouseRelease(sheet, Qt.MouseButton.LeftButton, pos=QPoint(300, 8 - 400))
+		_settle(sheet, 'advanceSheet', 120)
+		assert physics.value == pytest.approx(physics.rests[physics.active], abs=1.0)
+		# content scroll wins: a downward drag in a scrolled area does not move the sheet, at the top it does
+		area.verticalScrollBar().setValue(50)
+		viewport = area.viewport()
+		start = physics.value
+		QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=QPoint(40, 30))
+		QTest.mouseMove(viewport, QPoint(40, 90))
+		QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=QPoint(40, 90))
+		assert physics.value == pytest.approx(start, abs=1.0)
+		area.verticalScrollBar().setValue(0)
+		QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=QPoint(40, 30))
+		QTest.mouseMove(viewport, QPoint(40, 60))
+		QTest.mouseMove(viewport, QPoint(40, 120))
+		assert physics.value > start
+		QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=QPoint(40, 120))
+	finally:
+		sheet.close()
+		_settle(sheet, 'advanceSheet', 160)
+		parent.close()
+
+
+def test_popover_focus_trap_escape_outside_click_and_dialog_focus(app):
+	parent = Backdrop()
+	parent.resize(500, 400)
+	opener = GlassPushButton('Open', parent)
+	opener.setGeometry(10, 10, 90, 36)
+	outside = GlassPushButton('Elsewhere', parent)
+	outside.setGeometry(10, 300, 90, 36)
+	popover = GlassPopover(parent)
+	popover.setGeometry(150, 60, 260, 150)
+	lay = QVBoxLayout(popover)
+	cancel = GlassPushButton('Cancel', popover)
+	ok = GlassPushButton('OK', popover)
+	ok.setDefault(True)
+	lay.addWidget(cancel)
+	lay.addWidget(ok)
+	parent.show()
+	_pump(app)
+	try:
+		opener.setFocus()
+		popover.showAnimated()
+		_pump(app)
+		assert QApplication.focusWidget() is ok
+		seen = []
+		for _ in range(5):
+			QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+			seen.append(QApplication.focusWidget())
+		assert opener not in seen and outside not in seen and cancel in seen
+		QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+		assert QApplication.focusWidget() in (cancel, ok)
+		# clicking inside keeps it; outside closes it and focus goes back
+		QTest.mouseClick(cancel, Qt.MouseButton.LeftButton)
+		assert popover.isVisible()
+		_settle(popover, 'advancePopover', 60)
+		QTest.mouseClick(outside, Qt.MouseButton.LeftButton)
+		_settle(popover, 'advancePopover', 60)
+		assert not popover.isVisible()
+		# Escape closes; a non-dismissible popover stays
+		popover.setDismissible(False)
+		popover.showAnimated()
+		_settle(popover, 'advancePopover', 60)
+		QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
+		_settle(popover, 'advancePopover', 60)
+		assert popover.isVisible()
+		popover.setDismissible(True)
+		QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Escape)
+		_settle(popover, 'advancePopover', 60)
+		assert not popover.isVisible()
+		# a plain show() stays a static card: no trap, no outside-click close
+		popover.show()
+		QTest.mouseClick(outside, Qt.MouseButton.LeftButton)
+		assert popover.isVisible() and not popover.isPresented()
+		popover.hide()
+		# reduced motion: no effect left behind
+		motion.set_reduced_motion(True)
+		popover.showAnimated()
+		assert popover.graphicsEffect() is None
+		popover.hideAnimated()
+		assert not popover.isVisible()
+	finally:
+		motion.set_reduced_motion(False)
+		parent.close()
+
+
+def test_dialog_default_focus_crisp_at_rest_and_modal_outside(app):
+	parent = Backdrop()
+	parent.resize(500, 400)
+	other = GlassPushButton('Other', parent)
+	other.setGeometry(10, 340, 90, 36)
+	parent.show()
+	_pump(app)
+	dialog = GlassDialog(parent, 'Sure?')
+	lay = QVBoxLayout(dialog)
+	cancel = GlassPushButton('Cancel', dialog)
+	ok = GlassPushButton('OK', dialog)
+	ok.setDefault(True)
+	lay.addWidget(cancel)
+	lay.addWidget(ok)
+	try:
+		dialog.show()
+		_pump(app)
+		assert dialog.focusWidget() is ok
+		assert dialog.graphicsEffect() is not None
+		dialog.advanceDialog(16.0)
+		_settle(dialog, 'advanceDialog', 90)
+		# at rest there is no effect re-rendering the text through a pixmap
+		assert dialog.graphicsEffect() is None and dialog.windowOpacity() == 1.0
+		assert dialog.scrimWidget().opacity() == pytest.approx(1.0, abs=1e-3)
+		scrim_order = parent.children()
+		assert scrim_order.index(dialog.scrimWidget()) > scrim_order.index(other)
+		dialog.hide()
+		# a modal dialog does not close on a click outside it
+		dialog.setModal(True)
+		dialog.show()
+		_pump(app)
+		_settle(dialog, 'advanceDialog', 90)
+		dialog._outside_dismiss()
+		assert dialog.isVisible()
+	finally:
+		dialog.setModal(False)
+		dialog.hide()
+		parent.close()
+
+
+def test_accessible_names_hit_targets_and_focus_rings(app):
+	parent = Backdrop()
+	parent.resize(500, 300)
+	lay = QHBoxLayout(parent)
+	widgets = {
+		'switch': GlassSwitch(parent), 'spinner': GlassSpinner(parent, 20), 'stepper': GlassStepper(3, 0, 9, 1, parent),
+		'swatch': GlassColorSwatch('#ff0000', parent, 16), 'slider': GlassSlider(Qt.Orientation.Horizontal, parent),
+		'icon': GlassToolButton(parent), 'seg': GlassSegmentedControl(['A', 'B'], parent=parent),
+	}
+	widgets['icon'].setIcon(parent.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+	widgets['icon'].setToolTip('Play')
+	for w in widgets.values():
+		lay.addWidget(w)
+	parent.show()
+	_pump(app)
+	try:
+		for name, w in widgets.items():
+			assert w.accessibleName(), name
+		assert widgets['icon'].accessibleName() == 'Play'
+		assert widgets['swatch'].width() >= 24 and widgets['swatch'].height() >= 24
+		assert 'Value 3' in widgets['stepper'].accessibleDescription()
+		widgets['stepper'].setValue(4)
+		assert 'Value 4' in widgets['stepper'].accessibleDescription()
+		small = GlassToolButton(parent)
+		small.setIcon(parent.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+		small.setSize(18)
+		assert small.height() >= 24
+		# every focusable control draws something different when it has keyboard focus
+		row = GlassListRow(parent)
+		row.setGeometry(0, 0, 160, 34)
+		row.show()
+		other = QLineEdit(parent)
+		other.setGeometry(0, 200, 100, 30)
+		other.show()
+		parent.show()
+		other.setFocus()
+		_pump(app)
+		before = row.grab().toImage()
+		row.setFocus(Qt.FocusReason.TabFocusReason)
+		_pump(app)
+		assert row.grab().toImage() != before
+	finally:
 		parent.close()

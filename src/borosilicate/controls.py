@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGraphicsEffect,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScrollArea, QScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGraphicsEffect,
 							   QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
 							   QVBoxLayout, QWidget)
@@ -146,6 +146,57 @@ def _set_overlay_effect(widget: QWidget, attr: str, scale: float, opacity: float
 	effect.setValues(scale, opacity)
 
 
+def _focusableInside(root: QWidget) -> list:
+	"""Visible, enabled descendants of `root` that Tab reaches, in the application's focus-chain order."""
+	found = []
+	start = root.nextInFocusChain()
+	widget = start
+	guard = 0
+	while widget is not None and guard < 4096:
+		guard += 1
+		if widget is not root and root.isAncestorOf(widget) and widget.isVisibleTo(root) and widget.isEnabled() \
+				and bool(widget.focusPolicy() & Qt.FocusPolicy.TabFocus):
+			found.append(widget)
+		widget = widget.nextInFocusChain()
+		if widget is start or widget is None:
+			break
+	return found
+
+
+def _initialFocus(root: QWidget):
+	"""Give the default button (else the first focusable control) of an overlay the keyboard focus."""
+	inside = QApplication.focusWidget()
+	if inside is not None and (inside is root or root.isAncestorOf(inside)):
+		return inside
+	chain = _focusableInside(root)
+	target = None
+	for widget in chain:
+		if isinstance(widget, QPushButton) and widget.isDefault():
+			target = widget
+			break
+	if target is None:
+		target = chain[0] if chain else None
+	if target is not None:
+		target.setFocus(Qt.FocusReason.TabFocusReason)
+	return target
+
+
+def _trapFocus(root: QWidget, forward: bool) -> bool:
+	"""Move focus to the next/previous control inside `root`, wrapping at the ends; False when it has none."""
+	chain = _focusableInside(root)
+	if root.focusPolicy() & Qt.FocusPolicy.TabFocus:
+		chain.insert(0, root)
+	if not chain:
+		return False
+	current = QApplication.focusWidget()
+	try:
+		index = chain.index(current)
+	except ValueError:
+		index = -1 if forward else 0
+	chain[(index + (1 if forward else -1)) % len(chain)].setFocus(Qt.FocusReason.TabFocusReason if forward else Qt.FocusReason.BacktabFocusReason)
+	return True
+
+
 def _set_font_px(widget: QWidget, pixels: float):
 	font = QFont(widget.font())
 	font.setPixelSize(max(1, int(round(float(pixels)))))
@@ -155,7 +206,7 @@ def _set_font_px(widget: QWidget, pixels: float):
 def _apply_control_size(widget: QWidget, size) -> tuple[float, float, float]:
 	height, padding, font = motion.sizeTokens(size)
 	_set_font_px(widget, font)
-	widget.setFixedHeight(int(round(height)))
+	widget.setFixedHeight(max(MIN_HIT_TARGET, int(round(height))))
 	widget.setProperty('controlSize', size if isinstance(size, str) else str(height))
 	return height, padding, font
 
@@ -223,8 +274,63 @@ def _closeIcon(widget: QWidget) -> QIcon:
 	return QIcon(pixmap)
 
 
+#: Accessible names for controls that have no text of their own; set on first show when the app named none.
+_ACCESSIBLE_DEFAULTS = {'GlassSwitch': 'Switch', 'GlassSpinner': 'Loading', 'GlassStepper': 'Stepper', 'GlassSlider': 'Slider',
+						'GlassColorSwatch': 'Colour', 'GlassSegmentedControl': 'Segments', 'GlassTabBar': 'Tabs',
+						'GlassProgressBar': 'Progress', 'GlassSearchField': 'Search', 'GlassLineEdit': 'Text field',
+						'GlassComboBox': 'Choice'}
+#: A pointer target is never smaller than this on either side.
+MIN_HIT_TARGET = 24
+
+
+def _ensureAccessibleName(widget: QWidget) -> None:
+	"""Name an unlabeled control: icon-only buttons take their tool tip, others a role word."""
+	if widget.accessibleName():
+		return
+	if isinstance(widget, QAbstractButton):
+		if widget.text().replace('&', '').strip():
+			return
+		tip = widget.toolTip().strip()
+		if tip:
+			widget.setAccessibleName(tip)
+			return
+	elif isinstance(widget, QLineEdit) and widget.placeholderText():
+		widget.setAccessibleName(widget.placeholderText())
+		return
+	name = _ACCESSIBLE_DEFAULTS.get(type(widget).__name__)
+	if name is None:
+		for klass in type(widget).__mro__:
+			name = _ACCESSIBLE_DEFAULTS.get(klass.__name__)
+			if name is not None:
+				break
+	if name is None and isinstance(widget, QAbstractButton):
+		name = 'Button'
+	if name:
+		widget.setAccessibleName(name)
+
+
+def _ensureHitTarget(widget: QWidget) -> None:
+	"""Raise a fixed-size interactive control that is under 24 px a side to 24 px."""
+	if widget.focusPolicy() == Qt.FocusPolicy.NoFocus or not isinstance(widget, (QAbstractButton, QSlider, QComboBox, QLineEdit)) \
+			and type(widget).__name__ not in ('GlassStepper', 'GlassSegmentedControl', 'GlassTabBar', 'GlassListRow'):
+		return
+	if widget.minimumWidth() < MIN_HIT_TARGET:
+		widget.setMinimumWidth(MIN_HIT_TARGET)
+	if widget.minimumHeight() < MIN_HIT_TARGET:
+		widget.setMinimumHeight(MIN_HIT_TARGET)
+	if widget.maximumWidth() < MIN_HIT_TARGET:
+		widget.setMaximumWidth(MIN_HIT_TARGET)
+	if widget.maximumHeight() < MIN_HIT_TARGET:
+		widget.setMaximumHeight(MIN_HIT_TARGET)
+
+
 class _GlassMixin:
 	_keyboardFocus = None
+
+	def showEvent(self, event):
+		_ensureAccessibleName(self)
+		_ensureHitTarget(self)
+		super().showEvent(event)
 
 	def configureGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None):
 		_configure(self, glass, radius, squircle)
@@ -284,7 +390,7 @@ class _PressMixin:
 		if p is None:
 			return False
 		box = self.rect()
-		ok = p.down(x, y, box.width(), box.height(), touch=touch, stretches=True, enabled=self.isEnabled(),
+		ok = p.down(x, y, box.width(), box.height(), touch=touch, stretches=True, enabled=self.isEnabled() and not getattr(self, '_loading', False),
 					pointer_id=1, left=0.0, top=0.0)
 		if ok:
 			self._pressClock.start()
@@ -398,6 +504,9 @@ class _ButtonMixin(_PressGlassMixin):
 		self._tint = QColor(tint) if tint is not None else None
 		self._loading = bool(loading)
 		self._spinnerPhase = 0
+		self._loadSpring = motion.Spring(1.0 if self._loading else 0.0, stiffness=420.0, damping=34.0)
+		self._loadClock = _MotionClock(self, self._loadStep)
+		self._morphBase = None
 		self._spinnerTimer = QTimer(self)
 		self._spinnerTimer.setInterval(40)
 		self._spinnerTimer.timeout.connect(self._spin)
@@ -412,6 +521,7 @@ class _ButtonMixin(_PressGlassMixin):
 		self.setFont(font)
 		if self._loading:
 			self._startLoading()
+			self._announceLoading()
 		self._syncButtonColors()
 
 	def _syncButtonColors(self):
@@ -421,10 +531,13 @@ class _ButtonMixin(_PressGlassMixin):
 			color = QColor(255, 255, 255)
 		elif self._destructive:
 			color = _role('red', dark)
-		elif self._loading:
-			color = _role('secondaryLabel', dark)
 		else:
 			color = _role('label', dark)
+		progress = self.loadingProgress()
+		if progress > 0.0:
+			# loading dims the label towards the secondary colour (a prominent button towards 70% white)
+			dim = _withAlpha(color, 0.7) if self._variant == 'filled' else _role('secondaryLabel', dark)
+			color = QColor(*(int(round(color.getRgb()[i] + (dim.getRgb()[i] - color.getRgb()[i]) * min(1.0, progress))) for i in range(4)))
 		palette = QPalette(self.palette())
 		for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
 			for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
@@ -479,19 +592,93 @@ class _ButtonMixin(_PressGlassMixin):
 		self.setProperty('loading', loading)
 		if loading:
 			self._startLoading()
-		else:
-			self._spinnerTimer.stop()
+			if self._pressPhysics is not None and self._pressPhysics.pressed:
+				self._pressUp()
+		self._loadSpring.set(1.0 if loading else 0.0)
+		if self._loadSpring.settled:
+			self._loadStep(0.0)
+		self._loadClock.start()
+		self._announceLoading()
 		self._syncButtonColors()
 		self.update()
 		return self
 
 	def loadingProgress(self) -> float:
-		"""How far the loading spinner has slid in (0..1); kept for width/icon morph contracts."""
-		return 1.0 if self._loading else 0.0
+		"""How far the loading spinner has slid in (0..1), a spring that settles after `setLoading`."""
+		spring = getattr(self, '_loadSpring', None)
+		return float(spring.value) if spring is not None else (1.0 if self._loading else 0.0)
+
+	def advanceLoading(self, milliseconds: float):
+		"""Deterministically advance the loading morph by `milliseconds` (test helper; the timer does this live)."""
+		self._loadClock.stop()
+		self._loadClock.advance(milliseconds)
+
+	def _loadStep(self, dt: float) -> bool:
+		self._loadSpring.advance(dt)
+		self._syncButtonColors()
+		self._applyMorphWidth()
+		self.updateGeometry()
+		self.update()
+		if self._loadSpring.settled:
+			if not self._loading:
+				self._spinnerTimer.stop()
+				self._morphBase = None
+			return False
+		return True
 
 	def _startLoading(self):
 		self._spinnerTimer.start()
 		self.setProperty('loading', True)
+
+	def _announceLoading(self):
+		"""Loading is a state a screen reader hears: the accessible description says so and the event is posted."""
+		base = self.property('_baseAccessibleDescription')
+		if base is None:
+			base = self.accessibleDescription()
+			self.setProperty('_baseAccessibleDescription', base)
+		self.setAccessibleDescription(f'{base} (loading)'.strip() if self._loading else base)
+		try:
+			from PySide6.QtGui import QAccessible, QAccessibleEvent
+			if QAccessible.isActive():
+				QAccessible.updateAccessibility(QAccessibleEvent(self, QAccessible.Event.DescriptionChanged))
+		except Exception:  # noqa: BLE001
+			pass
+
+	def _spinnerDiameter(self) -> float:
+		return 2.0 * max(5.0, min(8.0, self.height() * 0.22))
+
+	def _hasLabel(self) -> bool:
+		return bool(self.text()) if hasattr(self, 'text') else False
+
+	def _loadingExtra(self) -> float:
+		"""Width the spinner and its gap add to a labelled button, in px, following the spring."""
+		if not self._hasLabel():
+			return 0.0
+		height, _pad, _ = motion.sizeTokens(self._sizeSpec)
+		side = max(10.0, min(16.0, (self.height() if self.height() > 0 else height) * 0.44))
+		return max(0.0, self.loadingProgress()) * (side + 6.0)
+
+	def _applyMorphWidth(self):
+		"""A button laid out by hand (no layout) grows its own width when the spinner needs room, and gives it back."""
+		parent = self.parentWidget()
+		if parent is None or parent.layout() is not None or self.minimumWidth() == self.maximumWidth() or not self._hasLabel():
+			return
+		if self._morphBase is None:
+			self._morphBase = self.width()
+		extra = self._loadingExtra()
+		need = self.fontMetrics().horizontalAdvance(self.text()) + extra + 2 * motion.sizeTokens(self._sizeSpec)[1]
+		width = int(round(max(self._morphBase, min(self._morphBase + extra, need))))
+		if width != self.width():
+			self.resize(width, self.height())
+
+	def _labelShift(self) -> tuple[float, float]:
+		"""(horizontal shift, opacity) of the label while the spinner slides in; icon-only buttons fade the icon out instead."""
+		progress = max(0.0, self.loadingProgress())
+		if progress <= 0.0:
+			return 0.0, 1.0
+		if not self._hasLabel():
+			return 0.0, max(0.0, 1.0 - progress * 1.4)
+		return self._loadingExtra() / 2.0, 1.0
 
 	def _spin(self):
 		self._spinnerPhase = (self._spinnerPhase + 30) % 360
@@ -503,7 +690,7 @@ class _ButtonMixin(_PressGlassMixin):
 		height, pad, _ = motion.sizeTokens(self._sizeSpec)
 		if text:
 			width = self.fontMetrics().horizontalAdvance(text) + int(round(pad * 2))
-			return QSize(max(hint.width(), width), int(round(height)) if self._sizeSpec is not None else hint.height())
+			return QSize(max(hint.width(), width) + int(round(self._loadingExtra())), int(round(height)) if self._sizeSpec is not None else hint.height())
 		icon = self.icon() if hasattr(self, 'icon') else None
 		if icon is not None and not icon.isNull():
 			side = int(round(height)) if self._sizeSpec is not None else max(hint.height(), int(round(height)))
@@ -521,18 +708,26 @@ class _ButtonMixin(_PressGlassMixin):
 		return self
 
 	def _loadingPos(self) -> QPointF:
-		text = self.text() if hasattr(self, 'text') else ''
-		if text:
-			return QPointF(16.0, self.height() / 2.0)
+		"""Spinner centre: leading the label (label plus spinner centred as a group), or the icon-only centre."""
+		progress = max(0.0, self.loadingProgress())
+		if self._hasLabel():
+			side = self._spinnerDiameter()
+			label = float(self.fontMetrics().horizontalAdvance(self.text()))
+			if hasattr(self, 'icon') and not self.icon().isNull():
+				label += self.iconSize().width() + 4
+			group = label + progress * (side + 6.0)
+			return QPointF((self.width() - group) / 2.0 + side / 2.0, self.height() / 2.0)
 		return QPointF(self.width() / 2.0, self.height() / 2.0)
 
 	def paintEvent(self, event):
 		super().paintEvent(event)
-		if self._loading:
+		progress = max(0.0, self.loadingProgress())
+		if progress > 0.0:
 			painter = QPainter(self)
 			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setOpacity(min(1.0, progress * 1.2))
 			cx, cy = self._loadingPos().x(), self._loadingPos().y()
-			r = max(5.0, min(8.0, self.height() * 0.22))
+			r = max(5.0, min(8.0, self.height() * 0.22)) * (0.55 + 0.45 * min(1.0, progress))
 			pen = QPen(_role('secondaryLabel', _isDark(self)) if self._variant != 'filled' else QColor(255, 255, 255, 220), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
 			painter.setPen(pen)
@@ -1141,7 +1336,14 @@ class GlassListWidget(_GlassMixin, QListWidget):
 # --- custom widgets ----------------------------------------------------------------------------------------------
 
 class GlassPopover(_GlassMixin, QFrame):
-	"""An in-window glass panel usable as a popover or small modal card."""
+	"""An in-window glass panel usable as a popover or small modal card.
+
+	Shown with `showAnimated()` it is presented: focus moves to its default button (else its first control) and Tab
+	cycles inside it, Escape and a click outside close it (unless `setDismissible(False)`), and focus returns to where
+	it was. A plain `show()` leaves it a static card with none of that.
+	"""
+
+	dismissed = Signal()
 
 	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=20, squircle=None):
 		super().__init__(parent)
@@ -1151,7 +1353,21 @@ class GlassPopover(_GlassMixin, QFrame):
 		self._popoverBase = None
 		self._popoverAnimating = False
 		self._scaleEffect = None
+		self._dismissible = True
+		self._presented = False
+		self._outsideFilter = False
+		self._returnFocus = None
 		self.configureGlass(glass, radius, squircle)
+
+	def isDismissible(self) -> bool:
+		return self._dismissible
+
+	def setDismissible(self, dismissible: bool):
+		self._dismissible = bool(dismissible)
+		return self
+
+	def isPresented(self) -> bool:
+		return self._presented
 
 	def popoverProgress(self) -> float:
 		return self._popoverMotion.value
@@ -1174,11 +1390,38 @@ class GlassPopover(_GlassMixin, QFrame):
 			return False
 		return True
 
+	def _present(self):
+		self._presented = True
+		self._returnFocus = QApplication.focusWidget()
+		self.raise_()
+		_initialFocus(self)
+		app = QApplication.instance()
+		if app is not None and not self._outsideFilter:
+			app.installEventFilter(self)
+			self._outsideFilter = True
+
+	def _unpresent(self):
+		was = self._presented
+		self._presented = False
+		if self._outsideFilter:
+			app = QApplication.instance()
+			if app is not None:
+				app.removeEventFilter(self)
+			self._outsideFilter = False
+		target, self._returnFocus = self._returnFocus, None
+		if was and target is not None and not self.isAncestorOf(target):
+			try:
+				if target.isVisible():
+					target.setFocus(Qt.FocusReason.OtherFocusReason)
+			except RuntimeError:
+				pass
+
 	def showAnimated(self):
 		"""Show with the dialog swell (scale 0.92 to 1 and fade); plain `show()` stays immediate."""
 		self._popoverBase = self.geometry()
 		self._popoverMotion = motion.DialogMotion()
 		self.show()
+		self._present()
 		if motion.prefers_reduced_motion():
 			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			return self
@@ -1189,6 +1432,7 @@ class GlassPopover(_GlassMixin, QFrame):
 		return self
 
 	def hideAnimated(self):
+		self._unpresent()
 		if not self.isVisible() or motion.prefers_reduced_motion():
 			_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 			self.hide()
@@ -1200,13 +1444,44 @@ class GlassPopover(_GlassMixin, QFrame):
 		self._popoverClock.start()
 		return self
 
+	def dismiss(self):
+		"""Close for the user (Escape, a click outside): refused when not dismissible."""
+		if not self._dismissible or not self.isVisible():
+			return False
+		self.hideAnimated()
+		self.dismissed.emit()
+		return True
+
 	def advancePopover(self, milliseconds: float):
 		self._popoverClock.stop()
 		self._popoverClock.advance(milliseconds)
 
+	def focusNextPrevChild(self, next):
+		if self._presented and _trapFocus(self, bool(next)):
+			return True
+		return super().focusNextPrevChild(next)
+
+	def keyPressEvent(self, event):
+		if self._presented and event.key() == Qt.Key.Key_Escape:
+			event.accept()
+			self.dismiss()
+			return
+		super().keyPressEvent(event)
+
+	def eventFilter(self, watched, event):
+		if self._outsideFilter and self._presented and event.type() == QEvent.Type.MouseButtonPress and self.isVisible():
+			if isinstance(watched, QWidget):
+				node = watched
+				while node is not None and node is not self:
+					node = node.parentWidget()
+				if node is None:
+					self.dismiss()
+		return super().eventFilter(watched, event)
+
 	def hideEvent(self, event):
 		self._popoverClock.stop()
 		self._popoverAnimating = False
+		self._unpresent()
 		_set_overlay_effect(self, '_scaleEffect', 1.0, 1.0)
 		super().hideEvent(event)
 
@@ -1302,7 +1577,7 @@ class GlassDialog(_GlassMixin, QDialog):
 		if widget is not None:
 			widget.setOpacity(opacity)
 			widget.show()
-			widget.lower()
+			widget.raise_()
 
 	def _dialogStep(self, dt: float) -> bool:
 		value = self._dialogMotion.step(dt)
@@ -1375,13 +1650,14 @@ class GlassDialog(_GlassMixin, QDialog):
 			scrim.setGeometry(parent.rect())
 			scrim.dismissRequested.connect(self._outside_dismiss)
 			scrim.show()
-			scrim.lower()
+			scrim.raise_()
 			self._scrimWidget = scrim
 			self._set_scrim(self._dialogMotion.scrim_opacity)
 		app = QApplication.instance()
 		if app is not None and not self._outsideFilter:
 			app.installEventFilter(self)
 			self._outsideFilter = True
+		_initialFocus(self)
 
 	def hideEvent(self, event):
 		self._dialogClock.stop()
@@ -1393,12 +1669,13 @@ class GlassDialog(_GlassMixin, QDialog):
 		super().hideEvent(event)
 
 	def _outside_dismiss(self):
-		if self._dismissible and self.isVisible() and not self._closing:
+		# a modal dialog (exec / setModal) waits for an answer; only a non-modal one closes on a click outside
+		if self._dismissible and self.isVisible() and not self._closing and not self.isModal():
 			self.reject()
 
 	def eventFilter(self, watched, event):
 		if self._outsideFilter and event.type() == QEvent.Type.MouseButtonPress and self.isVisible() and not self._closing:
-			if self._dismissible:
+			if self._dismissible and not self.isModal():
 				target = watched
 				if isinstance(target, QWidget):
 					inside = target is self or self.isAncestorOf(target)
@@ -1492,6 +1769,11 @@ class GlassListRow(_PressGlassMixin, QFrame):
 			rect = QRectF(self.rect())
 			radius = min(float(self.property('glassRadius') or 8.0), 9.0)
 			painter.drawRoundedRect(rect, radius, radius)
+			painter.end()
+		if self._keyboardFocus and self.isEnabled():
+			painter = QPainter(self)
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			focusHalo(painter, self, QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), min(float(self.property('glassRadius') or 8.0), 9.0))
 			painter.end()
 
 	def enterEvent(self, event):
@@ -1995,6 +2277,7 @@ class GlassStepper(_GlassMixin, QWidget):
 		self._pressNow = 0.0
 		self._pressClock = _MotionClock(self, self._pressStep)
 		self._dragDirection = 0
+		self.setAccessibleDescription(f'Value {int(self._value) if float(self._value).is_integer() else self._value}')
 		self.configureGlass(glass, radius, squircle)
 
 	def _pressStep(self, dt: float) -> bool:
@@ -2020,6 +2303,7 @@ class GlassStepper(_GlassMixin, QWidget):
 		value = max(self._min, min(self._max, float(value)))
 		if value != self._value:
 			self._value = value
+			self.setAccessibleDescription(f'Value {int(value) if float(value).is_integer() else value}')
 			self.valueChanged.emit(int(value) if float(value).is_integer() else value)
 			self.update()
 
@@ -2188,6 +2472,7 @@ class GlassSpinner(_GlassMixin, QWidget):
 		super().__init__(parent)
 		size = int(size)
 		self.setFixedSize(size, size)
+		self.setAccessibleName('Loading')
 		self._angle = 0
 		self._timer = QTimer(self)
 		self._timer.setInterval(90)
@@ -2349,6 +2634,8 @@ class GlassNotification(_GlassMixin, QFrame):
 		self.closeButton.setIcon(_closeIcon(self))
 		self.closeButton.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 		self.closeButton.setFixedSize(24, 24)
+		self.closeButton.setToolTip('Dismiss')
+		self.closeButton.setAccessibleName('Dismiss')
 		self.closeButton.setProperty('glassRadius', 12)
 		self.closeButton.clicked.connect(self.dismiss)
 		layout.addWidget(self.closeButton, 0, Qt.AlignmentFlag.AlignTop)
@@ -2396,6 +2683,7 @@ class GlassMediaControls(_GlassMixin, QWidget):
 		button.setIcon(self.style().standardIcon(pixmap))
 		button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 		button.setToolTip(tooltip)
+		button.setAccessibleName(tooltip)
 		button.setFixedSize(38, 34)
 		button.setProperty('glassRadius', 17)
 		return button
@@ -2404,6 +2692,7 @@ class GlassMediaControls(_GlassMixin, QWidget):
 		icon = QStyle.StandardPixmap.SP_MediaPause if playing else QStyle.StandardPixmap.SP_MediaPlay
 		self.playButton.setIcon(self.style().standardIcon(icon))
 		self.playButton.setToolTip('Pause' if playing else 'Play')
+		self.playButton.setAccessibleName('Pause' if playing else 'Play')
 		self.playToggled.emit(playing)
 
 	def sizeHint(self) -> QSize:
@@ -2648,8 +2937,13 @@ class GlassSheet(_GlassMixin, QFrame):
 		self._sheetOpen = False
 		self._sheetClosing = False
 		self._scrimWidget = None
+		self._returnFocus = None
+		self._watched = []
+		self._contentPress = False
 		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.configureGlass(glass, radius, squircle)
+		if parent is not None:
+			parent.installEventFilter(self)
 
 	def snapPoints(self):
 		return list(self._snapSpecs)
@@ -2657,8 +2951,7 @@ class GlassSheet(_GlassMixin, QFrame):
 	def setSnapPoints(self, points):
 		self._snapSpecs = list(points or [0.5])
 		if self._sheetPhysics is not None and self.parentWidget() is not None:
-			self._updateLayout()
-			self._applySheet()
+			self._reflow()
 		return self
 
 	def activeIndex(self) -> int:
@@ -2728,9 +3021,30 @@ class GlassSheet(_GlassMixin, QFrame):
 		if active is None and self._activeRequest is not None:
 			heights_px = [self._heightOf(point) for point in self._snapSpecs]
 			active = min(range(len(heights_px)), key=lambda i: abs(heights_px[i] - self._heightOf(self._activeRequest)))
-		self._sheetPhysics = motion.SheetPhysics(heights, container.height(), panel_h, panel_top, active=active,
-												 dismissible=self._dismissible, fade_from_index=self._fadeFromIndex)
+		if self._sheetPhysics is not None and len(self._sheetPhysics.rests) == len(heights):
+			self._sheetPhysics.update_layout(heights, container.height(), panel_h, panel_top)
+		else:
+			self._sheetPhysics = motion.SheetPhysics(heights, container.height(), panel_h, panel_top, active=active,
+													 dismissible=self._dismissible, fade_from_index=self._fadeFromIndex)
 		return heights
+
+	def _reflow(self):
+		"""Lay the sheet out again for the parent's current size, keeping the active snap point and any drag."""
+		parent = self.parentWidget()
+		physics = self._sheetPhysics
+		if parent is None or physics is None:
+			return
+		self._updateLayout()
+		if self._scrimWidget is not None:
+			self._scrimWidget.setGeometry(parent.rect())
+		if self._sheetOpen and physics.drag is None and not self._sheetClosing:
+			physics.spring.set(physics.rests[physics.active], instant=not self._animated)
+			if self._animated:
+				self._sheetClock.start()
+		elif self._sheetClosing:
+			physics.spring.set(physics.closed)
+			self._sheetClock.start()
+		self._applySheet()
 
 	def _ensureScrim(self):
 		parent = self.parentWidget()
@@ -2741,10 +3055,11 @@ class GlassSheet(_GlassMixin, QFrame):
 			scrim.setGeometry(parent.rect())
 			scrim.dismissRequested.connect(self._scrimDismiss)
 			scrim.show()
-			scrim.lower()
 			self._scrimWidget = scrim
 		else:
 			self._scrimWidget.setGeometry(parent.rect())
+		self._scrimWidget.raise_()
+		self.raise_()
 
 	def _scrimDismiss(self):
 		if self._dismissible and self._sheetOpen:
@@ -2785,6 +3100,9 @@ class GlassSheet(_GlassMixin, QFrame):
 		else:
 			if self._sheetPhysics is None:
 				self._updateLayout()
+		if not self.isVisible():
+			self._sheetPhysics.spring.set(self._sheetPhysics.closed, instant=True)
+			self._returnFocus = QApplication.focusWidget()
 		self._sheetOpen = True
 		self._sheetClosing = False
 		self._sheetPhysics.open(instant=not self._animated)
@@ -2793,9 +3111,76 @@ class GlassSheet(_GlassMixin, QFrame):
 		self._applySheet()
 		self.show()
 		self.raise_()
+		self.watchScrollAreas()
 		self.setFocus(Qt.FocusReason.OtherFocusReason)
 		self.openChanged.emit(True)
 		return self
+
+	def focusNextPrevChild(self, next):
+		# a modal sheet keeps Tab inside itself (the window behind is not reachable)
+		if self._sheetOpen and _trapFocus(self, bool(next)):
+			return True
+		return super().focusNextPrevChild(next)
+
+	def watchScrollAreas(self):
+		"""Let a scroll area inside hand a downward drag to the sheet while it sits at its top (content scroll wins otherwise)."""
+		for area in self.findChildren(QAbstractScrollArea):
+			if isinstance(area, (QScrollArea, QAbstractItemView)) and area.viewport() not in self._watched:
+				area.viewport().installEventFilter(self)
+				self._watched.append(area.viewport())
+		return self
+
+	def _sheetY(self, watched, event) -> tuple[float, float]:
+		offset = watched.mapTo(self, QPoint(0, 0))
+		return event.position().x() + offset.x(), event.position().y() + offset.y()
+
+	def eventFilter(self, watched, event):
+		kind = event.type()
+		if watched is self.parentWidget():
+			if kind in (QEvent.Type.Resize, QEvent.Type.Show):
+				self._reflow()
+			return False
+		physics = self._sheetPhysics
+		if physics is None or not self._sheetOpen or watched not in self._watched:
+			return super().eventFilter(watched, event)
+		area = watched.parentWidget()
+		if kind == QEvent.Type.Wheel:
+			physics.scrolled_at = self._sheetNow
+		elif kind == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton and not physics.leaving:
+			x, y = self._sheetY(watched, event)
+			bar = area.verticalScrollBar()
+			physics.down(x, y, time_ms=self._sheetNow, scrolls=[bar.value() - bar.minimum()])
+			self._contentPress = True
+		elif kind == QEvent.Type.MouseMove and physics.drag is not None:
+			x, y = self._sheetY(watched, event)
+			if physics.move(y, time_ms=self._sheetNow) is not None:
+				self._sheetClock.start()
+				self._applySheet()
+			if physics.drag is not None and physics.drag['held']:
+				return True
+		elif kind == QEvent.Type.MouseButtonRelease and physics.drag is not None:
+			self._contentPress = False
+			held = physics.drag['held']
+			self._endDrag()
+			return bool(held)
+		return super().eventFilter(watched, event)
+
+	def _endDrag(self):
+		physics = self._sheetPhysics
+		self.setCursor(Qt.CursorShape.ArrowCursor)
+		result = physics.up(self._sheetNow)
+		if result.get('closed'):
+			self._sheetOpen = False
+			self._sheetClosing = True
+			if not self._animated:
+				self._finishClose()
+			else:
+				self._sheetClock.start()
+			self.openChanged.emit(False)
+		else:
+			if result.get('changed'):
+				self.snapChanged.emit(self.activeSnapPoint())
+			self._sheetClock.start()
 
 	def close(self):
 		if not self._dismissible:
@@ -2822,6 +3207,13 @@ class GlassSheet(_GlassMixin, QFrame):
 		self.hide()
 		if self._scrimWidget is not None:
 			self._scrimWidget.hide()
+		target, self._returnFocus = self._returnFocus, None
+		if target is not None:
+			try:
+				if target.isVisible():
+					target.setFocus(Qt.FocusReason.OtherFocusReason)
+			except RuntimeError:
+				pass
 		self.openChanged.emit(False)
 
 	def advanceSheet(self, milliseconds: float):
@@ -2829,6 +3221,11 @@ class GlassSheet(_GlassMixin, QFrame):
 		self._sheetClock.advance(milliseconds)
 
 	def mousePressEvent(self, event):
+		if self._contentPress:
+			# the press came up from a scroll area that already decided whether the sheet may follow it
+			self._contentPress = False
+			event.ignore()
+			return
 		if event.button() == Qt.MouseButton.LeftButton and self._sheetPhysics is not None:
 			if not self._sheetPhysics.leaving:
 				self._sheetPhysics.down(event.position().x(), event.position().y(), time_ms=self._sheetNow)
@@ -2852,20 +3249,7 @@ class GlassSheet(_GlassMixin, QFrame):
 		physics = self._sheetPhysics
 		if physics is not None and physics.drag is not None:
 			if event.button() == Qt.MouseButton.LeftButton:
-				self.setCursor(Qt.CursorShape.ArrowCursor)
-				result = physics.up(self._sheetNow)
-				if result.get('closed'):
-					self._sheetOpen = False
-					self._sheetClosing = True
-					if not self._animated:
-						self._finishClose()
-					else:
-						self._sheetClock.start()
-					self.openChanged.emit(False)
-				else:
-					if result.get('changed'):
-						self.snapChanged.emit(self.activeSnapPoint())
-					self._sheetClock.start()
+				self._endDrag()
 				event.accept()
 				return
 		super().mouseReleaseEvent(event)
@@ -2973,10 +3357,11 @@ class GlassColorSwatch(_PressGlassMixin, QAbstractButton):
 		self._color = QColor(color)
 		self.setCheckable(True)
 		self.setChecked(bool(selected))
-		self.setFixedSize(int(size), int(size))
+		self.setFixedSize(max(MIN_HIT_TARGET, int(size)), max(MIN_HIT_TARGET, int(size)))
 		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.setCursor(Qt.CursorShape.PointingHandCursor)
 		self.setToolTip(self._color.name())
+		self.setAccessibleName(f'Colour {self._color.name()}')
 		self._initPress()
 		self.configureGlass(glass, radius if radius is not None else size / 2.0, squircle)
 
@@ -2989,6 +3374,7 @@ class GlassColorSwatch(_PressGlassMixin, QAbstractButton):
 			raise ValueError(f'invalid colour {color!r}')
 		self._color = candidate
 		self.setToolTip(candidate.name())
+		self.setAccessibleName(f'Colour {candidate.name()}')
 		self.colorChanged.emit(self.color())
 		self.update()
 		return self
