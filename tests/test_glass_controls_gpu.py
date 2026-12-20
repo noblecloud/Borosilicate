@@ -286,18 +286,14 @@ def test_rhi_surface_hosts_control_faces(app, monkeypatch):
 		            'selfpainted'):
 			widget = state[key]
 			assert _has_face(view, widget), f'{type(widget).__name__} has no hosted face'
-		assert _has_face(view, state['check'], 'indicator')
-		assert _has_face(view, state['radio'], 'indicator')
 		assert _has_face(view, state['switch'])
 		assert _has_face(view, state['segmented'])
-		for slot in ('groove', 'fill', 'handle'):
-			assert _has_face(view, state['slider'], slot), slot
-		for slot in ('track', 'fill'):
-			assert _has_face(view, state['progress'], slot), slot
-		for index in range(3):
-			assert _has_face(view, state['tabs'].tabBar(), ('tab', index)), index
-		assert _has_face(view, state['listing'], ('row', 1))
 		assert _has_face(view, state['inner'])
+		# indicators, slider and progress tracks, tabs and list selections are painted by the widget (solid marks,
+		# thin tracks, raised knobs), so they host no glass face of their own
+		for key in ('check', 'radio', 'slider', 'progress', 'listing'):
+			assert _slots(view, state[key]) == [], key
+		assert _slots(view, state['tabs'].tabBar()) == []
 
 		# pane rectangles map widget-local rects into view coordinates
 		pane = _pane(view, button)
@@ -437,65 +433,54 @@ def test_rhi_surface_states_sync_and_cleanup(app):
 
 		# checked state updates the checkbox indicator face
 		check = state['check']
-		indicator = _pane(view, check, 'indicator')
-		unchecked_key = indicator.style.key()
 		before_check = _grab(view)
 		check.click()
 		_pump(app)
-		assert check.isChecked() and indicator.style.key() != unchecked_key
+		assert check.isChecked() and not _has_face(view, check, 'indicator')
 		after_check = _grab(view)
 		assert _changed(before_check, after_check, check.x(), check.y(), check.x() + check.width(),
 		                check.y() + check.height()) > 30
 
-		# slider and progress fill faces follow their values
+		# slider and progress fills are painted and follow their values
+		def area(widget):
+			return widget.x(), widget.y(), widget.x() + widget.width(), widget.y() + widget.height()
 		slider = state['slider']
-		fill = _pane(view, slider, 'fill')
-		start_width = fill.rect.width()
+		start = _grab(view)
 		slider.setValue(85)
 		_pump(app)
-		assert _pane(view, slider, 'fill').rect.width() > start_width
-		slider.setValue(0)
-		_pump(app)
+		moved = _grab(view)
+		assert _changed(start, moved, *area(slider)) > 50
 		assert not _has_face(view, slider, 'fill')
-		slider.setValue(50)
-		_pump(app)
-		assert _has_face(view, slider, 'fill')
 		progress = state['progress']
 		progress.setValue(0)
 		_pump(app)
-		assert not _has_face(view, progress, 'fill')
+		empty = _grab(view)
 		progress.setValue(75)
 		_pump(app)
-		assert _has_face(view, progress, 'fill')
-		assert _pane(view, progress, 'fill').rect.width() > _pane(view, progress, 'track').rect.width() * 0.5
+		assert _changed(empty, _grab(view), *area(progress)) > 50
+		assert not _has_face(view, progress, 'fill')
 
-		# tab faces swap their selected modulation; removed tabs are pruned
+		# the painted tab selection follows the current tab, and removing a tab leaves no face behind
 		tabs = state['tabs']
 		bar = tabs.tabBar()
-		first_tab = _pane(view, bar, ('tab', 0))
-		second_tab = _pane(view, bar, ('tab', 1))
-		first_tint = first_tab.style.tintAmount
-		second_tint = second_tab.style.tintAmount
-		assert first_tint > second_tint
+		first = _grab(view)
 		tabs.setCurrentIndex(1)
 		_pump(app)
-		first_after = _pane(view, bar, ('tab', 0)).style.tintAmount
-		second_after = _pane(view, bar, ('tab', 1)).style.tintAmount
-		assert second_after > first_after
+		top = bar.mapTo(view, QPoint(0, 0))
+		assert _changed(first, _grab(view), top.x(), top.y(), top.x() + bar.width(), top.y() + bar.height()) > 30
 		tabs.removeTab(2)
 		_pump(app, 10)
-		assert not _has_face(view, bar, ('tab', 2))
+		assert _slots(view, bar) == []
 
-		# list selection moves the row pill and prunes the previous row
+		# the painted list selection moves with the current row
 		listing = state['listing']
-		assert _has_face(view, listing, ('row', 0)) and not _has_face(view, listing, ('row', 2))
+		before_row = _grab(view)
 		listing.setCurrentRow(2)
 		_pump(app, 10)
-		assert _has_face(view, listing, ('row', 2)) and not _has_face(view, listing, ('row', 0))
-		row_pane = _pane(view, listing, ('row', 2))
 		row_rect = listing.visualRect(listing.model().index(2, 0))
-		assert row_rect.isValid() and row_pane.rect.center().y() == pytest.approx(
-			listing.mapTo(view, row_rect.center()).y(), abs=2.0)
+		at = listing.viewport().mapTo(view, row_rect.topLeft())
+		assert _changed(before_row, _grab(view), at.x(), at.y(), at.x() + row_rect.width(), at.y() + row_rect.height()) > 30
+		assert _slots(view, listing) == []
 
 		# geometry changes on an ancestor move nested faces with the widget
 		inner = state['inner']
