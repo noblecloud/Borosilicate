@@ -79,11 +79,13 @@ when it changes.</p>
 <h2 id="gpu-or-cpu">GPU or CPU</h2>
 <p>The GPU tier uses Qt's RHI (<code>QRhiWidget</code>: Metal, Vulkan, Direct 3D or OpenGL) and falls back to the OpenGL 4.1
 <code>QOpenGLWidget</code> shader when QRhiWidget is unavailable. If a QRhiWidget was created but fails at startup, the view
-falls back to the CPU tier rather than mixing backends in one window. If no GPU tier can start (no GPU, an old driver,
-a headless box), it falls back to the CPU tier, which builds each pane's face with numpy, C or Rust and draws it as
-an image. <code>GlassView</code> picks the tier automatically; <code>gpu_tier=</code> or <code>BOROSILICATE_GPU_TIER</code> overrides it. Automatic
-selection uses RHI on macOS; Windows and Linux use the OpenGL fallback until their RHI backends pass CI (set
-<code>BOROSILICATE_RHI_API</code> or <code>gpu_tier='rhi'</code> to opt in).</p>
+falls back to the CPU tier rather than mixing backends in one window. The OpenGL tier does the same when its widget
+cannot initialize (for example a driver without GLSL 4.10): <code>GlassView</code> logs the GL reason and falls back to the CPU
+tier. On macOS a software OpenGL renderer is treated as unavailable because <code>QOpenGLWidget</code> is not supported there and
+never paints. If no GPU tier can start (no GPU, an old driver, a headless box), it falls back to the CPU tier, which
+builds each pane's face with numpy, C or Rust and draws it as an image. <code>GlassView</code> picks the tier automatically;
+<code>gpu_tier=</code> or <code>BOROSILICATE_GPU_TIER</code> overrides it. Automatic selection uses RHI on macOS; Windows and Linux use the
+OpenGL fallback until their RHI backends pass CI (set <code>BOROSILICATE_RHI_API</code> or <code>gpu_tier='rhi'</code> to opt in).</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>      <span class="c1"># force the CPU tier</span>
 <span class="n">view</span><span class="o">.</span><span class="n">gpu_active</span>                      <span class="c1"># True when the GPU draws it</span>
 <span class="n">view</span><span class="o">.</span><span class="n">gpu_tier</span>                        <span class="c1"># 'rhi', 'opengl' or 'cpu'</span>

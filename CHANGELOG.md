@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- CI: the Windows Direct3D 11 and macOS Metal steps now run each pytest command as its own step, so a failure in
+  the first command cannot hide behind the next one, and every GPU command passes `-rs` to print skip reasons.
+  Failed parity tests write full-colour CPU, RHI and OpenGL PNGs plus difference maps to
+  `BOROSILICATE_TEST_ARTIFACTS`; CI uploads them as an artifact on failure.
+- OpenGL tier: `GpuGround` now reports initialization failures (`failed` signal) and `GlassView` logs the reason and
+  falls back to the CPU tier instead of reporting `gpu_tier='opengl'` with a blank or clear-colour frame. Tests cover
+  both a fake widget failure and a shader initialization failure. Added explicit OpenGL-against-CPU parity tests for
+  the same shapes as the auto-tier tests, and `test_rhi_and_opengl_tiers_agree` now asserts RHI/CPU, OpenGL/CPU and
+  RHI/OpenGL separately.
+- CI findings: the Windows runner's OpenGL context supports only GLSL 1.10/1.20/1.30 (the shader needs 4.10), so the
+  OpenGL tier fails there with `GLSL 4.10 is not supported` and now falls back to CPU; the macOS runner has a software
+  OpenGL backend where `QOpenGLWidget` is not supported and never paints (the grab returns white). `_glUsable()` now
+  rejects the macOS software renderer up front, and the OpenGL parity tests skip with that reason. RHI (Metal and
+  Direct3D 11) matches CPU on both runners; the QML GPU tests pass on both.
+- Native C kernel: the build temp folder is cleaned with `ignore_errors`, a concurrent install is reused when
+  `os.replace` fails because another process already installed the DLL, and stale temp folders older than an hour are
+  removed on the next build. Fixes the Windows offscreen `PermissionError: [WinError 32]` when a loaded DLL's temp
+  folder was removed at exit.
 - Added a `QRhiWidget` GPU tier (`borosilicate.rhi`): the same glass passes on Qt's RHI (Metal on macOS, Direct 3D 11
   on Windows, Vulkan or OpenGL via `BOROSILICATE_RHI_API`), compiled from GLSL to SPIR-V, MSL, HLSL and GLSL shader
   packs in `shaders/`. `GlassView` now tries this tier first and keeps the `QOpenGLWidget` OpenGL 4.1 tier as fallback.

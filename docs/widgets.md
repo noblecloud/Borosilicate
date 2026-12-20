@@ -130,7 +130,9 @@ The default GPU tier on macOS uses a `QRhiWidget` (`borosilicate.rhi`). `QRhiWid
 
 If the RHI tier cannot be chosen up front, `GlassView` falls back to the `QOpenGLWidget` tier (`borosilicate.gpu`).
 If a QRhiWidget is created but fails at startup, the view falls back to the CPU tier instead of putting a
-`QOpenGLWidget` in the same window, because macOS does not mix the Metal layer and a late OpenGL context.
+`QOpenGLWidget` in the same window, because macOS does not mix the Metal layer and a late OpenGL context. The
+OpenGL widget does the same when it cannot initialize: `GlassView` logs the GL error and falls back to the CPU tier.
+A macOS software OpenGL renderer is rejected up front because `QOpenGLWidget` is not supported there and never paints.
 `borosilicate.gpu.useCoreProfile()` sets the default surface format to OpenGL 4.1 core. Call it before creating the
 `QApplication` if your app has other `QOpenGLWidget`s, or to force the RHI OpenGL backend on macOS, where a 4.1 core
 context must be asked for up front. The GPU widget asks for 4.1 core on its own format too. The offscreen Qt platform

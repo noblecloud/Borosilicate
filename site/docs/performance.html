@@ -45,7 +45,7 @@
 <tr>
 <td>GPU, OpenGL fallback</td>
 <td>An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). <code>borosilicate.gpu</code> (<code>QOpenGLWidget</code>).</td>
-<td>RHI is unavailable/unverified up front, or <code>gpu_tier='opengl'</code>, and a 4.1 core context can be created.</td>
+<td>RHI is unavailable/unverified up front, or <code>gpu_tier='opengl'</code>, and a 4.1 core context can be created and GLSL 4.10 compiles. A software renderer on macOS is rejected; an initialization failure logs its reason and falls back to CPU.</td>
 </tr>
 <tr>
 <td>CPU, Rust</td>
