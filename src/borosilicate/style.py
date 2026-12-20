@@ -12,6 +12,13 @@ widgets do when `WA_StyledBackground` is set (the style's `polish` sets it for w
 captures what is behind the widget, builds a glass face with the CPU tier and draws it in place of the base style's
 background. The widget's content and children are drawn on top as usual.
 
+When the widget sits inside a `GlassView` whose GPU tier is active (`GlassSurface` is the convenient host), the style
+does not build a CPU face: it registers the widget's face as a `GlassPane` on the view, keeps the pane mapped to the
+widget as it moves, resizes, shows, hides or is destroyed, and draws only the widget's own text, icons, indicators and
+focus ring. Hover, press, checked, focus and disabled states update the pane's style, so controls stay transparent
+over the GPU layer. Faces of top-level windows (menus, dialogs, tooltips) stay on the CPU tier and use the GPU view's
+backdrop under the window as their ground.
+
 The same property on a standard control replaces that control's own panel with a glass face while its label, icon,
 focus, hover and pressed states keep coming from the base style:
 
@@ -59,7 +66,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
                                QStyleOptionMenuItem, QTabBar, QTabWidget, QToolBar, QToolButton, QWidget)
 
 from . import model
-from .widgets import _loadImage, arrayToImage, imageToArray
+from .widgets import GlassView, _loadImage, arrayToImage, imageToArray
 
 __all__ = ('GlassStyle',)
 
@@ -122,6 +129,7 @@ class GlassStyle(QProxyStyle):
 			return
 		if widget.property('glass') not in _GLASS_OFF:
 			widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+			widget.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
 			if widget.isWindow():
 				widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 			if isinstance(widget, QTabWidget):
@@ -231,6 +239,19 @@ class GlassStyle(QProxyStyle):
 			dpr = float(widget.devicePixelRatioF() or 1.0)
 		return dpr if dpr > 0 else 1.0
 
+	def _gpuHost(self, widget: QWidget):
+		"""The GPU `GlassView` above `widget` when one can draw the widget's glass face on its GPU layer."""
+		if widget is None or not isinstance(widget, QWidget) or widget.isWindow():
+			return None
+		ancestor = widget.parentWidget()
+		while ancestor is not None:
+			if isinstance(ancestor, GlassView):
+				return ancestor if ancestor.gpu_active else None
+			if ancestor.isWindow():
+				return None
+			ancestor = ancestor.parentWidget()
+		return None
+
 	def _backdropImage(self, widget: QWidget):
 		value = widget.property('glassBackdrop')
 		if value in _GLASS_OFF:
@@ -263,6 +284,47 @@ class GlassStyle(QProxyStyle):
 			return None
 		return _fitArray(imageToArray(image), w, h)
 
+	def _gpuBackdropGround(self, owner: QWidget, region: QRect, dpr: float):
+		'''Ground for a top-level window over a GPU `GlassView`: its backdrop under `region`, in device pixels.
+
+		A window (menu, dialog, tooltip) renders on the CPU tier; `QWidget.render` does not capture a GPU canvas,
+		so crop the owner view's backdrop instead of falling back to a flat palette colour.
+		'''
+		target = owner
+		while target is not None:
+			if isinstance(target, GlassView) and target.gpu_active:
+				backdrop = target._backdrop
+				if backdrop is None or backdrop.isNull():
+					return None
+				try:
+					origin = owner.mapTo(target, region.topLeft())
+				except Exception:  # noqa: BLE001
+					return None
+				w = max(1, int(round(region.width() * dpr)))
+				h = max(1, int(round(region.height() * dpr)))
+				targetDpr = target.devicePixelRatioF() or 1.0
+				x = int(round(origin.x() * targetDpr))
+				y = int(round(origin.y() * targetDpr))
+				cropRect = QRect(x, y, w, h)
+				clamped = cropRect.intersected(backdrop.rect())
+				if clamped.width() < 1 or clamped.height() < 1:
+					return None
+				piece = backdrop.copy(clamped)
+				if piece.isNull():
+					return None
+				array = imageToArray(piece)
+				if clamped != cropRect:
+					filled = np.empty((h, w, 3), np.float32)
+					filled[:] = array.reshape(-1, 3).mean(axis=0)
+					offsetX = clamped.x() - cropRect.x()
+					offsetY = clamped.y() - cropRect.y()
+					fitted = _fitArray(array, clamped.width(), clamped.height())
+					filled[offsetY:offsetY + clamped.height(), offsetX:offsetX + clamped.width()] = fitted
+					array = filled
+				return _fitArray(array, w, h)
+			target = target.parentWidget()
+		return None
+
 	def _syntheticGround(self, widget: QWidget, w: int, h: int) -> np.ndarray:
 		color = widget.palette().color(QPalette.ColorRole.Window)
 		if not color.isValid():
@@ -284,10 +346,14 @@ class GlassStyle(QProxyStyle):
 			owner = widget.parentWidget()
 			if owner is not None:
 				try:
-					origin = widget.mapTo(owner, QPoint(0, 0))
+					origin = owner.mapFromGlobal(widget.mapToGlobal(QPoint(0, 0)))
 				except Exception:  # noqa: BLE001
 					origin = widget.pos()
-				ground = self._renderRegion(owner, QRect(origin, widget.size()), dpr)
+				region = QRect(origin, widget.size())
+				ground = self._renderRegion(owner, region, dpr)
+				if ground is not None:
+					return ground
+				ground = self._gpuBackdropGround(owner, region, dpr)
 				if ground is not None:
 					return ground
 		else:
@@ -346,15 +412,19 @@ class GlassStyle(QProxyStyle):
 			glass = self._stateGlass(glass, state)
 		if id(widget) in self._active:
 			return False
+		rect = QRectF(widget.rect()) if rect is None else QRectF(rect)
+		if radius is None:
+			radius = self._radius(widget, rect, 'panel')
+		if squircle is None:
+			squircle = self._squircle(widget)
+		host = self._gpuHost(widget)
+		if host is not None:
+			if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
+				return True
 		self._active.add(id(widget))
 		try:
 			dpr = self._dpr(painter, widget)
 			ground = self._ground(widget, dpr)
-			rect = QRectF(widget.rect()) if rect is None else QRectF(rect)
-			if radius is None:
-				radius = self._radius(widget, rect, 'panel')
-			if squircle is None:
-				squircle = self._squircle(widget)
 			return self._drawFace(widget, painter, rect, glass, radius, squircle, ground, dpr)
 		finally:
 			self._active.discard(id(widget))
@@ -410,11 +480,17 @@ class GlassStyle(QProxyStyle):
 
 	def _paintControlFace(self, widget: QWidget, painter: QPainter, rect: QRectF, glass, state, kind: str = 'pill',
 	                      squircle: bool | None = None, focus: bool = False, ground: np.ndarray | None = None,
-	                      dpr: float | None = None):
-		dpr = dpr or self._dpr(painter, widget)
+	                      dpr: float | None = None, slot: str = 'panel'):
 		radius = self._radius(widget, rect, kind)
 		isSquircle = self._squircle(widget) if squircle is None else squircle
 		modulated = self._stateGlass(glass, state)
+		host = self._gpuHost(widget)
+		if host is not None:
+			if host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind):
+				if focus and self._isFocused(widget, None):
+					self._drawFocusRing(widget, painter, rect, radius)
+				return
+		dpr = dpr or self._dpr(painter, widget)
 		if not self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr):
 			return
 		if focus and self._isFocused(widget, None):
@@ -437,10 +513,10 @@ class GlassStyle(QProxyStyle):
 			if id(widget) in self._suppressPanels:
 				return True
 			rect = QRectF(widget.rect())
-			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True)
+			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
 			return True
 		if element == pe.PE_PanelLineEdit:
-			self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, 'pill', focus=True)
+			self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, 'pill', focus=True, slot='panel')
 			return True
 		if element in (pe.PE_FrameLineEdit, pe.PE_FrameTabBarBase, pe.PE_FrameDefaultButton):
 			return True
@@ -476,7 +552,7 @@ class GlassStyle(QProxyStyle):
 		state = option.state
 		kind = 'circle' if radio else 'check'
 		squircle = False if radio else None
-		self._paintControlFace(widget, painter, rect, glass, state, kind, squircle=squircle)
+		self._paintControlFace(widget, painter, rect, glass, state, kind, squircle=squircle, slot='indicator')
 		if self._isFocused(widget, option):
 			radius = rect.width() / 2.0 if radio else self._radius(widget, rect, kind)
 			self._drawFocusRing(widget, painter, rect, radius)
@@ -525,15 +601,33 @@ class GlassStyle(QProxyStyle):
 	def _paintItemRow(self, widget, option, painter, glass, state):
 		selected = bool(state & QStyle.StateFlag.State_Selected)
 		hover = bool(state & QStyle.StateFlag.State_MouseOver)
+		slot = ('row', str(getattr(option, 'text', '')))
+		try:
+			if isinstance(widget, QAbstractItemView):
+				row = widget.indexAt(option.rect.center()).row()
+				if row >= 0:
+					slot = ('row', int(row))
+		except Exception:  # noqa: BLE001
+			pass
+		host = self._gpuHost(widget)
 		if not (selected or hover):
+			if host is not None:
+				host.removeGlassFace(widget, slot)
 			return
 		rect = QRectF(option.rect).adjusted(2.0, 1.0, -2.0, -1.0)
 		if rect.width() < 2 or rect.height() < 2:
 			return
+		faceRect = rect
+		if host is not None:
+			try:
+				if isinstance(widget, QAbstractItemView):
+					faceRect = rect.translated(widget.viewport().pos())
+			except Exception:  # noqa: BLE001
+				faceRect = rect
 		modulated = self._stateGlass(glass, state, 1.4 if selected else 1.0)
 		if selected:
 			modulated = replace(modulated, tintAmount=min(1.0, modulated.tintAmount + 0.08), shine=modulated.shine * 1.05)
-		self._paintControlFace(widget, painter, rect, modulated, state, 'pill')
+		self._paintControlFace(widget, painter, faceRect, modulated, state, 'pill', slot=slot)
 
 	# --- controls -----------------------------------------------------------------------------------------------
 
@@ -543,17 +637,29 @@ class GlassStyle(QProxyStyle):
 		if glass is None:
 			return False
 		state = getattr(option, 'state', QStyle.StateFlag.State_Enabled)
+		if element == ce.CE_PushButtonBevel:
+			rect = QRectF(widget.rect())
+			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
+			return True
 		if element == ce.CE_TabBarTabShape:
 			rect = QRectF(option.rect)
 			selected = bool(state & QStyle.StateFlag.State_Selected)
 			base_tint = glass.tintAmount * (1.0 if selected else 0.35)
 			modulated = replace(glass, tintAmount=min(1.0, base_tint + (0.24 if selected else 0.0)),
 			                    shine=glass.shine * (1.25 if selected else 0.68))
-			self._paintControlFace(widget, painter, rect, modulated, state, 'tab')
+			slot = 'tab'
+			try:
+				if isinstance(widget, QTabBar):
+					index = widget.tabAt(option.rect.center())
+					if index >= 0:
+						slot = ('tab', int(index))
+			except Exception:  # noqa: BLE001
+				pass
+			self._paintControlFace(widget, painter, rect, modulated, state, 'tab', slot=slot)
 			return True
 		if element == ce.CE_ProgressBarGroove:
 			rect = QRectF(widget.rect())
-			self._paintControlFace(widget, painter, rect, glass, state, 'pill')
+			self._paintControlFace(widget, painter, rect, glass, state, 'pill', slot='track')
 			return True
 		if element == ce.CE_ProgressBarContents:
 			self._paintProgressContents(widget, option, painter, glass, state)
@@ -567,7 +673,7 @@ class GlassStyle(QProxyStyle):
 			return True
 		if element == ce.CE_ToolBar:
 			rect = QRectF(widget.rect())
-			self._paintControlFace(widget, painter, rect, glass, state, 'panel')
+			self._paintControlFace(widget, painter, rect, glass, state, 'panel', slot='panel')
 			return True
 		return False
 
@@ -610,6 +716,7 @@ class GlassStyle(QProxyStyle):
 		painter.restore()
 
 	def _paintProgressContents(self, widget, option, painter, glass, state):
+		host = self._gpuHost(widget)
 		try:
 			minimum = float(option.minimum)
 			maximum = float(option.maximum)
@@ -618,9 +725,13 @@ class GlassStyle(QProxyStyle):
 			return
 		span = maximum - minimum
 		if span <= 0:
+			if host is not None:
+				host.removeGlassFace(widget, 'fill')
 			return
 		fraction = max(0.0, min(1.0, (value - minimum) / span))
 		if fraction <= 0.0:
+			if host is not None:
+				host.removeGlassFace(widget, 'fill')
 			return
 		rect = QRectF(widget.rect())
 		h = max(1.0, rect.height())
@@ -632,16 +743,29 @@ class GlassStyle(QProxyStyle):
 		else:
 			fill = QRectF(track.left(), track.bottom() - track.height() * fraction, track.width(), track.height() * fraction)
 		if fill.width() < 0.5 or fill.height() < 0.5:
+			if host is not None:
+				host.removeGlassFace(widget, 'fill')
 			return
 		modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.18), shine=glass.shine * 1.15)
-		self._paintControlFace(widget, painter, fill, modulated, state, 'pill')
+		self._paintControlFace(widget, painter, fill, modulated, state, 'pill', slot='fill')
 		self._drawAccentPill(widget, painter, fill, 85)
 
 	def _drawMenuItem(self, widget, option, painter, glass, state) -> bool:
+		slot = ('item', str(getattr(option, 'text', '')))
+		try:
+			if isinstance(widget, QMenu):
+				action = widget.actionAt(option.rect.center())
+				if action is not None:
+					slot = ('item', id(action))
+		except Exception:  # noqa: BLE001
+			pass
+		host = self._gpuHost(widget)
 		kind = getattr(option, 'menuItemType', None)
 		sep = getattr(QStyleOptionMenuItem, 'MenuItemType', None)
 		try:
 			if sep is not None and kind in (sep.Separator, sep.NoItem, sep.TearOff):
+				if host is not None:
+					host.removeGlassFace(widget, slot)
 				return False
 		except Exception:  # noqa: BLE001
 			pass
@@ -651,7 +775,9 @@ class GlassStyle(QProxyStyle):
 			rect = QRectF(option.rect).adjusted(4.0, 1.0, -4.0, -1.0)
 			if rect.width() > 2 and rect.height() > 2:
 				modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.16), shine=glass.shine * 1.15)
-				self._paintControlFace(widget, painter, rect, modulated, state, 'pill')
+				self._paintControlFace(widget, painter, rect, modulated, state, 'pill', slot=slot)
+		elif host is not None:
+			host.removeGlassFace(widget, slot)
 		try:
 			copy = option.__class__(option)
 			copy.state = option.state & ~QStyle.StateFlag.State_Selected & ~QStyle.StateFlag.State_MouseOver
@@ -668,10 +794,12 @@ class GlassStyle(QProxyStyle):
 		state = getattr(option, 'state', QStyle.StateFlag.State_Enabled)
 		if control == cc.CC_ToolButton:
 			rect = QRectF(widget.rect())
-			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True)
+			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
 			self._suppressPanels.add(id(widget))
 			try:
-				super().drawComplexControl(control, option, painter, widget)
+				# Native styles draw their own button bevel inside CC_ToolButton over the face; draw only the label
+				# (text, icon and menu arrow) so the glass stays visible on every base style.
+				super().drawControl(QStyle.ControlElement.CE_ToolButtonLabel, option, painter, widget)
 			finally:
 				self._suppressPanels.discard(id(widget))
 			return True
@@ -685,7 +813,7 @@ class GlassStyle(QProxyStyle):
 
 	def _paintComboBox(self, widget, option, painter, glass, state):
 		rect = QRectF(widget.rect())
-		self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True)
+		self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')
 		try:
 			copy = option.__class__(option)
 			super().drawControl(QStyle.ControlElement.CE_ComboBoxLabel, copy, painter, widget)
@@ -726,8 +854,13 @@ class GlassStyle(QProxyStyle):
 			return
 		if groove.width() < 2 or groove.height() < 2:
 			return
-		dpr = self._dpr(painter, widget)
-		ground = self._ground(widget, dpr)
+		host = self._gpuHost(widget)
+		if host is not None:
+			dpr = 1.0
+			ground = None
+		else:
+			dpr = self._dpr(painter, widget)
+			ground = self._ground(widget, dpr)
 		g = QRectF(groove)
 		if g.height() < 8 and g.width() > g.height():
 			cy = g.center().y()
@@ -735,7 +868,7 @@ class GlassStyle(QProxyStyle):
 		elif g.width() < 8 and g.height() > g.width():
 			cx = g.center().x()
 			g = QRectF(cx - 4.0, g.top(), 8.0, g.height())
-		self._paintControlFace(widget, painter, g, glass, state, 'pill', ground=ground, dpr=dpr)
+		self._paintControlFace(widget, painter, g, glass, state, 'pill', ground=ground, dpr=dpr, slot='groove')
 		h = QRectF(handle)
 		if h.width() < 2 or h.height() < 2:
 			h = QRectF(g.center().x() - 9, g.center().y() - 9, 18, 18)
@@ -756,9 +889,13 @@ class GlassStyle(QProxyStyle):
 			fill = QRectF(g.left(), start, g.width(), max(0.0, g.bottom() - start))
 		if fill.width() > 0.5 and fill.height() > 0.5:
 			fillGlass = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.16), shine=glass.shine * 1.1)
-			self._paintControlFace(widget, painter, fill, fillGlass, QStyle.StateFlag.State_Enabled, 'pill', ground=ground, dpr=dpr)
+			self._paintControlFace(widget, painter, fill, fillGlass, QStyle.StateFlag.State_Enabled, 'pill', ground=ground,
+			                       dpr=dpr, slot='fill')
 			self._drawAccentPill(widget, painter, fill, 105)
+		elif host is not None:
+			host.removeGlassFace(widget, 'fill')
 		handleGlass = self._stateGlass(glass, state | QStyle.StateFlag.State_On, 1.0)
-		self._paintControlFace(widget, painter, h, handleGlass, state, 'circle', squircle=False, ground=ground, dpr=dpr)
+		self._paintControlFace(widget, painter, h, handleGlass, state, 'circle', squircle=False, ground=ground, dpr=dpr,
+		                       slot='handle')
 		if self._isFocused(widget, option):
 			self._drawFocusRing(widget, painter, h, min(h.width(), h.height()) / 2.0)

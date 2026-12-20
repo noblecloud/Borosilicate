@@ -27,7 +27,9 @@ contains the `GlassView` widget, a Qt-free glass model, a playground and a check
 - `GlassStyle`, a `QProxyStyle` that paints glass behind widgets marked with a `glass` dynamic property, and behind
   the panels and indicators of standard Qt controls; selectable from style sheets. The `borosilicate.controls` kit
   adds ready-made wrappers for buttons, fields, pickers, tabs, sidebar, lists, settings rows, cards, tiles,
-  sparkline, swatches, notifications, menus, dialogs and tooltips.
+  sparkline, swatches, notifications, menus, dialogs and tooltips. `GlassSurface` (a `GlassView` subclass) hosts
+  those controls as transparent widgets over glass faces drawn on the GPU tier (Metal via Qt RHI on macOS, OpenGL
+  fallback), with the CPU faces kept as fallback.
 - Four rendering tiers with automatic fallback, plus a playground for tuning every setting live.
 
 ## Install
@@ -129,10 +131,13 @@ CPU tier in a widget, pass `use_gpu=False` or `gpu_tier='cpu'`. Pick a GPU tier 
 - `GlassEffect` uses the CPU tier and `backdrop='behind'` re-renders the parent or scene on every repaint. Its QML
   counterpart `GlassEffect` is a `ShaderEffect` (GPU only; Qt Quick's software backend does not render it) and bakes
   the squircle bevel.
-- `GlassStyle` rebuilds a face on each repaint from the nearest painted ancestor, including its own control hooks
-  and glass ancestors. Top-level menus, dialogs and tooltips capture their owner window or `glassBackdrop`. Install
-  the style on the application when style sheets are used; per-widget style under a parent style sheet follows Qt's
-  proxy style limits. Not wrapped yet: spin boxes, scroll bars and table or tree headers.
+- `GlassStyle` rebuilds a CPU face on each repaint from the nearest painted ancestor, including its own control
+  hooks and glass ancestors. In a GPU `GlassSurface` or `GlassView` it registers each control's face as a pane on
+  the GPU layer instead and keeps the control transparent over it; CPU faces are the fallback. Top-level menus,
+  dialogs and tooltips are separate windows and keep CPU faces, grounded on the owner window or the view's backdrop
+  under them (`glassBackdrop` otherwise). Install the style on the application when style sheets are used;
+  per-widget style under a parent style sheet follows Qt's proxy style limits. Not wrapped yet: spin boxes, scroll
+  bars and table or tree headers.
 - The CPU tier ignores the GPU-only settings (`blur-rim`, `blur-falloff`, `fill`, `vibrancy`, `edge-bleed`).
 - Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass (the CPU tier warns once when
   `merge=True`).

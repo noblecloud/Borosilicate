@@ -8,6 +8,10 @@ tier (`borosilicate.model.render`). `gpu_tier='auto'` picks the RHI tier on macO
 are verified. Choose the tier with `gpu_tier=` or `BOROSILICATE_GPU_TIER` (`auto`, `rhi`, `opengl`, `cpu`). Panes are
 in logical widget coordinates; drag one with the mouse when `interactive` is on (default).
 
+A GPU `GlassView` also hosts child widgets' glass faces: `GlassStyle` detects the view above a control and registers
+each face as a pane on the GPU layer instead of painting it on the CPU. `GlassSurface` is a `GlassView` subclass with
+that setup and `interactive=False` by default.
+
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import QRectF
     from borosilicate import GlassView
@@ -29,12 +33,24 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import Property, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import Property, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import model
 from .checker import grid as checker_grid
+
+
+def _pointerKey(obj) -> int:
+	"""A stable key for a Qt object (its C++ address), so wrappers for one object always agree."""
+	try:
+		import shiboken6
+		pointer = shiboken6.getCppPointer(obj)
+		if pointer:
+			return int(pointer[0])
+	except Exception:  # noqa: BLE001 - fall back to the wrapper's identity
+		pass
+	return id(obj)
 
 
 def imageToArray(image: QImage) -> np.ndarray:
@@ -71,6 +87,7 @@ class GlassPane:
 	`radius` at or above half the pane's short side always draws a circle (or capsule), whether or not `squircle` is
 	set. After changing a pane in place (`pane.rect`, `pane.style`, `pane.radius`, `pane.squircle`, or the `set*`
 	methods), the view repaints: the setters call `GlassView.refresh()`; direct attribute writes need `view.refresh()`.
+	Set `visible` to False to skip a pane while keeping its place in the stack (hosted widget faces use this).
 	"""
 
 	def __init__(self, rect, style='liquid', radius: float = 40.0, squircle: bool = True, name: str = ''):
@@ -85,6 +102,7 @@ class GlassPane:
 		self.radius = float(radius)
 		self.squircle = bool(squircle)
 		self.name = str(name)
+		self.visible = True
 		self.gl = None   # marker the GPU renderer uses to tell glass cards from picture cards
 		self._view = None
 
@@ -165,6 +183,12 @@ class GlassView(QWidget):
 	             merge_distance: float = 80.0, interactive: bool = True, gpu_tier: str | None = None):
 		super().__init__(parent)
 		self._panes: list[GlassPane] = []
+		self._hostFaces: dict = {}
+		self._hostWatched: dict[int, QWidget] = {}
+		self._hostPruneTimer = QTimer(self)
+		self._hostPruneTimer.setSingleShot(True)
+		self._hostPruneTimer.setInterval(0)
+		self._hostPruneTimer.timeout.connect(self._pruneHostFaces)
 		self._source: QImage | None = None
 		self._backdrop: QImage | None = None
 		self._cpuGround: np.ndarray | None = None
@@ -294,6 +318,7 @@ class GlassView(QWidget):
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
 			view.failed.connect(self._glFailed, Qt.ConnectionType.QueuedConnection)
+			view.lower()
 			view.show()
 		except Exception:
 			view.deleteLater()
@@ -313,6 +338,7 @@ class GlassView(QWidget):
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
 			view.failed.connect(self._rhiFailed, Qt.ConnectionType.QueuedConnection)
+			view.lower()
 			view.show()
 		except Exception:
 			view.deleteLater()
@@ -334,6 +360,7 @@ class GlassView(QWidget):
 		view.setParent(None)
 		view.deleteLater()
 		self._gpu_tier = 'cpu'
+		self._clearHostFaces()
 		# A window that already holds a QRhiWidget must not also host a QOpenGLWidget: on macOS the
 		# Metal layer and a late NSOpenGLContext collide. Fall back to CPU here; choosing the OpenGL
 		# tier is still automatic when QRhiWidget is unavailable up front, or via gpu_tier='opengl'.
@@ -355,6 +382,7 @@ class GlassView(QWidget):
 		view.setParent(None)
 		view.deleteLater()
 		self._gpu_tier = 'cpu'
+		self._clearHostFaces()
 		warnings.warn(f'OpenGL tier failed ({reason}); falling back to the CPU tier', RuntimeWarning, stacklevel=2)
 		self._warnCpuMerge()
 		self.update()
@@ -365,7 +393,7 @@ class GlassView(QWidget):
 		return self._gpu_tier
 
 	def _paneItems(self):
-		return self._panes
+		return [pane for pane in self._panes if getattr(pane, 'visible', True)]
 
 	# --- public API ---------------------------------------------------------------------------------------------
 
@@ -480,6 +508,335 @@ class GlassView(QWidget):
 			self._gl.update()
 		self.update()
 
+	# --- hosted control faces (GPU tiers) -----------------------------------------------------------------------
+
+	def gpuHostAvailable(self) -> bool:
+		"""True when this view can draw child widgets' glass faces on its GPU layer."""
+		return self._gl is not None
+
+	def syncGlassFace(self, widget: QWidget, slot, rect, glass, radius: float = 40.0, squircle: bool = True,
+	                  name: str = '') -> bool:
+		"""Register or update a glass face for a child widget; returns False when no GPU tier is active.
+
+		`rect` is in `widget` logical coordinates. The pane is kept mapped into view coordinates and follows the
+		widget on move, resize, show/hide and stacking changes; `slot` separates shapes one widget owns (a slider
+		has groove, fill and handle). The face is drawn on the GPU layer beneath the widgets.
+		"""
+		if self._gl is None:
+			return False
+		if not isinstance(glass, model.Glass):
+			decoded = model.decode(glass)
+			if decoded is None:
+				return False
+			glass = decoded
+		try:
+			if not self.isAncestorOf(widget):
+				return False
+		except RuntimeError:
+			return False
+		local = QRectF(rect)
+		radius = float(radius)
+		squircle = bool(squircle)
+		name = str(name or (slot if isinstance(slot, str) else type(widget).__name__))
+		visible = local.width() > 0.25 and local.height() > 0.25 and widget.isVisible() and not widget.isHidden()
+		mapped = self._mapHostRect(widget, local)
+		key = (_pointerKey(widget), slot)
+		entry = self._hostFaces.get(key)
+		changed = False
+		if entry is None:
+			pane = GlassPane(mapped, glass, radius, squircle, name)
+			pane.visible = visible
+			pane._view = self
+			self._hostFaces[key] = {'widget': widget, 'slot': slot, 'local': local, 'pane': pane}
+			self._panes.append(pane)
+			self._watchHostChain(widget)
+			changed = True
+		else:
+			self._hostFaces[key]['local'] = local
+			pane = entry['pane']
+			if (pane.rect != mapped or pane.style != glass or pane.radius != radius or pane.squircle != squircle
+			        or pane.visible != visible or pane.name != name):
+				self._cpuCache.pop(id(pane), None)
+				pane.rect = mapped
+				pane.style = glass
+				pane.radius = radius
+				pane.squircle = squircle
+				pane.visible = visible
+				pane.name = name
+				changed = True
+		if changed:
+			self._orderHostPanes()
+			self._changed()
+		self._scheduleHostPrune()
+		return True
+
+	def removeGlassFace(self, widget: QWidget, slot, *, notify: bool = True) -> bool:
+		"""Remove one hosted face of `widget` (for example a slider fill that became empty)."""
+		key = (_pointerKey(widget), slot)
+		if key not in self._hostFaces:
+			return False
+		self._removeHostFaceKey(key)
+		if notify:
+			self._refreshHostWatches()
+			self._changed()
+		return True
+
+	def removeGlassFaces(self, widget: QWidget) -> bool:
+		"""Remove every hosted face of `widget`; the widget falls back to the CPU glass face."""
+		widgetKey = _pointerKey(widget)
+		keys = [key for key, entry in self._hostFaces.items() if key[0] == widgetKey]
+		for key in keys:
+			self._removeHostFaceKey(key)
+		if keys:
+			self._refreshHostWatches()
+			self._changed()
+		return bool(keys)
+
+	def _removeHostFaceKey(self, key):
+		entry = self._hostFaces.pop(key, None)
+		if entry is None:
+			return
+		pane = entry['pane']
+		pane._view = None
+		try:
+			self._panes.remove(pane)
+		except ValueError:
+			pass
+		self._cpuCache.pop(id(pane), None)
+
+	def _clearHostFaces(self):
+		if not self._hostFaces and not self._hostWatched:
+			return
+		widgets = [entry['widget'] for entry in self._hostFaces.values()]
+		for key in list(self._hostFaces):
+			self._removeHostFaceKey(key)
+		for watched in list(self._hostWatched.values()):
+			try:
+				watched.removeEventFilter(self)
+			except RuntimeError:
+				pass
+		self._hostWatched.clear()
+		for widget in widgets:
+			try:
+				widget.update()
+			except RuntimeError:
+				pass
+
+	def _mapHostRect(self, widget: QWidget, local: QRectF) -> QRectF:
+		try:
+			origin = widget.mapTo(self, QPoint(0, 0))
+		except RuntimeError:
+			return QRectF(local)
+		return QRectF(origin.x() + local.x(), origin.y() + local.y(), local.width(), local.height())
+
+	def _watchHostChain(self, widget: QWidget):
+		w = widget
+		while w is not None and w is not self:
+			key = _pointerKey(w)
+			if key not in self._hostWatched:
+				try:
+					w.installEventFilter(self)
+				except RuntimeError:
+					break
+				self._hostWatched[key] = w
+			w = w.parentWidget()
+
+	def _refreshHostWatches(self):
+		wanted: dict[int, QWidget] = {}
+		for entry in self._hostFaces.values():
+			w = entry['widget']
+			while w is not None and w is not self:
+				wanted[_pointerKey(w)] = w
+				w = w.parentWidget()
+		for key in list(self._hostWatched):
+			if key not in wanted:
+				watched = self._hostWatched.pop(key)
+				try:
+					watched.removeEventFilter(self)
+				except RuntimeError:
+					pass
+		for key, w in wanted.items():
+			if key not in self._hostWatched:
+				try:
+					w.installEventFilter(self)
+				except RuntimeError:
+					continue
+				self._hostWatched[key] = w
+
+	def _orderHostPanes(self) -> bool:
+		"""Keep user panes first, then hosted widget faces ordered parent-before-child and by stacking."""
+		if not self._hostFaces:
+			return False
+		by_pane = {id(entry['pane']): entry for entry in self._hostFaces.values()}
+		rest = [pane for pane in self._panes if id(pane) not in by_pane]
+		hosted = [pane for pane in self._panes if id(pane) in by_pane]
+
+		def orderKey(entry):
+			chain = []
+			w = entry['widget']
+			while w is not None and w is not self:
+				parent = w.parentWidget()
+				if parent is None:
+					break
+				try:
+					kids = [child for child in parent.children() if isinstance(child, QWidget)]
+					index = kids.index(w)
+				except (ValueError, RuntimeError):
+					index = len(chain) + 1
+				chain.append(index)
+				w = parent
+			chain.reverse()
+			return (len(chain), tuple(chain))
+
+		try:
+			hosted.sort(key=lambda pane: orderKey(by_pane[id(pane)]))
+		except RuntimeError:
+			return False
+		ordered = rest + hosted
+		if [id(p) for p in ordered] != [id(p) for p in self._panes]:
+			self._panes[:] = ordered
+			return True
+		return False
+
+	def _syncHostFaces(self):
+		if self._gl is None or not self._hostFaces:
+			return
+		changed = False
+		drop = []
+		for key, entry in list(self._hostFaces.items()):
+			widget = entry['widget']
+			try:
+				if not self.isAncestorOf(widget):
+					drop.append(key)
+					continue
+				local = entry['local']
+				visible = (local.width() > 0.25 and local.height() > 0.25 and widget.isVisible()
+				           and not widget.isHidden())
+				mapped = self._mapHostRect(widget, local)
+			except RuntimeError:
+				drop.append(key)
+				continue
+			pane = entry['pane']
+			if pane.rect != mapped or pane.visible != visible:
+				pane.rect = mapped
+				pane.visible = visible
+				self._cpuCache.pop(id(pane), None)
+				changed = True
+		for key in drop:
+			self._removeHostFaceKey(key)
+			changed = True
+		if changed:
+			self._orderHostPanes()
+			self._refreshHostWatches()
+			self._changed()
+
+	def _dropHostFacesUnder(self, watched: QWidget):
+		watchedKey = _pointerKey(watched)
+		keys = []
+		for key, entry in list(self._hostFaces.items()):
+			under = key[0] == watchedKey
+			if not under:
+				try:
+					widget = entry['widget']
+					while widget is not None:
+						if _pointerKey(widget) == watchedKey:
+							under = True
+							break
+						widget = widget.parentWidget()
+				except RuntimeError:
+					under = True
+			if under:
+				keys.append(key)
+		for key in keys:
+			self._removeHostFaceKey(key)
+		if keys:
+			self._refreshHostWatches()
+			self._changed()
+
+	def _removeHostFacesForWidget(self, widget: QWidget):
+		if self.removeGlassFaces(widget):
+			return True
+		return False
+
+	def _scheduleHostPrune(self):
+		if self._hostFaces and not self._hostPruneTimer.isActive():
+			self._hostPruneTimer.start()
+
+	def _pruneHostFaces(self):
+		if self._gl is None or not self._hostFaces:
+			return
+		from PySide6.QtWidgets import QAbstractItemView, QMenu, QTabBar
+		drop = []
+		for key, entry in list(self._hostFaces.items()):
+			slot = entry['slot']
+			widget = entry['widget']
+			if not (isinstance(slot, tuple) and slot):
+				continue
+			kind = slot[0]
+			try:
+				if kind == 'row' and isinstance(widget, QAbstractItemView):
+					viewModel = widget.model()
+					row = int(slot[1])
+					if viewModel is None or row < 0 or row >= viewModel.rowCount():
+						drop.append(key)
+						continue
+					rect = widget.visualRect(viewModel.index(row, 0))
+					if not rect.isValid() or not rect.intersects(widget.viewport().rect()):
+						drop.append(key)
+				elif kind == 'tab' and isinstance(widget, QTabBar):
+					if int(slot[1]) >= widget.count():
+						drop.append(key)
+				elif kind == 'item' and isinstance(widget, QMenu):
+					action_id = slot[1]
+					if not any(id(action) == action_id for action in widget.actions()):
+						drop.append(key)
+			except RuntimeError:
+				drop.append(key)
+		if drop:
+			for key in drop:
+				self._removeHostFaceKey(key)
+			self._refreshHostWatches()
+			self._changed()
+
+	def eventFilter(self, watched, event):
+		try:
+			key = _pointerKey(watched)
+			known = key in self._hostWatched or any(faceKey[0] == key for faceKey in self._hostFaces)
+		except Exception:
+			known = False
+		if not known:
+			return super().eventFilter(watched, event)
+		kind = event.type()
+		if kind == QEvent.Type.Destroy:
+			self._dropHostFacesUnder(watched)
+			self._hostWatched.pop(key, None)
+			return False
+		if kind == QEvent.Type.DynamicPropertyChange:
+			try:
+				name = bytes(event.propertyName()).decode('ascii', 'ignore')
+			except Exception:
+				name = ''
+			if name == 'glass':
+				value = watched.property('glass') if isinstance(watched, QWidget) else None
+				if value in (None, False, '', 'off', 'none', 'false'):
+					self._removeHostFacesForWidget(watched)
+				else:
+					self._scheduleHostPrune()
+			return False
+		if kind in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
+		            QEvent.Type.ParentChange, QEvent.Type.ZOrderChange, QEvent.Type.WindowStateChange,
+		            QEvent.Type.LayoutRequest, QEvent.Type.Polish):
+			self._syncHostFaces()
+			if kind == QEvent.Type.ZOrderChange and self._orderHostPanes():
+				self._changed()
+			return False
+		if kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.HoverEnter, QEvent.Type.HoverLeave,
+		            QEvent.Type.FocusIn, QEvent.Type.FocusOut, QEvent.Type.MouseButtonPress,
+		            QEvent.Type.MouseButtonRelease, QEvent.Type.EnabledChange):
+			if isinstance(watched, QWidget):
+				watched.update()
+		return False
+
 	# Qt Properties so QSS `qproperty-merge: true` / Designer can set them
 	def _getMerge(self) -> bool:
 		return self._merge
@@ -525,20 +882,27 @@ class GlassView(QWidget):
 		painter = QPainter(self)
 		painter.drawImage(QRectF(self.rect()), self._backdrop)
 		dpr = self.devicePixelRatioF()
+		gh, gw = self._cpuGround.shape[:2]
+		viewRect = QRectF(self.rect())
 		for pane in self._panes:
-			key = (pane.rect.x(), pane.rect.y(), pane.rect.width(), pane.rect.height(), pane.style.key(),
-			       pane.radius, pane.squircle, dpr)
+			if not getattr(pane, 'visible', True):
+				continue
+			# A pane can hang outside the view (dragged, or a window clamped smaller than its layout): render only
+			# the part on the view so the CPU face never indexes outside the ground.
+			r = QRectF(pane.rect).intersected(viewRect)
+			if r.width() < 0.5 or r.height() < 0.5:
+				continue
+			key = (r.x(), r.y(), r.width(), r.height(), pane.style.key(), pane.radius, pane.squircle, dpr)
 			hit = self._cpuCache.get(id(pane))
 			if hit is None or hit[0] != key:
-				r = pane.rect
-				x = int(round(r.x() * dpr))
-				y = int(round(r.y() * dpr))
-				w = max(1, int(round(r.width() * dpr)))
-				h = max(1, int(round(r.height() * dpr)))
+				x = max(0, min(gw - 1, int(round(r.x() * dpr))))
+				y = max(0, min(gh - 1, int(round(r.y() * dpr))))
+				w = max(1, min(gw - x, int(round(r.width() * dpr))))
+				h = max(1, min(gh - y, int(round(r.height() * dpr))))
 				face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, pane.style, pane.squircle)
 				hit = (key, arrayToImage(face))
 				self._cpuCache[id(pane)] = hit
-			painter.drawImage(pane.rect, hit[1])
+			painter.drawImage(r, hit[1])
 		painter.end()
 
 	def _paneAt(self, pos: QPointF):
@@ -574,3 +938,19 @@ class GlassView(QWidget):
 			event.accept()
 			return
 		super().mouseReleaseEvent(event)
+
+
+class GlassSurface(GlassView):
+	"""A `GlassView` set up as a GPU control surface: child controls draw their glass faces on the GPU layer.
+
+	With a GPU tier active (the RHI tier on macOS, the OpenGL fallback elsewhere) `GlassStyle` sees the surface
+	above a control, registers the control's face as a `GlassPane` in view coordinates and skips the CPU face, so
+	the control only paints its text, icons and states over the GPU glass. When no GPU tier is available the
+	controls fall back to the CPU `GlassStyle` faces. Panes are not mouse-draggable by default. Top-level menus,
+	dialogs and tooltips are separate windows and keep their CPU faces.
+	"""
+
+	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, gpu_tier: str | None = None,
+	             merge: bool = False, merge_distance: float = 80.0, interactive: bool = False):
+		super().__init__(backdrop, parent, use_gpu=use_gpu, merge=merge, merge_distance=merge_distance,
+		                 interactive=interactive, gpu_tier=gpu_tier)

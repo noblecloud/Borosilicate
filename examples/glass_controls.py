@@ -2,8 +2,9 @@
 control, tabs, sidebar, lists, settings rows, colour swatches, cards, sparkline, weather/stat tiles, badge,
 spinner, notification, toast, media strip, toolbar, tooltip, popover, menu and dialog.
 
-	python examples/glass_controls.py            # window
+	python examples/glass_controls.py            # window (GPU tier when available, CPU fallback)
 	python examples/glass_controls.py --shot out.png
+	python examples/glass_controls.py --cpu      # force the CPU glass faces
 """
 import sys
 
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 W, H = 1360, 1220
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+from borosilicate import GlassSurface
 from borosilicate.controls import (GlassBadge, GlassCard, GlassCheckBox, GlassColorSwatch,
 								   GlassComboBox, GlassDialog, GlassGroupBox, GlassLineEdit,
 								   GlassListWidget, GlassMediaControls, GlassMenu, GlassNotification, GlassPopover,
@@ -63,7 +64,7 @@ def label(parent, text, x, y, w=600, h=26, size=15, weight=QFont.Weight.DemiBold
 	return item
 
 
-view = GlassView(use_gpu=False, interactive=False)
+view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 view.addPane(QRectF(40, 112, 1280, 152), PANE, radius=28, name='inputs')
@@ -275,4 +276,5 @@ menuButton.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 menuButton.customContextMenuRequested.connect(lambda pos: show_menu(menuButton.mapToGlobal(pos)))
 dialogButton.clicked.connect(show_dialog)
 tooltipButton.clicked.connect(show_tooltip)
+print(f'glass tier: {view.gpu_tier}' + (f' ({view._gpu_failure})' if view._gpu_failure else ''))
 sys.exit(c.run(view, 'Glass controls'))

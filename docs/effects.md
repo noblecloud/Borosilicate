@@ -2,7 +2,8 @@
 
 Three optional ways to put glass on things that are not a `GlassView`: `GlassEffect` (a `QGraphicsEffect` for any
 widget or graphics item), the QML module (`borosilicate.qml`), and `GlassStyle` (an experimental `QProxyStyle`). They all
-take the same glass specs as `GlassView` and build their faces with the CPU model, so the Qt-free core is unchanged.
+take the same glass specs as `GlassView` and use the CPU model, so the Qt-free core is unchanged; `GlassStyle`
+additionally hosts faces on the GPU layer when its widget sits inside a GPU `GlassView` or `GlassSurface`.
 
 ## GlassEffect (any widget or graphics item)
 
@@ -156,6 +157,12 @@ painted ancestor behind it, builds a glass face with the CPU tier and draws it i
 background. The style's `polish` sets `WA_StyledBackground` on widgets that already have the property; set the
 property before the widget is shown.
 
+Inside a `GlassSurface` (a `GlassView` subclass) or any `GlassView` with an active GPU tier, `GlassStyle` instead
+registers each widget's face as a `GlassPane` on the view and draws only the widget's own content on top. The pane is
+mapped into view coordinates and follows the widget on move, resize, show, hide, stacking and destruction; hover,
+press, checked, focus and disabled states update the pane's style. Separately owned top-level windows (menus,
+dialogs, tooltips) stay on the CPU tier and crop the view's backdrop under the window as their ground.
+
 The same property on a standard control replaces its panel or indicator with glass: `QPushButton`, `QToolButton`,
 `QLineEdit`, `QComboBox`, `QCheckBox`, `QRadioButton`, `QSlider`, `QProgressBar`, `QTabBar`, `QTabWidget`, `QMenu`,
 `QListWidget`, `QListView`, `QGroupBox` and `QToolBar`. Their labels, icons, focus, hover and pressed states still
@@ -177,12 +184,13 @@ or run a shader.
 Limits (the stage is experimental):
 
 - A top-level widget (a menu, popup, tooltip or dialog) captures the owner window's background when it has one.
-  Otherwise set `glassBackdrop`.
+  Otherwise set `glassBackdrop`. Over a GPU `GlassView` or `GlassSurface` the owner's backdrop under the window is
+  used, because `QWidget.render` does not capture the GPU canvas; the window itself keeps a CPU face.
 - Install the style on the application when style sheets are in use. Setting the style per widget under a parent
   style sheet is not supported (Qt's style proxy stacking).
-- The nearest painted ancestor is rendered and the face rebuilt on every repaint of the widget, so this is for static
-  panels and controls, not per-frame animation. Use `GlassView` (GPU) or `GlassEffect` with a fixed backdrop image
-  instead.
+- On the CPU tier the nearest painted ancestor is rendered and the face rebuilt on every repaint of the widget, so
+  this is for static panels and controls, not per-frame animation. Use a GPU `GlassSurface`/`GlassView`, or
+  `GlassEffect` with a fixed backdrop image, instead.
 
 ## Examples
 
@@ -190,4 +198,4 @@ Limits (the stage is experimental):
 |---|---|
 | `examples/effect.py` | `GlassEffect` on ordinary widgets: `backdrop='behind'`, a fixed image, and `'self'`. |
 | `examples/qml_glass.py` | The QML module, `Glass` on the CPU and (with `--gpu`) `GlassEffect` as a ShaderEffect. |
-| `examples/glass_controls.py` | The glass controls kit: buttons, inputs, pickers, tabs, sidebar, rows, tiles, cards, sparkline, notifications, popover, menu and dialog over a colourful backdrop. |
+| `examples/glass_controls.py` | The glass controls kit on a `GlassSurface` (GPU tier when available): buttons, inputs, pickers, tabs, sidebar, rows, tiles, cards, sparkline, notifications, popover, menu and dialog over a colourful backdrop. |

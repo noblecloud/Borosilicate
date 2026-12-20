@@ -18,7 +18,8 @@ Custom controls here (`GlassCard`, `GlassSidebar`, `GlassListRow`, `GlassSetting
 `GlassSegmentedControl`, `GlassSpinner`, `GlassBadge`, `GlassNotification`, `GlassToast`, `GlassMediaControls`,
 `GlassColorSwatch`, `GlassSparkline`, `GlassStatTile`, `GlassWeatherTile`, `GlassPopover`, `GlassDialog`,
 `GlassTooltip`, `GlassMenu`) use the same `PE_Widget` glass face from `GlassStyle`, so they compose over any painted
-backdrop, `GlassView` pane or other glass card. They are CPU-tier faces like `GlassStyle` itself.
+backdrop, `GlassView` pane or other glass card. On the CPU tier the face is painted into the widget; inside a GPU
+`GlassSurface` or GPU `GlassView` the face is hosted on the view's GPU layer instead.
 """
 from __future__ import annotations
 

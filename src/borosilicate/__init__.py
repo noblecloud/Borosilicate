@@ -3,6 +3,7 @@
 Public API:
     Glass, decode, render      model: glass specs, edges/Snell tables, CPU faces (numpy + optional C/Rust kernels)
     GlassPane, GlassView       widgets: add glass panes to a widget; GPU (Qt RHI, OpenGL 4.1 fallback) with CPU fallback
+    GlassSurface               a GlassView that hosts GlassStyle controls' faces on its GPU layer
     GlassEffect                effects: a QGraphicsEffect (CPU face) for any widget or QGraphicsItem
     GlassStyle                 style: experimental QProxyStyle painting glass behind widgets and standard controls with `glass` set
     GlassPushButton, ...       controls: drop-in glass controls (buttons, fields, switches, segmented controls, ...)
@@ -18,7 +19,7 @@ from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, Glass, LIQUID, SN
                     SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable, pchip, render,
                     roundedRectDistance)
 from .style import GlassStyle
-from .widgets import GlassPane, GlassView
+from .widgets import GlassPane, GlassSurface, GlassView
 from .controls import (DEFAULT_GLASS, GlassActivityIndicator, GlassBadge, GlassCard, GlassChart, GlassCheckBox,
                        GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog, GlassGroupBox, GlassLineEdit,
                        GlassListRow, GlassListWidget, GlassMediaControls, GlassMenu, GlassModal, GlassNotification,
@@ -39,7 +40,7 @@ __all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', '
            'GlassListWidget', 'GlassMediaControls', 'GlassMenu', 'GlassModal', 'GlassNotification', 'GlassPane',
            'GlassPill', 'GlassPopover', 'GlassProgressBar', 'GlassPushButton', 'GlassRadioButton',
            'GlassSearchField', 'GlassSegmentedControl', 'GlassSettingsRow', 'GlassSidebar', 'GlassSlider',
-           'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStyle', 'GlassSwitch', 'GlassTabWidget',
+           'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStyle', 'GlassSurface', 'GlassSwitch', 'GlassTabWidget',
            'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip', 'GlassView',
            'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode', 'decodeEdge',
            'edgeHeight', 'edgeTable', 'example_playground', 'pchip', 'render', 'roundedRectDistance', '__version__']

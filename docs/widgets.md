@@ -94,6 +94,9 @@ view.paneMoved.connect(lambda pane: print(pane.name, pane.rect))
 - When a GPU tier is active, a transparent child widget fills the view and draws everything: a `QRhiWidget` on the
   `'rhi'` tier or a `QOpenGLWidget` on the `'opengl'` tier. It is transparent to the mouse, so the view receives the
   events.
+- A GPU view also hosts `GlassStyle` child controls: their glass faces are registered as panes on the GPU layer,
+  mapped to the widget and synced on move, resize, show/hide, stacking and destruction. `GlassSurface` is a
+  `GlassView` subclass with `interactive=False` by default for this; see [Glass controls](controls.md).
 
 ### Using the CPU model on your own painter
 
@@ -150,6 +153,7 @@ you, and you rarely need to build one yourself.
 | `radius` | Corner radius in logical pixels, a float. Clamped to half the short side; at half the short side (or more) the pane is a circle or capsule, whatever `squircle` says. |
 | `squircle` | `True` for continuous-curvature corners, `False` for circular arcs. Ignored when `radius` is half the short side or more. |
 | `name` | A string you can use to tell panes apart. |
+| `visible` | Default `True`; set `False` to skip drawing the pane while keeping its place in the stack. |
 
 `pane.geometry()` returns a copy of `rect`.
 

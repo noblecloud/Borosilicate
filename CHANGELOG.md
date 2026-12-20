@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Glass controls on the GPU tier: add `GlassSurface` (a `GlassView` subclass, `interactive=False` by default) and
+  host `GlassStyle` child faces on any `GlassView` whose GPU tier is active. Each control's face is registered as a
+  `GlassPane` mapped to view coordinates and kept in sync on move, resize, show/hide, stacking and destruction;
+  hover, press, checked and focus states update the pane style, sliders, progress bars, tabs and list rows own
+  multiple panes, and custom controls using `PE_Widget` or `paintWidgetGlass` are hosted the same way. Controls
+  stay transparent and keep painting their text, icons, indicators and focus rings over the GPU layer. The CPU
+  fallback is unchanged; top-level menus, dialogs and tooltips keep CPU faces grounded on the view's backdrop.
+  `QPushButton` and `QToolButton` now get glass faces on the macOS base style too, where the button bevel and
+  label hooks differ from Fusion. `examples/glass_controls.py` uses `GlassSurface` and prints the tier. Add
+  `tests/test_glass_controls_gpu.py` and update the docs.
 - CI: the Windows Direct3D 11 and macOS Metal steps now run each pytest command as its own step, so a failure in
   the first command cannot hide behind the next one, and every GPU command passes `-rs` to print skip reasons.
   Failed parity tests write full-colour CPU, RHI and OpenGL PNGs plus difference maps to
