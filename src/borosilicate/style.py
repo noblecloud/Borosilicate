@@ -66,6 +66,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
                                QStyleOptionMenuItem, QTabBar, QTabWidget, QToolBar, QToolButton, QWidget)
 
 from . import model
+from ._ink import checkPath, focusHalo, raisedKnob
+from .palette import accent, isDark, role, withAlpha
 from .widgets import GlassView, _loadImage, arrayToImage, imageToArray
 
 __all__ = ('GlassStyle',)
@@ -152,6 +154,18 @@ class GlassStyle(QProxyStyle):
 					widget.setPalette(palette)
 				except Exception:  # noqa: BLE001
 					pass
+
+	def pixelMetric(self, metric, option=None, widget=None):
+		if widget is not None and self._glassSpec(widget) is not None:
+			pm = QStyle.PixelMetric
+			if metric in (pm.PM_IndicatorWidth, pm.PM_IndicatorHeight, pm.PM_ExclusiveIndicatorWidth,
+			              pm.PM_ExclusiveIndicatorHeight) and isinstance(widget, (QCheckBox, QRadioButton)):
+				return 16
+			if metric == pm.PM_SliderLength and isinstance(widget, QAbstractSlider):
+				return 26
+			if metric == pm.PM_SliderThickness and isinstance(widget, QAbstractSlider):
+				return 26
+		return super().pixelMetric(metric, option, widget)
 
 	def drawPrimitive(self, element, option, painter, widget=None):
 		if widget is not None and id(widget) not in self._active:
@@ -551,6 +565,19 @@ class GlassStyle(QProxyStyle):
 		if element == pe.PE_PanelLineEdit:
 			self._paintControlFace(widget, painter, QRectF(widget.rect()), glass, state, 'pill', focus=True, slot='panel')
 			return True
+		if element == pe.PE_FrameTabBarBase and isinstance(widget, QTabBar) and widget.count():
+			# the capsule track a segmented tab bar sits in
+			bounds = QRectF(widget.tabRect(0))
+			for i in range(1, widget.count()):
+				bounds = bounds.united(QRectF(widget.tabRect(i)))
+			bounds = bounds.adjusted(-2.0, -2.0, 2.0, 2.0)
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(role('controlFill', isDark(widget)))
+			painter.drawRoundedRect(bounds, bounds.height() / 2.0, bounds.height() / 2.0)
+			painter.restore()
+			return True
 		if element in (pe.PE_FrameLineEdit, pe.PE_FrameTabBarBase, pe.PE_FrameDefaultButton):
 			return True
 		if element == pe.PE_FrameFocusRect:
@@ -581,58 +608,79 @@ class GlassStyle(QProxyStyle):
 		return False
 
 	def _paintCheckIndicator(self, widget, option, painter, glass, radio: bool):
-		rect = QRectF(option.rect)
+		box = QRectF(option.rect)
+		size = min(16.0, box.width(), box.height())
+		rect = QRectF(box.center().x() - size / 2.0, box.center().y() - size / 2.0, size, size)
 		press = getattr(widget, '_pressRect', None)
 		if callable(press):
 			rect = press(rect)
 		state = option.state
-		kind = 'circle' if radio else 'check'
-		squircle = False if radio else None
-		self._paintControlFace(widget, painter, rect, glass, state, kind, squircle=squircle, slot='indicator')
-		if self._isFocused(widget, option):
-			radius = rect.width() / 2.0 if radio else self._radius(widget, rect, kind)
-			self._drawFocusRing(widget, painter, rect, radius)
-		color = widget.palette().color(QPalette.ColorRole.Text)
-		if not color.isValid():
-			color = QColor('#ffffff')
+		host = self._gpuHost(widget)
+		if host is not None:
+			host.removeGlassFace(widget, 'indicator')
+		dark = isDark(widget)
+		enabled = bool(state & QStyle.StateFlag.State_Enabled)
 		checked = bool(state & QStyle.StateFlag.State_On)
 		partial = bool(state & QStyle.StateFlag.State_NoChange)
+		filled = checked or partial
+		hover = bool(state & QStyle.StateFlag.State_MouseOver) and enabled
+		sunken = bool(state & QStyle.StateFlag.State_Sunken) and enabled
+		rad = size / 2.0 if radio else 4.0
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		if not checked and not partial:
-			outline = QColor(color)
-			outline.setAlpha(120)
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(outline, max(1.3, min(rect.width(), rect.height()) * 0.07)))
-			if radio:
-				painter.drawEllipse(rect.adjusted(2.4, 2.4, -2.4, -2.4))
+		if not enabled:
+			painter.setOpacity(painter.opacity() * 0.4)
+		if filled:
+			fill = accent(widget, dark)
+			if sunken:
+				fill = fill.darker(112)
+			elif hover:
+				fill = fill.lighter(106)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(fill)
+			painter.drawRoundedRect(rect, rad, rad)
+			# a faint top light keeps the filled shape from reading flat
+			gloss = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+			gloss.setColorAt(0.0, QColor(255, 255, 255, 46))
+			gloss.setColorAt(0.6, QColor(255, 255, 255, 0))
+			painter.setBrush(gloss)
+			painter.drawRoundedRect(rect, rad, rad)
+		else:
+			face = role('controlFill', True) if dark else role('knob', False)
+			if dark:
+				face = withAlpha(role('knob', True), 0.12)
 			else:
-				rad = self._radius(widget, rect, 'check')
-				painter.drawRoundedRect(rect.adjusted(1.8, 1.8, -1.8, -1.8), max(0.0, rad - 1.0), max(0.0, rad - 1.0))
+				face.setAlphaF(0.92)
+			if sunken:
+				face = face.darker(108) if not dark else withAlpha(role('knob', True), 0.2)
+			elif hover and dark:
+				face = withAlpha(role('knob', True), 0.17)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(face)
+			painter.drawRoundedRect(rect, rad, rad)
+			# a subtle inner shadow along the top edge, then the 1 px border
+			inner = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+			inner.setColorAt(0.0, withAlpha(role('shadow', dark), 0.5))
+			inner.setColorAt(0.28, QColor(0, 0, 0, 0))
+			painter.setBrush(inner)
+			painter.drawRoundedRect(rect, rad, rad)
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(role('tertiaryLabel', dark), 1.0))
+			painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), max(0.0, rad - 0.5), max(0.0, rad - 0.5))
+		mark = QColor(255, 255, 255)
 		if radio:
 			if checked:
+				dot = size * 0.40
 				painter.setPen(Qt.PenStyle.NoPen)
-				painter.setBrush(color)
-				r = max(1.5, min(rect.width(), rect.height()) * 0.20)
-				painter.drawEllipse(rect.center(), r, r)
-		else:
-			if checked or partial:
-				pen = QPen(color, max(1.6, min(rect.width(), rect.height()) * 0.11), Qt.PenStyle.SolidLine,
-				           Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-				painter.setPen(pen)
-				painter.setBrush(Qt.BrushStyle.NoBrush)
-				cx, cy = rect.center().x(), rect.center().y()
-				s = min(rect.width(), rect.height()) * 0.22
-				path = QPainterPath()
-				if partial:
-					path.moveTo(cx - s, cy)
-					path.lineTo(cx + s, cy)
-				else:
-					path.moveTo(cx - s, cy)
-					path.lineTo(cx - s * 0.15, cy + s * 0.72)
-					path.lineTo(cx + s, cy - s * 0.62)
-				painter.drawPath(path)
+				painter.setBrush(mark)
+				painter.drawEllipse(rect.center(), dot / 2.0, dot / 2.0)
+		elif filled:
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(mark, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+			painter.drawPath(checkPath(rect, mixed=partial and not checked))
 		painter.restore()
+		if enabled and self._isFocused(widget, option):
+			focusHalo(painter, widget, rect, rad)
 
 	def _paintItemRow(self, widget, option, painter, glass, state):
 		selected = bool(state & QStyle.StateFlag.State_Selected)
@@ -680,28 +728,57 @@ class GlassStyle(QProxyStyle):
 		if element == ce.CE_TabBarTabShape:
 			rect = QRectF(option.rect)
 			selected = bool(state & QStyle.StateFlag.State_Selected)
-			base_tint = glass.tintAmount * (1.0 if selected else 0.35)
-			modulated = replace(glass, tintAmount=min(1.0, base_tint + (0.24 if selected else 0.0)),
-			                    shine=glass.shine * (1.25 if selected else 0.68))
-			slot = 'tab'
-			try:
-				if isinstance(widget, QTabBar):
-					index = widget.tabAt(option.rect.center())
-					if index >= 0:
-						slot = ('tab', int(index))
-			except Exception:  # noqa: BLE001
-				pass
-			self._paintControlFace(widget, painter, rect, modulated, state, 'tab', slot=slot)
+			hover = bool(state & QStyle.StateFlag.State_MouseOver) and bool(state & QStyle.StateFlag.State_Enabled)
+			dark = isDark(widget)
+			host = self._gpuHost(widget)
+			if host is not None:
+				try:
+					host.removeGlassFace(widget, ('tab', int(widget.tabAt(option.rect.center()))))
+				except Exception:  # noqa: BLE001
+					pass
+			capsule = rect.adjusted(1.0, 1.0, -1.0, -1.0)
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			if isinstance(widget, QTabBar) and widget.count():
+				# the capsule track under every tab, laid down by whichever tab Qt paints first
+				first = 1 if (widget.currentIndex() == 0 and widget.count() > 1) else 0
+				if widget.tabAt(option.rect.center()) == first:
+					bounds = QRectF(widget.tabRect(0))
+					for i in range(1, widget.count()):
+						bounds = bounds.united(QRectF(widget.tabRect(i)))
+					bounds = bounds.adjusted(-2.0, -2.0, 2.0, 2.0)
+					painter.setPen(Qt.PenStyle.NoPen)
+					painter.setBrush(role('controlFill', dark))
+					painter.drawRoundedRect(bounds, bounds.height() / 2.0, bounds.height() / 2.0)
+			if not bool(state & QStyle.StateFlag.State_Enabled):
+				painter.setOpacity(painter.opacity() * 0.4)
+			if selected:
+				raisedKnob(painter, capsule, dark, faceAlpha=0.3 if dark else 1.0)
+			elif hover:
+				painter.setPen(Qt.PenStyle.NoPen)
+				painter.setBrush(role('controlFill', dark))
+				painter.drawRoundedRect(capsule, capsule.height() / 2.0, capsule.height() / 2.0)
+			painter.restore()
 			return True
 		if element == ce.CE_ProgressBarGroove:
-			rect = QRectF(widget.rect())
-			self._paintControlFace(widget, painter, rect, glass, state, 'pill', slot='track')
+			host = self._gpuHost(widget)
+			if host is not None:
+				host.removeGlassFace(widget, 'track')
+			track = self._progressTrack(widget, state)
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			if not bool(state & QStyle.StateFlag.State_Enabled):
+				painter.setOpacity(painter.opacity() * 0.4)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(role('track', isDark(widget)))
+			painter.drawRoundedRect(track, min(track.width(), track.height()) / 2.0, min(track.width(), track.height()) / 2.0)
+			painter.restore()
 			return True
 		if element == ce.CE_ProgressBarContents:
 			self._paintProgressContents(widget, option, painter, glass, state)
 			return True
 		if element == ce.CE_ProgressBarLabel:
-			self._paintProgressLabel(widget, option, painter)
+			# The bar is a thin track; a percentage, if wanted, goes beside it.
 			return True
 		if element == ce.CE_MenuItem:
 			return self._drawMenuItem(widget, option, painter, glass, state)
@@ -751,61 +828,67 @@ class GlassStyle(QProxyStyle):
 		painter.drawText(QRectF(widget.rect()), int(Qt.AlignmentFlag.AlignCenter), text)
 		painter.restore()
 
+	def _progressTrack(self, widget, state) -> QRectF:
+		"""The thin capsule a progress bar draws: 4 to 6 px, centred across the widget's short side."""
+		rect = QRectF(widget.rect())
+		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or rect.width() >= rect.height()
+		thickness = max(2.0, min(6.0, (rect.height() if horizontal else rect.width()) * 0.5))
+		if horizontal:
+			return QRectF(rect.left(), rect.center().y() - thickness / 2.0, rect.width(), thickness)
+		return QRectF(rect.center().x() - thickness / 2.0, rect.top(), thickness, rect.height())
+
 	def _paintProgressContents(self, widget, option, painter, glass, state):
 		host = self._gpuHost(widget)
+		if host is not None:
+			host.removeGlassFace(widget, 'fill')
 		try:
 			minimum = float(option.minimum)
 			maximum = float(option.maximum)
 			value = float(option.progress)
 		except Exception:  # noqa: BLE001
 			return
-		rect = QRectF(widget.rect())
-		indeterminate = (maximum > minimum and bool(widget.property('indeterminate'))) or (maximum <= minimum and bool(widget.property('indeterminate')))
+		track = self._progressTrack(widget, state)
+		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or track.width() >= track.height()
+		indeterminate = bool(widget.property('indeterminate'))
 		if getattr(widget, 'isIndeterminate', None) is not None:
 			try:
 				indeterminate = bool(widget.isIndeterminate())
 			except Exception:  # noqa: BLE001
 				pass
+		radius = min(track.width(), track.height()) / 2.0
+		fill = None
 		if indeterminate:
-			h = max(1.0, rect.height())
-			pad = max(1.0, min(h * 0.14, 4.0))
-			track = rect.adjusted(pad, pad, -pad, -pad)
 			phase = float(getattr(widget, 'progressPhase', lambda: 0.0)())
-			span = max(1.0, track.width() * 0.34)
-			x = track.left() - span + (track.width() + span) * max(0.0, min(1.0, phase))
-			fill = QRectF(max(track.left(), x), track.top(), min(span, track.right() - max(track.left(), x)), track.height())
-			if fill.width() > 0.5 and fill.height() > 0.5:
-				modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.18), shine=glass.shine * 1.15)
-				self._paintControlFace(widget, painter, fill, modulated, state, 'pill', slot='fill')
-				self._drawAccentPill(widget, painter, fill, 115)
-			elif host is not None:
-				host.removeGlassFace(widget, 'fill')
-			return
-		span = maximum - minimum
-		if span <= 0:
-			if host is not None:
-				host.removeGlassFace(widget, 'fill')
-			return
-		fraction = max(0.0, min(1.0, (value - minimum) / span))
-		if fraction <= 0.0:
-			if host is not None:
-				host.removeGlassFace(widget, 'fill')
-			return
-		h = max(1.0, rect.height())
-		pad = max(1.0, min(h * 0.14, 4.0))
-		track = rect.adjusted(pad, pad, -pad, -pad)
-		horizontal = bool(state & QStyle.StateFlag.State_Horizontal)
-		if horizontal:
-			fill = QRectF(track.left(), track.top(), track.width() * fraction, track.height())
+			if horizontal:
+				span = max(1.0, track.width() * 0.34)
+				x = track.left() - span + (track.width() + span) * max(0.0, min(1.0, phase))
+				fill = QRectF(x, track.top(), span, track.height())
+			else:
+				span = max(1.0, track.height() * 0.34)
+				y = track.top() - span + (track.height() + span) * max(0.0, min(1.0, phase))
+				fill = QRectF(track.left(), y, track.width(), span)
 		else:
-			fill = QRectF(track.left(), track.bottom() - track.height() * fraction, track.width(), track.height() * fraction)
-		if fill.width() < 0.5 or fill.height() < 0.5:
-			if host is not None:
-				host.removeGlassFace(widget, 'fill')
+			span = maximum - minimum
+			fraction = max(0.0, min(1.0, (value - minimum) / span)) if span > 0 else 0.0
+			if fraction > 0.0:
+				if horizontal:
+					fill = QRectF(track.left(), track.top(), max(track.height(), track.width() * fraction), track.height())
+				else:
+					length = max(track.width(), track.height() * fraction)
+					fill = QRectF(track.left(), track.bottom() - length, track.width(), length)
+		if fill is None:
 			return
-		modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.18), shine=glass.shine * 1.15)
-		self._paintControlFace(widget, painter, fill, modulated, state, 'pill', slot='fill')
-		self._drawAccentPill(widget, painter, fill, 85)
+		painter.save()
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		if not bool(state & QStyle.StateFlag.State_Enabled):
+			painter.setOpacity(painter.opacity() * 0.4)
+		clip = QPainterPath()
+		clip.addRoundedRect(track, radius, radius)
+		painter.setClipPath(clip)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(accent(widget, isDark(widget)))
+		painter.drawRoundedRect(fill, radius, radius)
+		painter.restore()
 
 	def _drawMenuItem(self, widget, option, painter, glass, state) -> bool:
 		slot = ('item', str(getattr(option, 'text', '')))
@@ -912,37 +995,21 @@ class GlassStyle(QProxyStyle):
 		if groove.width() < 2 or groove.height() < 2:
 			return
 		host = self._gpuHost(widget)
-		if host is not None:
-			dpr = 1.0
-			ground = None
-		else:
-			dpr = self._dpr(painter, widget)
-			ground = self._ground(widget, dpr)
+		for slot in ('groove', 'fill', 'lens'):
+			if host is not None:
+				host.removeGlassFace(widget, slot)
+		dark = isDark(widget)
+		enabled = bool(state & QStyle.StateFlag.State_Enabled)
 		g = QRectF(groove)
-		if g.height() < 8 and g.width() > g.height():
-			cy = g.center().y()
-			g = QRectF(g.left(), cy - 4.0, g.width(), 8.0)
-		elif g.width() < 8 and g.height() > g.width():
-			cx = g.center().x()
-			g = QRectF(cx - 4.0, g.top(), 8.0, g.height())
-		self._paintControlFace(widget, painter, g, glass, state, 'pill', ground=ground, dpr=dpr, slot='groove')
-		text_color = widget.palette().color(QPalette.ColorRole.Text)
-		light_text = text_color.isValid() and text_color.lightness() > 128
-		rail = QColor(255, 255, 255, 58) if light_text else QColor(24, 24, 34, 58)
 		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or g.width() >= g.height()
-		painter.save()
-		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(rail)
+		thickness = 5.0
 		if horizontal:
-			track_rail = QRectF(g.left() + 2.0, g.center().y() - 2.0, max(0.0, g.width() - 4.0), 4.0)
+			g = QRectF(g.left(), g.center().y() - thickness / 2.0, g.width(), thickness)
 		else:
-			track_rail = QRectF(g.center().x() - 2.0, g.top() + 2.0, 4.0, max(0.0, g.height() - 4.0))
-		painter.drawRoundedRect(track_rail, 2.0, 2.0)
-		painter.restore()
+			g = QRectF(g.center().x() - thickness / 2.0, g.top(), thickness, g.height())
 		h = QRectF(handle)
 		if h.width() < 2 or h.height() < 2:
-			h = QRectF(g.center().x() - 9, g.center().y() - 9, 18, 18)
+			h = QRectF(g.center().x() - 13, g.center().y() - 8, 26, 16)
 		lift = 0.0
 		liftFn = getattr(widget, 'sliderLift', None)
 		if callable(liftFn):
@@ -950,99 +1017,42 @@ class GlassStyle(QProxyStyle):
 				lift = float(liftFn())
 			except Exception:  # noqa: BLE001
 				lift = 0.0
-		lift = max(0.0, lift)
-		thumbScale = 0.6 + 0.4 * lift
-		baseSize = max(h.width(), h.height(), 20.0)
+		lift = max(0.0, min(1.0, lift))
+		# A capsule knob wider than tall (taller than wide when the slider is vertical), growing while held.
+		along, across = 24.0, 16.0
+		grow = 1.0 + 0.22 * lift
 		cx, cy = h.center().x(), h.center().y()
-		thumbRect = QRectF(cx - baseSize / 2.0, cy - baseSize / 2.0, baseSize, baseSize)
-		lifted = thumbRect.adjusted(-(thumbRect.width() * (thumbScale - 1.0) / 2.0),
-									-(thumbRect.height() * (thumbScale - 1.0) / 2.0),
-									thumbRect.width() * (thumbScale - 1.0) / 2.0,
-									thumbRect.height() * (thumbScale - 1.0) / 2.0)
-		# Held, the thumb becomes a lens: the track under it reads thicker and a glass dome rings it.
-		magnified = QRectF(g.left(), g.center().y() - max(2.0, g.height() * 0.5 * (0.6 + 0.4 * min(1.0, lift))),
-						   g.width(), max(4.0, g.height() * (0.6 + 0.4 * min(1.0, lift))))
-		if lift > 0.01:
-			lensGlass = replace(glass, tintAmount=max(0.05, glass.tintAmount * (1.0 - 0.55 * min(1.0, lift))),
-								shine=glass.shine * 1.12)
-			self._paintControlFace(widget, painter, magnified, lensGlass, state, 'pill', slot='lens')
-			# a faint lens dome over the track around the thumb
-			sheen = QLinearGradient(lifted.topLeft(), lifted.bottomRight())
-			sheen.setColorAt(0.0, QColor(255, 255, 255, int(48 * min(1.0, lift))))
-			sheen.setColorAt(0.55, QColor(255, 255, 255, 0))
-			sheen.setColorAt(1.0, QColor(255, 255, 255, int(24 * min(1.0, lift))))
-			painter.save()
-			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-			painter.setPen(QPen(QColor(255, 255, 255, int(55 * min(1.0, lift))), 1.0))
-			painter.setBrush(sheen)
-			painter.drawEllipse(lifted)
-			painter.restore()
-		elif host is not None:
-			host.removeGlassFace(widget, 'lens')
-		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or g.width() >= g.height()
-		try:
-			sliderPos = float(option.sliderPosition)
-			sliderMin = float(option.minimum)
-			sliderMax = float(option.maximum)
-			sliderFrac = (sliderPos - sliderMin) / (sliderMax - sliderMin) if sliderMax > sliderMin else 0.0
-		except Exception:  # noqa: BLE001
-			sliderFrac = 0.5
-		sliderFrac = max(0.0, min(1.0, sliderFrac))
 		if horizontal:
-			end = g.left() + g.width() * sliderFrac
-			fill = QRectF(g.left(), g.top(), max(0.0, end - g.left()), g.height())
+			knob = QRectF(cx - along * grow / 2.0, cy - across * grow / 2.0, along * grow, across * grow)
 		else:
-			start = g.bottom() - g.height() * sliderFrac
-			fill = QRectF(g.left(), start, g.width(), max(0.0, g.bottom() - start))
-		if fill.width() > 0.5 and fill.height() > 0.5:
-			fillGlass = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.16), shine=glass.shine * 1.1)
-			self._paintControlFace(widget, painter, fill, fillGlass, QStyle.StateFlag.State_Enabled, 'pill', ground=ground,
-			                       dpr=dpr, slot='fill')
-			self._drawAccentPill(widget, painter, fill, 105)
-		elif host is not None:
-			host.removeGlassFace(widget, 'fill')
-		# The magnified track under the lens is drawn before the thumb so it reads through the faded lens face.
-		if lift > 0.01:
-			line = QRectF(g.left(), g.center().y() - max(1.5, 3.0 * (0.6 + 0.4 * min(1.0, lift))),
-					  g.width(), max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift)))) if horizontal else QRectF(
-						  g.center().x() - max(1.5, 3.0 * (0.6 + 0.4 * min(1.0, lift))), g.top(),
-						  max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift))), g.height())
-			fillAlpha = min(1.0, lift) * 0.85
-			rail = QColor(text_color)
-			rail.setAlpha(int(40 * fillAlpha))
-			painter.save()
-			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-			painter.setPen(Qt.PenStyle.NoPen)
-			painter.setBrush(rail)
-			painter.drawRoundedRect(line, min(line.width(), line.height()) / 2.0, min(line.width(), line.height()) / 2.0)
-			if fill.width() > 0.5 and fill.height() > 0.5:
-				accent = self._accentColor(widget)
-				accent.setAlpha(int(170 * fillAlpha))
-				painter.setBrush(accent)
-				if horizontal:
-					painter.drawRoundedRect(fill.adjusted(0.0, (fill.height() - line.height()) / 2.0, 0.0,
-														 -(fill.height() - line.height()) / 2.0), line.height() / 2.0, line.height() / 2.0)
-				else:
-					painter.drawRoundedRect(fill.adjusted((fill.width() - line.width()) / 2.0, 0.0,
-														 -(fill.width() - line.width()) / 2.0, 0.0), line.width() / 2.0, line.width() / 2.0)
-			painter.restore()
-		handleGlass = self._stateGlass(glass, state | QStyle.StateFlag.State_On, 1.0)
-		handleGlass = replace(handleGlass, tintAmount=handleGlass.tintAmount * (1.0 - 0.95 * min(1.0, lift)),
-							  shine=handleGlass.shine * (1.0 + 0.10 * min(1.0, lift)))
+			knob = QRectF(cx - across * grow / 2.0, cy - along * grow / 2.0, across * grow, along * grow)
+		try:
+			frac = (float(option.sliderPosition) - float(option.minimum)) / (float(option.maximum) - float(option.minimum))
+		except Exception:  # noqa: BLE001
+			frac = 0.5
+		frac = max(0.0, min(1.0, frac))
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		if not enabled:
+			painter.setOpacity(painter.opacity() * 0.4)
 		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(QColor(0, 0, 0, 82))
-		painter.drawEllipse(lifted.translated(0.0, 1.8))
+		painter.setBrush(role('track', dark))
+		painter.drawRoundedRect(g, thickness / 2.0, thickness / 2.0)
+		if horizontal:
+			fill = QRectF(g.left(), g.top(), max(0.0, cx - g.left()), g.height())
+		else:
+			fill = QRectF(g.left(), cy, g.width(), max(0.0, g.bottom() - cy))
+		if fill.width() > 0.5 and fill.height() > 0.5 and frac > 0.0:
+			painter.setBrush(accent(widget, dark))
+			painter.drawRoundedRect(fill, thickness / 2.0, thickness / 2.0)
+		radius = min(knob.width(), knob.height()) / 2.0
+		if lift > 0.01:
+			# Held, the knob turns into a clear glass lens over the track.
+			lensGlass = replace(glass, tintAmount=max(0.04, glass.tintAmount * (1.0 - 0.6 * lift)), shine=glass.shine * 1.12)
+			self._paintControlFace(widget, painter, knob, lensGlass, state, 'pill', slot='handle')
+		elif host is not None:
+			host.removeGlassFace(widget, 'handle')
+		raisedKnob(painter, knob, dark, lens=lift, radius=radius)
 		painter.restore()
-		self._paintControlFace(widget, painter, lifted, handleGlass, state, 'circle', squircle=False, ground=ground,
-							   dpr=dpr, slot='handle')
-		painter.save()
-		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		painter.setBrush(Qt.BrushStyle.NoBrush)
-		handle_rim = QColor(255, 255, 255, 165) if light_text else QColor(24, 24, 34, 78)
-		painter.setPen(QPen(handle_rim, 1.0))
-		painter.drawEllipse(lifted.adjusted(0.5, 0.5, -0.5, -0.5))
-		painter.restore()
-		if self._isFocused(widget, option):
-			self._drawFocusRing(widget, painter, lifted, min(lifted.width(), lifted.height()) / 2.0)
+		if enabled and self._isFocused(widget, option):
+			focusHalo(painter, widget, knob, radius)

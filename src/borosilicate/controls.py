@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboB
 							   QVBoxLayout, QWidget)
 
 from . import motion
+from ._ink import dimmed, focusHalo, raisedKnob
+from .palette import accent, isDark, role, withAlpha
 from .style import GlassStyle
 
 __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLASS_DARK', 'GlassPushButton',
@@ -1509,7 +1511,7 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.setCursor(Qt.CursorShape.PointingHandCursor)
 		self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-		self._switchPhysics = motion.SwitchPhysics(bool(checked), travel=22.0)
+		self._switchPhysics = motion.SwitchPhysics(bool(checked), travel=14.0)
 		self._switchNow = 0.0
 		self._switchClock = _MotionClock(self, self._switchStep)
 		self.setChecked(bool(checked))
@@ -1613,63 +1615,31 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		dark = isDark(self)
+		dimmed(painter, self.isEnabled())
 		w, h = self.width(), self.height()
-		track = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+		# The track leaves 3 px all round so the focus halo stays inside the widget.
+		track = QRectF(3.0, 3.0, w - 6.0, h - 6.0)
 		trackRadius = track.height() / 2.0
-		text = self.palette().color(QPalette.ColorRole.Text)
-		if not text.isValid():
-			text = QColor('#ffffff')
-		light_text = text.lightness() > 128
-		off = QColor(255, 255, 255, 78) if light_text else QColor(18, 20, 30, 74)
-		accent = self.palette().color(QPalette.ColorRole.Highlight)
-		if not accent.isValid():
-			accent = QColor('#34c759')
-		# The track: off colour with the on fill fading over it through the colour spring.
-		painter.setPen(QPen(QColor(255, 255, 255, 65) if light_text else QColor(0, 0, 0, 55), 1.0))
-		painter.setBrush(off)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(role('controlFillStrong', dark))
 		painter.drawRoundedRect(track, trackRadius, trackRadius)
-		fillAlpha = self._switchPhysics.fill
+		fillAlpha = max(0.0, min(1.0, self._switchPhysics.fill))
 		if fillAlpha > 0.001:
-			fill = QColor(accent)
-			fill.setAlphaF(min(1.0, max(0.0, fillAlpha)))
-			painter.setPen(Qt.PenStyle.NoPen)
-			painter.setBrush(fill)
+			painter.setBrush(withAlpha(accent(self, dark), fillAlpha))
 			painter.drawRoundedRect(track, trackRadius, trackRadius)
 		lift = max(0.0, min(1.0, self._switchPhysics.lift.value))
-		if lift > 0.01:
-			# Lifted, the thumb is a lens: a lighter inset track shows through its glass edge.
-			inset = track.adjusted(track.width() * 0.08 * lift, track.height() * 0.20 * lift,
-								   -track.width() * 0.08 * lift, -track.height() * 0.20 * lift)
-			insetGlass = QColor(255, 255, 255, int(72 * lift))
-			painter.setPen(QPen(QColor(255, 255, 255, int(90 * lift)), 1.0))
-			painter.setBrush(insetGlass)
-			painter.drawRoundedRect(inset, inset.height() / 2.0, inset.height() / 2.0)
-		d = max(12.0, h - 6.0)
-		scale = 0.65 + 0.25 * self._switchPhysics.lift.value
-		x = 3.0 + self._switchPhysics.position.value * 22.0
-		y = (h - d) / 2.0
-		thumb = QRectF(x + d / 2.0 - (d * scale) / 2.0, y + d / 2.0 - (d * scale) / 2.0, d * scale, d * scale)
-		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(QColor(0, 0, 0, int(86 * (1.0 - 0.5 * lift))))
-		painter.drawEllipse(thumb.translated(0.0, 1.8))
-		faceAlpha = max(0.0, 1.0 - 0.85 * lift)
-		gradient = QLinearGradient(thumb.left(), thumb.top(), thumb.left(), thumb.bottom())
-		gradient.setColorAt(0.0, QColor(255, 255, 255, int(255 * faceAlpha)))
-		gradient.setColorAt(1.0, QColor(232, 236, 244, int(248 * faceAlpha)))
-		painter.setBrush(gradient)
-		rim = QColor(255, 255, 255, int(150 + 90 * lift)) if light_text else QColor(24, 24, 34, int(64 + 50 * lift))
-		painter.setPen(QPen(rim, 1.0 + 0.3 * lift))
-		painter.drawEllipse(thumb)
-		if lift > 0.01:
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(QColor(255, 255, 255, int(130 * lift)), 1.2))
-			painter.drawEllipse(thumb.adjusted(1.0, 1.0, -1.0, -1.0))
+		# A capsule thumb: about 1.4x as wide as it is tall, growing a little while held.
+		thumbH = track.height() - 4.0
+		thumbW = round(thumbH * 1.4)
+		grow = 1.0 + 0.16 * lift
+		travel = track.width() - 4.0 - thumbW
+		x = track.left() + 2.0 + self._switchPhysics.position.value * travel
+		cx, cy = x + thumbW / 2.0, track.center().y()
+		thumb = QRectF(cx - thumbW * grow / 2.0, cy - thumbH * grow / 2.0, thumbW * grow, thumbH * grow)
+		raisedKnob(painter, thumb, dark, lens=lift)
 		if self._keyboardFocus and self.isEnabled():
-			ring = self.palette().color(QPalette.ColorRole.Highlight)
-			ring.setAlpha(220)
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(ring, 1.8))
-			painter.drawRoundedRect(QRectF(self.rect()).adjusted(1.2, 1.2, -1.2, -1.2), h / 2.0, h / 2.0)
+			focusHalo(painter, self, track, trackRadius)
 		painter.end()
 
 
@@ -1835,83 +1805,57 @@ class _SegmentBase(_GlassMixin, QWidget):
 		if n < 1:
 			painter.end()
 			return
+		dark = isDark(self)
+		dimmed(painter, self.isEnabled())
 		rect = QRectF(self.rect())
-		slotW = rect.width() / n
-		track = rect.adjusted(4.0, 3.0, -4.0, -3.0)
-		accent = self.palette().color(QPalette.ColorRole.Text)
-		if not accent.isValid():
-			accent = QColor('#ffffff')
+		height = rect.height()
+		# The capsule track: a neutral fill over the glass.
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(role('controlFill', dark))
+		painter.drawRoundedRect(rect, height / 2.0, height / 2.0)
+		slot = self._slot()
 		pos = self._segmentPhysics.position
-		lift = max(0.0, self._segmentPhysics.lift_value)
-		# Rest capsule shape for the selection; on a segmented control it is a raised thumb, on a tab bar a lens.
-		thumbRect = QRectF(pos + 7.0, track.top() + 2.0, max(8.0, slotW - 14.0), max(8.0, track.height() - 4.0))
+		lift = max(0.0, min(1.0, self._segmentPhysics.lift_value))
+		# The selection: a raised capsule that springs, drags and turns into a lens while held.
+		thumbRect = QRectF(4.0 + pos + 1.0, 2.0, max(8.0, slot - 2.0), max(8.0, height - 4.0))
 		sx, sy = self._segmentPhysics.lens_scale(thumbRect.width(), thumbRect.height())
-		# grow around the centre as the lens lifts
 		cx, cy = thumbRect.center().x(), thumbRect.center().y()
 		thumbRect = QRectF(cx - thumbRect.width() * sx / 2.0, cy - thumbRect.height() * sy / 2.0,
 						   thumbRect.width() * sx, thumbRect.height() * sy)
 		radius = min(thumbRect.height() / 2.0, thumbRect.width() / 2.0)
-		is_tab = isinstance(self, GlassTabBar)
-		if is_tab:
-			# A tab bar's selection is glass on glass: a soft lit capsule, brighter as it lifts.
-			fill = QColor(255, 255, 255, int(46 + 42 * min(1.0, lift)))
-			border = QColor(255, 255, 255, int(95 + 62 * min(1.0, lift)))
-		else:
-			fill = QColor(255, 255, 255, int(70 + 32 * min(1.0, lift)))
-			border = QColor(255, 255, 255, int(155 + 60 * min(1.0, lift)))
-		if lift > 0.01:
-			sheen = QLinearGradient(thumbRect.topLeft(), thumbRect.bottomRight())
-			sheen.setColorAt(0.0, QColor(255, 255, 255, int(80 * min(1.0, lift))))
-			sheen.setColorAt(0.5, QColor(255, 255, 255, 0))
-			sheen.setColorAt(1.0, QColor(255, 255, 255, int(38 * min(1.0, lift))))
-			painter.setBrush(sheen)
-		else:
-			painter.setBrush(fill)
-		painter.setPen(QPen(border, 1.0 + 0.4 * min(1.0, lift)))
-		painter.drawRoundedRect(thumbRect, radius, radius)
-		if lift > 0.01:
-			# faint dispersion fringe at the rim of the lifted lens
-			fringe = QColor(120, 190, 255, int(80 * min(1.0, lift)))
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(fringe, 1.0))
-			painter.drawRoundedRect(thumbRect.adjusted(1.2, 0.0, -1.2, 0.0), radius, radius)
-		# Labels: selected label fades in and bends slightly with the lens; dividers only between unselected.
-		for i, label in enumerate(self._segments):
-			seg = QRectF(i * slotW, 0.0, slotW, rect.height())
-			pill = seg.adjusted(3.0, 3.0, -3.0, -3.0)
-			if i == self._hover and i != self._current:
+		selectedLeft = 4.0 + self._current * slot
+		# Hover and dividers sit under the selection; dividers hide next to it.
+		for i in range(n):
+			seg = QRectF(4.0 + i * slot, 0.0, slot, height)
+			if i == self._hover and i != self._current and self.isEnabled():
+				pill = seg.adjusted(1.0, 2.0, -1.0, -2.0)
 				painter.setPen(Qt.PenStyle.NoPen)
-				painter.setBrush(QColor(255, 255, 255, 34))
-				painter.drawRoundedRect(pill, min(pill.height(), pill.width()) / 2.0, min(pill.height(), pill.width()) / 2.0)
-			font = QFont(self.font())
-			font.setWeight(QFont.Weight.DemiBold if i == self._current else QFont.Weight.Medium)
-			painter.setFont(font)
-			selectedOffset = (pos - self._current * slotW) if i == self._current else 0.0
-			color = QColor(accent)
-			color.setAlpha(255 if i == self._current else 178)
-			painter.setPen(color)
+				painter.setBrush(role('controlFill', dark))
+				painter.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0)
+			if i > 0 and i != self._current and i - 1 != self._current:
+				painter.setPen(QPen(role('separator', dark), 1.0))
+				painter.drawLine(QPointF(seg.left(), height * 0.28), QPointF(seg.left(), height * 0.72))
+		raisedKnob(painter, thumbRect, dark, lens=lift, radius=radius, faceAlpha=0.3 if dark else 1.0)
+		# Labels: all in `label`, medium weight; the selected one travels with the selection.
+		font = QFont(self.font())
+		font.setWeight(QFont.Weight.Medium)
+		painter.setFont(font)
+		color = role('label', dark)
+		for i, label in enumerate(self._segments):
+			seg = QRectF(4.0 + i * slot, 0.0, slot, height)
+			offset = (pos - self._current * slot) if i == self._current else 0.0
+			target = seg.translated(offset, 0.0)
 			if i == self._current and lift > 0.01:
-				# A light dispersion hint: the selected label splits by a fraction of a pixel at the rim.
-				fringe = max(0.25, 1.15 * min(1.0, lift))
-				blue = QColor(110, 180, 255, int(90 * min(1.0, lift)))
-				red = QColor(255, 110, 130, int(90 * min(1.0, lift)))
-				painter.setPen(blue)
-				painter.drawText(seg.translated(selectedOffset - fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
-				painter.setPen(red)
-				painter.drawText(seg.translated(selectedOffset + fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
-				painter.setPen(color)
-			painter.drawText(seg.translated(selectedOffset, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
-			if i > 0 and i - 1 != self._current and i != self._current:
-				divider = QColor(255, 255, 255, 90)
-				painter.setPen(QPen(divider, 1.0))
-				x = seg.left()
-				painter.drawLine(QPointF(x, 9.0), QPointF(x, rect.height() - 9.0))
+				# A light dispersion hint at the rim of the lens.
+				fringe = max(0.25, 1.0 * lift)
+				painter.setPen(QColor(110, 180, 255, int(70 * lift)))
+				painter.drawText(target.translated(-fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+				painter.setPen(QColor(255, 110, 130, int(70 * lift)))
+				painter.drawText(target.translated(fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+			painter.setPen(color)
+			painter.drawText(target, int(Qt.AlignmentFlag.AlignCenter), label)
 		if self._keyboardFocus and self.isEnabled():
-			ring = self.palette().color(QPalette.ColorRole.Highlight)
-			ring.setAlpha(220)
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(ring, 1.8))
-			painter.drawRoundedRect(rect.adjusted(1.2, 1.2, -1.2, -1.2), rect.height() / 2.0, rect.height() / 2.0)
+			focusHalo(painter, self, rect.adjusted(1.5, 1.5, -1.5, -1.5), height / 2.0 - 1.5)
 		painter.end()
 
 
@@ -2138,44 +2082,46 @@ class GlassStepper(_GlassMixin, QWidget):
 		super().paintEvent(event)
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		dark = isDark(self)
+		dimmed(painter, self.isEnabled())
 		rect = QRectF(self.rect())
-		mid = rect.center().x()
-		text = self.palette().color(QPalette.ColorRole.Text)
-		if not text.isValid():
-			text = QColor('#ffffff')
-		# Divider and glyphs
-		divider = QColor(text)
-		divider.setAlpha(75)
-		painter.setPen(QPen(divider, 1.0))
-		painter.drawLine(QPointF(mid, 8.0), QPointF(mid, rect.height() - 8.0))
-		spent_low = self._value <= self._min
-		spent_high = self._value >= self._max
-		for direction, cx in ((-1, rect.left() + rect.width() * 0.25), (1, rect.left() + rect.width() * 0.75)):
-			color = QColor(text)
-			if (direction < 0 and spent_low) or (direction > 0 and spent_high):
-				color.setAlpha(75)
-			elif not self.isEnabled():
-				color.setAlpha(95)
-			else:
-				color.setAlpha(235)
+		width, height = rect.width(), rect.height()
+		# Two buttons with a hairline between them; the value sits between the glyphs, clear of the hairlines.
+		pressed = self._dragDirection
+		if pressed:
+			half = QRectF(rect.left() if pressed < 0 else rect.center().x(), rect.top(), width / 2.0, height)
+			painter.save()
+			clip = QPainterPath()
+			clip.addRoundedRect(rect, height / 2.0, height / 2.0)
+			painter.setClipPath(clip)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(role('controlFill', dark))
+			painter.drawRect(half)
+			painter.restore()
+		hairlines = (width / 3.0, width * 2.0 / 3.0)
+		painter.setPen(QPen(role('separator', dark), 1.0))
+		for x in hairlines:
+			painter.drawLine(QPointF(x, height * 0.27), QPointF(x, height * 0.73))
+		spentLow = self._value <= self._min
+		spentHigh = self._value >= self._max
+		cy = rect.center().y()
+		s = 4.5
+		for direction, cx in ((-1, width / 6.0), (1, width * 5.0 / 6.0)):
+			color = role('label', dark)
+			if (direction < 0 and spentLow) or (direction > 0 and spentHigh):
+				color = role('tertiaryLabel', dark)
 			painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-			cy = rect.center().y()
-			s = 5.0
 			painter.drawLine(QPointF(cx - s, cy), QPointF(cx + s, cy))
 			if direction > 0:
 				painter.drawLine(QPointF(cx, cy - s), QPointF(cx, cy + s))
 		font = QFont(self.font())
-		font.setWeight(QFont.Weight.DemiBold)
+		font.setWeight(QFont.Weight.Medium)
 		painter.setFont(font)
-		painter.setPen(text)
-		value_text = str(int(self._value) if float(self._value).is_integer() else self._value)
-		painter.drawText(QRectF(rect.center().x() - 22.0, 0.0, 44.0, rect.height()), int(Qt.AlignmentFlag.AlignCenter), value_text)
+		painter.setPen(role('label', dark))
+		valueText = str(int(self._value) if float(self._value).is_integer() else self._value)
+		painter.drawText(QRectF(width / 3.0, 0.0, width / 3.0, height), int(Qt.AlignmentFlag.AlignCenter), valueText)
 		if self._keyboardFocus and self.isEnabled():
-			ring = self.palette().color(QPalette.ColorRole.Highlight)
-			ring.setAlpha(220)
-			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(ring, 1.8))
-			painter.drawRoundedRect(rect.adjusted(1.2, 1.2, -1.2, -1.2), rect.height() / 2.0, rect.height() / 2.0)
+			focusHalo(painter, self, rect.adjusted(1.5, 1.5, -1.5, -1.5), height / 2.0 - 1.5)
 		painter.end()
 
 
@@ -2188,8 +2134,9 @@ class GlassSpinner(_GlassMixin, QWidget):
 		self.setFixedSize(size, size)
 		self._angle = 0
 		self._timer = QTimer(self)
-		self._timer.setInterval(40)
+		self._timer.setInterval(90)
 		self._timer.timeout.connect(self.advance)
+		self.setProperty('_glassSelfPaint', True)
 		self.configureGlass(glass, radius if radius is not None else size / 2.0, squircle)
 
 	def sizeHint(self) -> QSize:
@@ -2207,42 +2154,32 @@ class GlassSpinner(_GlassMixin, QWidget):
 		self._timer.stop()
 
 	def advance(self):
-		self._angle = (self._angle + 30) % 360
+		self._angle = (self._angle + 45) % 360
 		self.update()
 
 	def spokes(self) -> list[float]:
-		"""Alpha of each of the eight spokes (0..1), lit in turn around the ring."""
-		phase = self._angle / 360.0
-		out = []
-		for i in range(8):
-			behind = (phase - i / 8.0) % 1.0
-			out.append(max(0.12, 1.0 - behind))
-		return out
+		"""Alpha of each of the eight spokes (0..1), brightest at the head and fading behind it."""
+		head = int(self._angle // 45) % 8
+		return [max(0.14, 1.0 - ((head - i) % 8) / 7.0 * 0.86) for i in range(8)]
 
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		dimmed(painter, self.isEnabled())
 		rect = QRectF(self.rect())
 		cx, cy = rect.center().x(), rect.center().y()
-		radius = max(3.0, min(rect.width(), rect.height()) / 2.0 - max(3.0, rect.width() * 0.12))
-		color = self.palette().color(QPalette.ColorRole.Highlight)
-		if not color.isValid():
-			color = self.palette().color(QPalette.ColorRole.Text)
-		if not color.isValid():
-			color = QColor('#ffffff')
-		width = max(1.8, min(rect.width(), rect.height()) * 0.095)
-		painter.setPen(Qt.PenStyle.NoPen)
+		outer = min(rect.width(), rect.height()) / 2.0 - 1.0
+		inner = outer * 0.42
+		width = max(1.4, outer * 0.2)
+		base = role('secondaryLabel', isDark(self))
+		painter.setBrush(Qt.BrushStyle.NoBrush)
 		for i, alpha in enumerate(self.spokes()):
-			angle = (self._angle + i * 45.0) % 360.0
 			painter.save()
 			painter.translate(cx, cy)
-			painter.rotate(angle)
-			pen_color = QColor(color)
-			pen_color.setAlphaF(min(1.0, 0.12 + 0.86 * alpha))
-			bar = QRectF(-width / 2.0, -radius, width, max(2.0, radius * 0.34))
-			painter.setPen(Qt.PenStyle.NoPen)
-			painter.setBrush(pen_color)
-			painter.drawRoundedRect(bar, width / 2.0, width / 2.0)
+			painter.rotate(i * 45.0)
+			painter.setPen(QPen(withAlpha(base, alpha * 1.3), width, Qt.PenStyle.SolidLine,
+								Qt.PenCapStyle.RoundCap))
+			painter.drawLine(QPointF(0.0, -inner), QPointF(0.0, -outer + width / 2.0))
 			painter.restore()
 		painter.end()
 

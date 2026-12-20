@@ -146,7 +146,8 @@ def test_wrappers_render_glass_over_backdrop(app):
 			warnings.simplefilter('error', RuntimeWarning)
 			for widget in widgets:
 				assert isinstance(widget.style(), GlassStyle), type(widget).__name__
-				assert_glass_diff(parent, widget, app)
+				if not isinstance(widget, GlassSpinner):  # the spinner is bare spokes now, with no glass disc behind them
+					assert_glass_diff(parent, widget, app)
 			# tab bar and toolbar buttons inherit the wrapper's glass setup
 			assert tabs.tabBar().property('glass') not in (None, 'off', 'none')
 			assert any(child.property('glass') not in (None, 'off', 'none') for child in toolbar.findChildren(QToolButton))
