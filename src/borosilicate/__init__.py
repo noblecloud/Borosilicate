@@ -15,18 +15,20 @@ from __future__ import annotations
 __version__ = '0.1.0'
 
 from .effects import GlassEffect
-from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, Glass, LIQUID, SNELL_BASE, SNELL_INDEX,
-                    SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable, pchip, render,
-                    roundedRectDistance)
+from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, MATERIALS, MATERIAL_NAMES, Glass, LIQUID,
+                    SNELL_BASE, SNELL_INDEX, SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable,
+                    materialTokens, pchip, render, roundedRectDistance)
+from . import materials
 from .style import GlassStyle
 from .widgets import GlassPane, GlassSurface, GlassView
-from .controls import (DEFAULT_GLASS, GlassActivityIndicator, GlassBadge, GlassCard, GlassChart, GlassCheckBox,
+from .controls import (DEFAULT_GLASS, GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR,
+                       GlassActivityIndicator, GlassBadge, GlassCard, GlassChart, GlassCheckBox,
                        GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog, GlassGroupBox, GlassLineEdit,
                        GlassListRow, GlassListWidget, GlassMediaControls, GlassMenu, GlassModal, GlassNotification,
                        GlassPill, GlassPopover, GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
-                       GlassSegmentedControl, GlassSettingsRow, GlassSidebar, GlassSlider, GlassSparkline, GlassSpinner,
-                       GlassStatTile, GlassSwitch, GlassTabWidget, GlassToast, GlassToggle, GlassToolBar,
-                       GlassToolButton, GlassTooltip, GlassWeatherTile)
+                       GlassSegmentedControl, GlassSettingsRow, GlassSheet, GlassSidebar, GlassSlider, GlassSparkline,
+                       GlassSpinner, GlassStatTile, GlassStepper, GlassSwitch, GlassTabBar, GlassTabWidget, GlassToast,
+                       GlassToggle, GlassToolBar, GlassToolButton, GlassTooltip, GlassWeatherTile)
 
 def example_playground(argv=None):
 	"""Run the interactive glass playground (same as `python examples/playground.py`)."""
@@ -34,13 +36,15 @@ def example_playground(argv=None):
 	return main(argv)
 
 
-__all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', 'Glass', 'GlassActivityIndicator',
+__all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', 'GLASS_CLEAR', 'GLASS_DARK',
+           'GLASS_FIELD', 'GLASS_REGULAR', 'MATERIALS', 'MATERIAL_NAMES', 'Glass', 'GlassActivityIndicator',
            'GlassBadge', 'GlassCard', 'GlassChart', 'GlassCheckBox', 'GlassColorSwatch', 'GlassComboBox',
            'GlassContextMenu', 'GlassDialog', 'GlassEffect', 'GlassGroupBox', 'GlassLineEdit', 'GlassListRow',
            'GlassListWidget', 'GlassMediaControls', 'GlassMenu', 'GlassModal', 'GlassNotification', 'GlassPane',
            'GlassPill', 'GlassPopover', 'GlassProgressBar', 'GlassPushButton', 'GlassRadioButton',
-           'GlassSearchField', 'GlassSegmentedControl', 'GlassSettingsRow', 'GlassSidebar', 'GlassSlider',
-           'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStyle', 'GlassSurface', 'GlassSwitch', 'GlassTabWidget',
-           'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip', 'GlassView',
-           'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode', 'decodeEdge',
-           'edgeHeight', 'edgeTable', 'example_playground', 'pchip', 'render', 'roundedRectDistance', '__version__']
+           'GlassSearchField', 'GlassSegmentedControl', 'GlassSettingsRow', 'GlassSheet', 'GlassSidebar', 'GlassSlider',
+           'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStepper', 'GlassStyle', 'GlassSurface', 'GlassSwitch',
+           'GlassTabBar', 'GlassTabWidget', 'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip',
+           'GlassView', 'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',
+           'decodeEdge', 'edgeHeight', 'edgeTable', 'example_playground', 'materialTokens', 'materials', 'pchip', 'render',
+           'roundedRectDistance', '__version__']

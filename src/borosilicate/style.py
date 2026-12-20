@@ -60,7 +60,7 @@ from dataclasses import replace
 import numpy as np
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QComboBox, QGroupBox,
                                QLineEdit, QMenu, QProgressBar, QProxyStyle, QPushButton, QRadioButton, QStyle,
                                QStyleOptionMenuItem, QTabBar, QTabWidget, QToolBar, QToolButton, QWidget)
@@ -413,6 +413,9 @@ class GlassStyle(QProxyStyle):
 		if id(widget) in self._active:
 			return False
 		rect = QRectF(widget.rect()) if rect is None else QRectF(rect)
+		press = getattr(widget, '_pressRect', None)
+		if callable(press):
+			rect = press(rect)
 		if radius is None:
 			radius = self._radius(widget, rect, 'panel')
 		if squircle is None:
@@ -453,6 +456,9 @@ class GlassStyle(QProxyStyle):
 		return glass
 
 	def _isFocused(self, widget: QWidget, option) -> bool:
+		keyboard = getattr(widget, '_keyboardFocus', None)
+		if keyboard is not None:
+			return bool(keyboard)
 		try:
 			if option is not None and bool(option.state & QStyle.StateFlag.State_HasFocus):
 				return True
@@ -478,11 +484,38 @@ class GlassStyle(QProxyStyle):
 		painter.drawPath(path)
 		painter.restore()
 
+	def _buttonGlass(self, widget: QWidget, glass):
+		"""Tint or fill a button face for its variant, destructive flag or tint colour."""
+		variant = widget.property('buttonVariant')
+		destructive = bool(widget.property('destructive'))
+		tint = widget.property('tint')
+		if not variant and not destructive and not tint:
+			return glass
+		if str(variant).casefold() == 'filled':
+			color = QColor(tint) if tint else widget.palette().color(QPalette.ColorRole.Highlight)
+			if not color.isValid():
+				color = QColor('#0088ff')
+			rgb = (color.redF(), color.greenF(), color.blueF())
+			return replace(glass, tint=rgb, tintAmount=max(0.72, glass.tintAmount), haze=min(0.15, glass.haze), shine=max(0.65, glass.shine))
+		if destructive:
+			rgb = (1.0, 0.22, 0.25)
+			return replace(glass, tint=rgb, tintAmount=max(0.68, glass.tintAmount), haze=min(0.15, glass.haze))
+		if tint:
+			color = QColor(tint)
+			if color.isValid():
+				return replace(glass, tint=(color.redF(), color.greenF(), color.blueF()), tintAmount=max(0.32, glass.tintAmount))
+		return glass
+
 	def _paintControlFace(self, widget: QWidget, painter: QPainter, rect: QRectF, glass, state, kind: str = 'pill',
-	                      squircle: bool | None = None, focus: bool = False, ground: np.ndarray | None = None,
-	                      dpr: float | None = None, slot: str = 'panel'):
+						  squircle: bool | None = None, focus: bool = False, ground: np.ndarray | None = None,
+						  dpr: float | None = None, slot: str = 'panel'):
+		# Press growth, stretch and follow transform the glass face around the widget (labels stay fixed).
+		press = getattr(widget, '_pressRect', None)
+		if callable(press) and kind in ('pill', 'panel'):
+			rect = press(rect)
 		radius = self._radius(widget, rect, kind)
 		isSquircle = self._squircle(widget) if squircle is None else squircle
+		glass = self._buttonGlass(widget, glass)
 		modulated = self._stateGlass(glass, state)
 		host = self._gpuHost(widget)
 		if host is not None:
@@ -549,6 +582,9 @@ class GlassStyle(QProxyStyle):
 
 	def _paintCheckIndicator(self, widget, option, painter, glass, radio: bool):
 		rect = QRectF(option.rect)
+		press = getattr(widget, '_pressRect', None)
+		if callable(press):
+			rect = press(rect)
 		state = option.state
 		kind = 'circle' if radio else 'check'
 		squircle = False if radio else None
@@ -723,6 +759,28 @@ class GlassStyle(QProxyStyle):
 			value = float(option.progress)
 		except Exception:  # noqa: BLE001
 			return
+		rect = QRectF(widget.rect())
+		indeterminate = (maximum > minimum and bool(widget.property('indeterminate'))) or (maximum <= minimum and bool(widget.property('indeterminate')))
+		if getattr(widget, 'isIndeterminate', None) is not None:
+			try:
+				indeterminate = bool(widget.isIndeterminate())
+			except Exception:  # noqa: BLE001
+				pass
+		if indeterminate:
+			h = max(1.0, rect.height())
+			pad = max(1.0, min(h * 0.14, 4.0))
+			track = rect.adjusted(pad, pad, -pad, -pad)
+			phase = float(getattr(widget, 'progressPhase', lambda: 0.0)())
+			span = max(1.0, track.width() * 0.34)
+			x = track.left() - span + (track.width() + span) * max(0.0, min(1.0, phase))
+			fill = QRectF(max(track.left(), x), track.top(), min(span, track.right() - max(track.left(), x)), track.height())
+			if fill.width() > 0.5 and fill.height() > 0.5:
+				modulated = replace(glass, tintAmount=min(1.0, glass.tintAmount + 0.18), shine=glass.shine * 1.15)
+				self._paintControlFace(widget, painter, fill, modulated, state, 'pill', slot='fill')
+				self._drawAccentPill(widget, painter, fill, 115)
+			elif host is not None:
+				host.removeGlassFace(widget, 'fill')
+			return
 		span = maximum - minimum
 		if span <= 0:
 			if host is not None:
@@ -733,7 +791,6 @@ class GlassStyle(QProxyStyle):
 			if host is not None:
 				host.removeGlassFace(widget, 'fill')
 			return
-		rect = QRectF(widget.rect())
 		h = max(1.0, rect.height())
 		pad = max(1.0, min(h * 0.14, 4.0))
 		track = rect.adjusted(pad, pad, -pad, -pad)
@@ -872,6 +929,42 @@ class GlassStyle(QProxyStyle):
 		h = QRectF(handle)
 		if h.width() < 2 or h.height() < 2:
 			h = QRectF(g.center().x() - 9, g.center().y() - 9, 18, 18)
+		lift = 0.0
+		liftFn = getattr(widget, 'sliderLift', None)
+		if callable(liftFn):
+			try:
+				lift = float(liftFn())
+			except Exception:  # noqa: BLE001
+				lift = 0.0
+		lift = max(0.0, lift)
+		thumbScale = 0.6 + 0.4 * lift
+		baseSize = max(h.width(), h.height(), 20.0)
+		cx, cy = h.center().x(), h.center().y()
+		thumbRect = QRectF(cx - baseSize / 2.0, cy - baseSize / 2.0, baseSize, baseSize)
+		lifted = thumbRect.adjusted(-(thumbRect.width() * (thumbScale - 1.0) / 2.0),
+									-(thumbRect.height() * (thumbScale - 1.0) / 2.0),
+									thumbRect.width() * (thumbScale - 1.0) / 2.0,
+									thumbRect.height() * (thumbScale - 1.0) / 2.0)
+		# Held, the thumb becomes a lens: the track under it reads thicker and a glass dome rings it.
+		magnified = QRectF(g.left(), g.center().y() - max(2.0, g.height() * 0.5 * (0.6 + 0.4 * min(1.0, lift))),
+						   g.width(), max(4.0, g.height() * (0.6 + 0.4 * min(1.0, lift))))
+		if lift > 0.01:
+			lensGlass = replace(glass, tintAmount=max(0.05, glass.tintAmount * (1.0 - 0.55 * min(1.0, lift))),
+								shine=glass.shine * 1.12)
+			self._paintControlFace(widget, painter, magnified, lensGlass, state, 'pill', slot='lens')
+			# a faint lens dome over the track around the thumb
+			sheen = QLinearGradient(lifted.topLeft(), lifted.bottomRight())
+			sheen.setColorAt(0.0, QColor(255, 255, 255, int(48 * min(1.0, lift))))
+			sheen.setColorAt(0.55, QColor(255, 255, 255, 0))
+			sheen.setColorAt(1.0, QColor(255, 255, 255, int(24 * min(1.0, lift))))
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setPen(QPen(QColor(255, 255, 255, int(55 * min(1.0, lift))), 1.0))
+			painter.setBrush(sheen)
+			painter.drawEllipse(lifted)
+			painter.restore()
+		elif host is not None:
+			host.removeGlassFace(widget, 'lens')
 		horizontal = bool(state & QStyle.StateFlag.State_Horizontal) or g.width() >= g.height()
 		try:
 			sliderPos = float(option.sliderPosition)
@@ -895,7 +988,28 @@ class GlassStyle(QProxyStyle):
 		elif host is not None:
 			host.removeGlassFace(widget, 'fill')
 		handleGlass = self._stateGlass(glass, state | QStyle.StateFlag.State_On, 1.0)
-		self._paintControlFace(widget, painter, h, handleGlass, state, 'circle', squircle=False, ground=ground, dpr=dpr,
-		                       slot='handle')
+		handleGlass = replace(handleGlass, tintAmount=handleGlass.tintAmount * (1.0 - 0.95 * min(1.0, lift)),
+							  shine=handleGlass.shine * (1.0 + 0.10 * min(1.0, lift)))
+		self._paintControlFace(widget, painter, lifted, handleGlass, state, 'circle', squircle=False, ground=ground,
+							   dpr=dpr, slot='handle')
 		if self._isFocused(widget, option):
-			self._drawFocusRing(widget, painter, h, min(h.width(), h.height()) / 2.0)
+			self._drawFocusRing(widget, painter, lifted, min(lifted.width(), lifted.height()) / 2.0)
+		# The magnified track under the lens is drawn again over the groove so it reads through the thumb.
+		if lift > 0.01:
+			line = QRectF(g.left(), g.center().y() - max(1.5, 3.0 * (0.6 + 0.4 * min(1.0, lift))),
+						  g.width(), max(3.0, 6.0 * (0.6 + 0.4 * min(1.0, lift))))
+			fillAlpha = min(1.0, lift) * 0.85
+			rail = QColor(widget.palette().color(QPalette.ColorRole.Text))
+			rail.setAlpha(int(40 * fillAlpha))
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(rail)
+			painter.drawRoundedRect(line, line.height() / 2.0, line.height() / 2.0)
+			if fill.width() > 0.5:
+				accent = self._accentColor(widget)
+				accent.setAlpha(int(170 * fillAlpha))
+				painter.setBrush(accent)
+				painter.drawRoundedRect(fill.adjusted(0.0, (fill.height() - line.height()) / 2.0, 0.0,
+													 -(fill.height() - line.height()) / 2.0), line.height() / 2.0, line.height() / 2.0)
+			painter.restore()

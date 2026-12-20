@@ -33,10 +33,82 @@ Every control accepts `glass=` (a spec or a `Glass`, default `DEFAULT_GLASS` whi
 - `glassSquircle`: continuous-curvature corners (default the style's `squircle`).
 - `glassBackdrop`: a `QImage` or image path to use as the ground instead of capturing what is behind the widget.
 
+## Motion and materials
+
+`borosilicate.motion` is Qt-free: damped springs use the analytic solution with `dt` clamped to 0.1 s and settle at
+value error 1e-4 and velocity 1e-3; `set(target, instant, velocity)` starts toward a target, and reduced motion snaps
+`set()` values immediately. `PressPhysics` holds the press feel and pointer light:
+
+- Mouse press grows the longer side by 6 px with press spring `[417.6, 29.2]` and release `[230, 23.7]`; touch grows
+  15 px with `[515, 27.3]` and `[250, 11.8]`. Dragging stretches along the drag, squashes across, follows up to 8 px
+  and rubber-bands; keyboard Enter/Space presses stay active at least 120 ms; disabled controls do not press.
+- `SwitchPhysics`: position and colour springs `[1000, 80]`, lift `[2000, 80]`, drag threshold 4 px, vertical swipe
+  (>10 px and past the horizontal movement by 4 px) cancels, thumb scale 0.65 to 0.9, face opacity 1 to 0.15, and
+  overshoot beyond either end is divided by 22.
+- `SliderPhysics`: lift `[2000, 80]`, thumb scale 0.6 to 1 and face opacity 1 to 0.05 while held.
+- `SegmentPhysics`: rest selection `[1024, 58.9]` (position), `[676, 47.8]` (lift); drag `[2500, 94, 576, 44.2]`;
+  drag threshold 6 px; selection lifts, grows and bends labels while held. Used by `GlassSegmentedControl` and
+  `GlassTabBar`, with Left/Right/Home/End keyboard navigation.
+- `MenuMorph`: open `[600, 46]`, close `[121, 15.4]`, with the 21-point fall, inset and tilt curves; `DialogMotion`
+  swells from scale 0.92 to 1 with open `[520, 42]`, close `[900, 60]`, opacity ramping over the first 0.6 of the
+  spring and scrim following it; `SheetPhysics` settles with `[380, 39]`, throws with `[380, 31]`, closes past 0.25
+  of the way toward closed or on a flick above 0.4 px/ms, starts drags past 4 px and rubber-bands past either end.
+
+Widgets run their springs through a small 60 fps timer and expose deterministic stepping helpers for tests:
+`advancePress(ms)`, `advanceSwitch(ms)`, `advanceSlider(ms)`, `advanceSegments(ms)`, `advanceMenu(ms)`,
+`advanceDialog(ms)`, `advanceSheet(ms)`, `advancePopover(ms)` and `advanceProgress(ms)`.
+
+Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicate.materials`, `model.MATERIALS`,
+`GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` returns the
+size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)`, bleed `0.7 *
+radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
+alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
+spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
+accepted, including GPU panes; fields use `field`, while buttons, switches, sliders and surfaces accept any preset.
+
+## Control behaviour
+
+- `GlassPushButton` and `GlassToolButton` accept `size='sm'|'md'|'lg'` (28/32/40 px, padding 12/14/16, font 13/13/14),
+  `variant='glass'|'filled'`, `destructive=`, `tint=`, `size=` and `loading=`, with `setSize`, `setVariant`,
+  `setDestructive`, `setTint`, `setLoading`, `loadingProgress`, `pressProgress` and `advancePress`. Loading shows a
+  spinner and blocks clicks and keys while keeping focus.
+- `GlassSwitch` drags, taps, cancels a quick vertical swipe, suppresses the click after a drag, springs its thumb and
+  colour, and toggles with Space/Enter.
+- `GlassSlider` keeps native QSlider behaviour, lifts the thumb into a lens with a magnified, thicker track overlay
+  and a fainter face while pressed, and supports arrow/Page/Home/End keys.
+- `GlassSegmentedControl` and `GlassTabBar` share the selection engine; both drag with a threshold, spring and lift,
+  and use Left/Right/Home/End. `GlassTabBar` adds `addTab`, `insertTab`, `removeTab`, `tabText` and `setTabText`.
+- `GlassStepper` is a two-zone glass capsule with `value`, `setValue`, `minimum`, `maximum`, `singleStep`, `stepBy`,
+  `increase`, `decrease`, `valueChanged`, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.
+- `GlassLineEdit` and `GlassSearchField` draw focus rings for keyboard focus only, support `size`, `clearable`, a
+  `trailing` widget or action via `setTrailingWidget`, and keep the built-in clear button on search fields.
+- `GlassCheckBox`, `GlassRadioButton`, `GlassColorSwatch` and `GlassListRow` grow on press; rows and swatches emit
+  `clicked` on release and rows also respond to Enter/Space.
+- `GlassProgressBar` determines from `minimum`/`maximum`/`value`; `setRange(0, 0)` or `setIndeterminate(True)` runs a
+  travelling bar, with `progressPhase` and `advanceProgress`.
+- `GlassSpinner` lights eight spokes in turn; `advance` rotates the phase.
+- `GlassToolBar` adds `addTitle(title, subtitle='')`, `setTitle`, `titleWidget` and `addSpacer()`, and moves focus
+  between its buttons with Left/Right/Home/End.
+- `GlassSidebar` moves selection with Up/Down/Home/End, collapses rows with Left (or `setCollapsed(True)` /
+  `toggleCollapsed`) and expands with Right, exposing `isCollapsed` and `collapsedChanged`.
+- `GlassDialog` swells from 0.92 to 1, fades through window opacity, shows a scrim widget behind its parent and asks
+  to close on Escape, an outside press or scrim click when `dismissible=True` (default). `dismiss()`/`reject()` use
+  the close spring; `close()` is immediate. `dialogProgress`, `dialogScale`, `scrimOpacity`, `advanceDialog` and
+  `dialogPaintRect` expose the animation. A non-dismissible dialog ignores Escape and outside presses.
+- `GlassMenu` morphs from its trigger box to the card on `popup()` when `setTrigger(widget)` is used (custom menu
+  attributes `glassMenuAlign`), focuses the first enabled item, and has `closeAnimated()` / `advanceMenu()` for the
+  release spring; Escape runs the close animation. Row highlight plates stay on the style.
+- `GlassSheet` opens over its parent with `open()`, snaps between `snap_points` (fractions or px), drags with rubber
+  banding, flicks, closes past the threshold, handles Escape/Up/Down and shows a scrim, and exposes `sheetPhysics`,
+  `activeSnapPoint`, `setActiveSnapPoint`, `activeIndex` and `advanceSheet`.
+- `GlassPopover` keeps immediate `show()`; `showAnimated()` / `hideAnimated()` fade with the dialog timing.
+- `GlassNotification` / `GlassToast` close buttons, `GlassMediaControls` buttons and sliders reuse the same press and
+  lift controls.
+
 ## GPU surfaces
 
 `GlassSurface` is a `GlassView` subclass set up to host controls on the GPU tier. Its `gpu_tier` defaults to
-`'auto'`: the RHI tier (Metal on macOS, Direct 3D or Vulkan where verified), the OpenGL 4.1 fallback, then the CPU
+`'auto'`: the RHI tier (native GPU APIs where verified), the OpenGL 4.1 fallback, then the CPU
 tier. Parent controls to it as usual:
 
 ```python
@@ -142,7 +214,32 @@ The custom controls paint their content in `paintEvent` or a layout on top of th
 ## Example
 
 `examples/glass_controls.py` lays out the full kit over a colourful `GlassSurface` backdrop, including a popover,
-menu, dialog and tooltip triggers, and prints the GPU tier in use. Run it directly or render a still with
-`--shot out.png` (offscreen, CPU tier). To render the still on the GPU tier of a macOS desktop use
-`QT_QPA_PLATFORM=cocoa python examples/glass_controls.py --shot out.png`; `--cpu` and
-`BOROSILICATE_GPU_TIER=cpu` force the CPU fallback.
+menu, dialog and tooltip triggers, faithful button sizes/variants/loading, a stepper, tab bar, indeterminate progress
+and a sheet, and prints the GPU tier in use. Run it directly or render a still with `--shot out.png` (offscreen, CPU
+tier). To render the still on the GPU tier of a desktop window use `QT_QPA_PLATFORM=cocoa python
+examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=cpu` force the CPU fallback.
+
+## Verification
+
+- Offscreen full suite: `env -u PYTHONPATH QT_QPA_PLATFORM=offscreen PYTHONPATH=src ~/glass-playground/.venv/bin/python
+  -m pytest -q -rs`.
+- New tests: `tests/test_glass_motion.py` (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
+  physics, menu curves, dialog swell, sheet snaps/flick, material tokens) and `tests/test_glass_controls_faithful.py`
+  (widget interactions, deterministic stepping, pixels, overlays, focus, keyboard, collapse, progress and spinner).
+- Real GPU on a desktop window: `QT_QPA_PLATFORM=cocoa ... pytest -q -rs tests/test_glass_controls_gpu.py
+  tests/test_gpu_parity.py tests/test_rhi.py`; QML GPU parity: `QT_QPA_PLATFORM=cocoa QSG_RHI_BACKEND=opengl ...
+  pytest -q tests/test_qml.py -k gpu`.
+
+## Fidelity limits
+
+- Menu close animation runs for Escape and `closeAnimated()`; a mouse click on an action still hides the native popup
+  immediately. Menu geometry is a window geometry approximation of the capsule-to-card morph; card content is clipped
+  by the window rather than transformed per item.
+- Dialog and popover scale is applied to the glass face rect while the child layout stays at its resting size; the
+  fade and scrim follow the full spring. Spinner width morphing is exposed through `loadingProgress` but the button
+  keeps its laid-out width.
+- `GlassSheet` is an in-window overlay (not a separate native dialog) and reflows on the next `open()` rather than on
+  every parent resize.
+- Checkbox/radio check marks and slider lens refraction use the CPU/GPU glass face plus painted highlights rather than
+  a per-control refraction shader; the lens state, scale, track magnifier and face fade follow the reference constants.
+- Editable combo boxes still keep their native popup list; use `GlassMenu` or `GlassPopover` with `GlassListWidget`.

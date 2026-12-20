@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Faithful glass motion, materials and controls: add Qt-free `borosilicate.motion` with analytic damped springs, press
+  physics (6 px mouse / 15 px touch growth, drag stretch and rubber follow, 120 ms keyboard hold, reduced motion,
+  disabled guard), switch/slider lift springs, shared segmented/tab-bar selection engine, 21-point menu morph curves,
+  dialog swell and sheet snap/flick/rubber physics. Add neutral `regular`, `clear`, `field` and `dark` material tokens
+  and presets in `borosilicate.materials`/`model.materialTokens` (size-scaled refraction, bleed, blur, face fill,
+  highlight and dark values) and use `field` on inputs. Extend controls: button sizes/variants/loading/icon-only,
+  drag-capable switch, slider lens lift, animated segmented control plus `GlassTabBar` and `GlassStepper`, keyboard-only
+  focus rings/clearable/trailing inputs, indeterminate `GlassProgressBar`, spoke `GlassSpinner`, grouped `GlassToolBar`
+  titles/spacers/keyboard focus, keyboard/collapse `GlassSidebar`, animated `GlassMenu`, `GlassDialog` scrim/dismiss,
+  `GlassSheet`, animated `GlassPopover`, and press feedback on swatches/rows/checks. Add deterministic stepping helpers,
+  `tests/test_glass_motion.py`, `tests/test_glass_controls_faithful.py`, update `examples/glass_controls.py` and docs.
 - Glass controls on the GPU tier: add `GlassSurface` (a `GlassView` subclass, `interactive=False` by default) and
   host `GlassStyle` child faces on any `GlassView` whose GPU tier is active. Each control's face is registered as a
   `GlassPane` mapped to view coordinates and kept in sync on move, resize, show/hide, stacking and destruction;

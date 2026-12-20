@@ -23,27 +23,86 @@ backdrop, `GlassView` pane or other glass card. On the CPU tier the face is pain
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGroupBox,
 							   QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
 							   QVBoxLayout, QWidget)
 
+from . import motion
 from .style import GlassStyle
 
-__all__ = ('DEFAULT_GLASS', 'GlassPushButton', 'GlassToolButton', 'GlassLineEdit', 'GlassSearchField', 'GlassComboBox',
-           'GlassCheckBox', 'GlassRadioButton', 'GlassSlider', 'GlassProgressBar', 'GlassTabWidget', 'GlassMenu',
-           'GlassContextMenu', 'GlassPopover', 'GlassDialog', 'GlassModal', 'GlassToolBar', 'GlassGroupBox',
-           'GlassListWidget', 'GlassListRow', 'GlassSidebar', 'GlassSwitch', 'GlassToggle', 'GlassSegmentedControl',
-           'GlassSpinner', 'GlassActivityIndicator', 'GlassBadge', 'GlassPill', 'GlassNotification', 'GlassToast',
-           'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow', 'GlassColorSwatch',
-           'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile')
+__all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLASS_DARK', 'GlassPushButton',
+		   'GlassToolButton', 'GlassLineEdit', 'GlassSearchField', 'GlassComboBox', 'GlassCheckBox',
+		   'GlassRadioButton', 'GlassSlider', 'GlassProgressBar', 'GlassTabWidget', 'GlassMenu', 'GlassContextMenu',
+		   'GlassPopover', 'GlassDialog', 'GlassModal', 'GlassToolBar', 'GlassGroupBox', 'GlassListWidget',
+		   'GlassListRow', 'GlassSidebar', 'GlassSwitch', 'GlassToggle', 'GlassSegmentedControl', 'GlassTabBar',
+		   'GlassStepper', 'GlassSheet', 'GlassSpinner', 'GlassActivityIndicator', 'GlassBadge', 'GlassPill',
+		   'GlassNotification', 'GlassToast', 'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow',
+		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile')
 
 #: Default spec for wrapper controls: clear thin glass.
 DEFAULT_GLASS = {'style': 'liquid', 'look': 'thin'}
+#: Neutral material presets: the measured regular, clear, field and dark tokens (see `model.MATERIALS`).
+GLASS_REGULAR = 'regular'
+GLASS_CLEAR = 'clear'
+GLASS_FIELD = 'field'
+GLASS_DARK = 'dark'
 
 _LOCAL_STYLE: GlassStyle | None = None
+
+
+class _MotionClock(QObject):
+	"""Ticks one widget's springs at about 60 fps; stepping is deterministic with `advance(ms)`."""
+
+	def __init__(self, owner: QWidget, step, interval: int = 16):
+		super().__init__(owner)
+		self._step = step
+		self._timer = QTimer(self)
+		self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+		self._timer.setInterval(int(interval))
+		self._timer.timeout.connect(self._tick)
+		self._elapsed = QElapsedTimer()
+
+	def start(self):
+		if not self._timer.isActive():
+			self._elapsed.start()
+			self._timer.start()
+
+	def stop(self):
+		self._timer.stop()
+
+	def isActive(self) -> bool:
+		return self._timer.isActive()
+
+	def _tick(self):
+		if not self._elapsed.isValid():
+			self._elapsed.start()
+		dt = min(0.1, max(0.0, self._elapsed.restart() / 1000.0))
+		if self._step(dt) is False:
+			self._timer.stop()
+
+	def advance(self, milliseconds: float):
+		dt = min(0.1, max(0.0, float(milliseconds) / 1000.0))
+		result = self._step(dt)
+		if result is False:
+			self._timer.stop()
+		return result
+
+
+def _set_font_px(widget: QWidget, pixels: float):
+	font = QFont(widget.font())
+	font.setPixelSize(max(1, int(round(float(pixels)))))
+	widget.setFont(font)
+
+
+def _apply_control_size(widget: QWidget, size) -> tuple[float, float, float]:
+	height, padding, font = motion.sizeTokens(size)
+	_set_font_px(widget, font)
+	widget.setFixedHeight(int(round(height)))
+	widget.setProperty('controlSize', size if isinstance(size, str) else str(height))
+	return height, padding, font
 
 
 def _glassValue(glass):
@@ -112,6 +171,8 @@ def _closeIcon(widget: QWidget) -> QIcon:
 
 
 class _GlassMixin:
+	_keyboardFocus = None
+
 	def configureGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None):
 		_configure(self, glass, radius, squircle)
 		return self
@@ -120,45 +181,372 @@ class _GlassMixin:
 		_reapply(self, glass, radius, squircle)
 		return self
 
+	def _keyboardFocusEvent(self, event):
+		try:
+			reason = event.reason()
+		except Exception:  # noqa: BLE001
+			reason = Qt.FocusReason.OtherFocusReason
+		mouse = reason in (Qt.FocusReason.MouseFocusReason, Qt.FocusReason.PopupFocusReason, Qt.FocusReason.NoFocusReason)
+		self._keyboardFocus = not mouse
+		self.update()
+
+	def focusInEvent(self, event):
+		self._keyboardFocusEvent(event)
+		super().focusInEvent(event)
+
+	def focusOutEvent(self, event):
+		self._keyboardFocus = False
+		super().focusOutEvent(event)
+		self.update()
+
+
+class _PressMixin:
+	"""Press growth, drag stretch, pointer light and keyboard Enter/Space press for glass controls."""
+
+	_pressPhysics = None
+	_pressClock = None
+	_motionNow = 0.0
+
+	def _initPress(self):
+		if self._pressPhysics is None:
+			self._pressPhysics = motion.PressPhysics()
+			self._motionNow = 0.0
+			self._pressClock = _MotionClock(self, self._pressStep)
+		return self
+
+	def _pressStep(self, dt: float, now_ms: float | None = None) -> bool:
+		if now_ms is None:
+			self._motionNow += dt * 1000.0
+			now_ms = self._motionNow
+		p = self._pressPhysics
+		p.step(dt, now_ms=now_ms)
+		self.update()
+		return not p.settled
+
+	def _keyLight(self) -> tuple[float, float]:
+		return 50.0, 50.0
+
+	def _pressDown(self, x: float, y: float, *, touch=False):
+		p = self._pressPhysics
+		if p is None:
+			return False
+		box = self.rect()
+		ok = p.down(x, y, box.width(), box.height(), touch=touch, stretches=True, enabled=self.isEnabled(),
+					pointer_id=1, left=0.0, top=0.0)
+		if ok:
+			self._pressClock.start()
+		return ok
+
+	def _pressMove(self, x: float, y: float):
+		if self._pressPhysics is not None and self._pressPhysics.pressed:
+			self._pressPhysics.move(x, y)
+
+	def _pressUp(self):
+		if self._pressPhysics is None:
+			return
+		self._pressPhysics.up()
+		self._pressClock.start()
+
+	def _pressKeyDown(self, event):
+		if getattr(self, '_loading', False) or not self.isEnabled() or event.isAutoRepeat():
+			return False
+		if event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+			return False
+		width = max(1, self.width())
+		height = max(1, self.height())
+		if self._pressPhysics is None:
+			return False
+		return self._pressPhysics.key_down(width, height, self._keyLight(), enabled=True, now_ms=self._motionNow)
+
+	def _pressKeyUp(self, event):
+		if event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) or event.isAutoRepeat():
+			return
+		if self._pressPhysics is not None and self._pressPhysics.key_active:
+			self._pressPhysics.key_up(self._motionNow)
+			self._pressClock.start()
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton:
+			self._pressDown(event.position().x(), event.position().y())
+		super().mousePressEvent(event)
+
+	def mouseMoveEvent(self, event):
+		self._pressMove(event.position().x(), event.position().y())
+		super().mouseMoveEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton:
+			self._pressUp()
+			if getattr(self, '_loading', False):
+				event.accept()
+				return
+		super().mouseReleaseEvent(event)
+
+	def keyPressEvent(self, event):
+		self._pressKeyDown(event)
+		if getattr(self, '_loading', False) and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+			event.accept()
+			return
+		super().keyPressEvent(event)
+
+	def keyReleaseEvent(self, event):
+		self._pressKeyUp(event)
+		if getattr(self, '_loading', False) and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+			event.accept()
+			return
+		super().keyReleaseEvent(event)
+
+	def _pressRect(self, rect: QRectF) -> QRectF:
+		"""The face rectangle transformed by the current press growth, stretch and follow."""
+		if self._pressPhysics is None:
+			return QRectF(rect)
+		sx, sy, tx, ty = self._pressPhysics.transform
+		if abs(sx - 1.0) < 1e-5 and abs(sy - 1.0) < 1e-5 and abs(tx) < 1e-4 and abs(ty) < 1e-4:
+			return QRectF(rect)
+		r = QRectF(rect)
+		cx, cy = r.center().x(), r.center().y()
+		w, h = r.width() * sx, r.height() * sy
+		return QRectF(cx - w / 2.0 + tx, cy - h / 2.0 + ty, w, h)
+
+	def pressProgress(self) -> tuple[float, float, float, float]:
+		"""Current press transform (scale x, scale y, translate x, translate y) for tests and custom painters."""
+		if self._pressPhysics is None:
+			return 1.0, 1.0, 0.0, 0.0
+		return self._pressPhysics.transform
+
+	def advancePress(self, milliseconds: float):
+		"""Deterministically advance press springs by `milliseconds` (the test helper; the timer does this live)."""
+		if self._pressClock is None:
+			return
+		self._pressClock.stop()
+		self._pressClock.advance(milliseconds)
+
+
+class _PressGlassMixin(_PressMixin, _GlassMixin):
+	pass
+
+
+class _ButtonMixin(_PressGlassMixin):
+	"""Button look: capsule sizes, variant, destructive/tint, loading spinner and width morph."""
+
+	_variant = 'glass'
+	_destructive = False
+	_tint = None
+	_loading = False
+	_sizeSpec = None
+
+	def _initButton(self, *, size=None, variant='glass', destructive=False, tint=None, loading=False):
+		self._initPress()
+		requested = str(variant).casefold()
+		if requested not in ('glass', 'filled'):
+			raise ValueError(f'button variant {variant!r} is not glass or filled')
+		self._variant = requested
+		self._tint = QColor(tint) if tint is not None else None
+		self._loading = bool(loading)
+		self._spinnerPhase = 0
+		self._spinnerTimer = QTimer(self)
+		self._spinnerTimer.setInterval(40)
+		self._spinnerTimer.timeout.connect(self._spin)
+		self.setProperty('buttonVariant', self._variant)
+		self.setProperty('destructive', self._destructive)
+		if self._tint is not None:
+			self.setProperty('tint', self._tint.name())
+		if size is not None:
+			self.setSize(size)
+		if self._loading:
+			self._startLoading()
+
+	def variant(self) -> str:
+		return self._variant
+
+	def setVariant(self, variant: str):
+		variant = str(variant).casefold()
+		if variant not in ('glass', 'filled'):
+			raise ValueError(f'button variant {variant!r} is not glass or filled')
+		self._variant = variant
+		self.setProperty('buttonVariant', variant)
+		self.update()
+		return self
+
+	def isDestructive(self) -> bool:
+		return self._destructive
+
+	def setDestructive(self, destructive: bool):
+		self._destructive = bool(destructive)
+		self.setProperty('destructive', self._destructive)
+		self.update()
+		return self
+
+	def tint(self):
+		return QColor(self._tint) if self._tint is not None else None
+
+	def setTint(self, tint):
+		self._tint = QColor(tint) if tint is not None else None
+		if self._tint is not None:
+			self.setProperty('tint', self._tint.name())
+		else:
+			self.setProperty('tint', None)
+		self.update()
+		return self
+
+	def isLoading(self) -> bool:
+		return self._loading
+
+	def setLoading(self, loading: bool):
+		loading = bool(loading)
+		if loading == self._loading:
+			return self
+		self._loading = loading
+		self.setProperty('loading', loading)
+		if loading:
+			self._startLoading()
+		else:
+			self._spinnerTimer.stop()
+		self.update()
+		return self
+
+	def loadingProgress(self) -> float:
+		"""How far the loading spinner has slid in (0..1); kept for width/icon morph contracts."""
+		return 1.0 if self._loading else 0.0
+
+	def _startLoading(self):
+		self._spinnerTimer.start()
+		self.setProperty('loading', True)
+
+	def _spin(self):
+		self._spinnerPhase = (self._spinnerPhase + 30) % 360
+		self.update()
+
+	def sizeHint(self) -> QSize:
+		hint = super().sizeHint()
+		text = self.text() if hasattr(self, 'text') else ''
+		height, pad, _ = motion.sizeTokens(self._sizeSpec)
+		if text:
+			width = self.fontMetrics().horizontalAdvance(text) + int(round(pad * 2))
+			return QSize(max(hint.width(), width), int(round(height)) if self._sizeSpec is not None else hint.height())
+		icon = self.icon() if hasattr(self, 'icon') else None
+		if icon is not None and not icon.isNull():
+			side = int(round(height)) if self._sizeSpec is not None else max(hint.height(), int(round(height)))
+			return QSize(max(hint.width(), side), side)
+		return QSize(max(hint.width(), int(round(height))), int(round(height))) if self._sizeSpec is not None else hint
+
+	def controlSize(self):
+		return self._sizeSpec
+
+	def setSize(self, size):
+		self._sizeSpec = size
+		_apply_control_size(self, size)
+		self.updateGeometry()
+		self.update()
+		return self
+
+	def _loadingPos(self) -> QPointF:
+		text = self.text() if hasattr(self, 'text') else ''
+		if text:
+			return QPointF(16.0, self.height() / 2.0)
+		return QPointF(self.width() / 2.0, self.height() / 2.0)
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		if self._loading:
+			painter = QPainter(self)
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			cx, cy = self._loadingPos().x(), self._loadingPos().y()
+			r = max(5.0, min(8.0, self.height() * 0.22))
+			pen = QPen(self.palette().color(QPalette.ColorRole.Text), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+			pen.setColor(self.palette().color(QPalette.ColorRole.Text))
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(pen)
+			rect = QRectF(cx - r, cy - r, r * 2, r * 2)
+			painter.drawArc(rect, int((self._spinnerPhase + 210) * 16), int(260 * 16))
+			painter.end()
+
 
 # --- standard widgets ---------------------------------------------------------------------------------------------
 
-class GlassPushButton(_GlassMixin, QPushButton):
-	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+class GlassPushButton(_ButtonMixin, QPushButton):
+	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, size=None, variant='glass',
+				 destructive=False, tint=None, loading=False, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.configureGlass(glass, radius, squircle)
+		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading)
 
 
-class GlassToolButton(_GlassMixin, QToolButton):
-	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+class GlassToolButton(_ButtonMixin, QToolButton):
+	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, size=None, variant='glass',
+				 destructive=False, tint=None, loading=False, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.configureGlass(glass, radius, squircle)
+		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading)
 
 
-class GlassLineEdit(_GlassMixin, QLineEdit):
-	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+class GlassLineEdit(_PressGlassMixin, QLineEdit):
+	def __init__(self, *args, glass=GLASS_FIELD, radius=None, squircle=None, size=None, clearable=False,
+				 trailing=None, **kwargs):
 		super().__init__(*args, **kwargs)
+		self._initPress()
+		self._sizeSpec = size
+		if size is not None:
+			_apply_control_size(self, size)
+		if clearable:
+			self.setClearButtonEnabled(True)
+		self._trailingWidget = None
+		if trailing is not None:
+			self.setTrailingWidget(trailing)
 		self.configureGlass(glass, radius, squircle)
+
+	def controlSize(self):
+		return self._sizeSpec
+
+	def setSize(self, size):
+		self._sizeSpec = size
+		_apply_control_size(self, size)
+		self.updateGeometry()
+		self.update()
+		return self
+
+	def trailingWidget(self):
+		return self._trailingWidget
+
+	def setTrailingWidget(self, widget):
+		"""Place a trailing action or widget (a QAction or QWidget) at the field's far end."""
+		if self._trailingWidget is not None:
+			try:
+				self.removeAction(self._trailingWidget)
+			except Exception:  # noqa: BLE001
+				self._trailingWidget.setParent(None)
+		self._trailingWidget = widget
+		if widget is not None:
+			if hasattr(widget, 'setParent'):
+				widget.setParent(self)
+			else:
+				self.addAction(widget, QLineEdit.ActionPosition.TrailingPosition)
+		left = 34 if isinstance(self, GlassSearchField) else 0
+		self.setTextMargins(left, 0, 32 if widget is not None else 0, 0)
+		self.update()
+		return self
 
 	def sizeHint(self) -> QSize:
 		hint = super().sizeHint()
-		return QSize(max(hint.width(), 180), max(hint.height(), 36))
+		height = int(round(motion.sizeTokens(self._sizeSpec)[0])) if self._sizeSpec is not None else 36
+		return QSize(max(hint.width(), 180), max(hint.height(), height))
 
 
-class GlassSearchField(_GlassMixin, QLineEdit):
+class GlassSearchField(GlassLineEdit):
 	"""A glass line edit with a leading magnifier, placeholder and a clear button."""
 
-	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
-		super().__init__(*args, **kwargs)
+	def __init__(self, *args, glass=GLASS_FIELD, radius=None, squircle=None, size=None, clearable=True, trailing=None,
+				 **kwargs):
+		super().__init__(*args, glass=glass, radius=radius, squircle=squircle, size=size, clearable=clearable,
+						 trailing=trailing, **kwargs)
 		if not self.placeholderText():
 			self.setPlaceholderText('Search')
-		self.setClearButtonEnabled(True)
-		self.setTextMargins(34, 0, 2, 0)
-		self.configureGlass(glass, radius, squircle)
+		self.setTextMargins(34, 0, 2 if trailing is None else 32, 0)
 
 	def sizeHint(self) -> QSize:
 		hint = super().sizeHint()
-		return QSize(max(hint.width(), 240), max(hint.height(), 36))
+		height = int(round(motion.sizeTokens(self._sizeSpec)[0])) if self._sizeSpec is not None else 36
+		return QSize(max(hint.width(), 240), max(hint.height(), height))
 
 	def paintEvent(self, event):
 		super().paintEvent(event)
@@ -181,35 +569,171 @@ class GlassSearchField(_GlassMixin, QLineEdit):
 						 QRectF(cx + s * 0.65, cy + s * 0.65 - 0.8, 2.6, 2.2).bottomRight())
 		painter.end()
 
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		widget = getattr(self, '_trailingWidget', None)
+		if widget is not None and isinstance(widget, QWidget):
+			height = max(16, min(self.height() - 6, widget.sizeHint().height()))
+			fixed = widget.minimumWidth() == widget.maximumWidth() and widget.maximumWidth() < 16777215
+			width = widget.width() if fixed else max(18, widget.sizeHint().width())
+			width = max(18, min(width, self.width() - 12))
+			widget.setGeometry(self.width() - width - 6, (self.height() - height) // 2, width, height)
 
-class GlassComboBox(_GlassMixin, QComboBox):
+
+class GlassComboBox(_PressGlassMixin, QComboBox):
+	def __init__(self, *args, glass=GLASS_FIELD, radius=None, squircle=None, size=None, **kwargs):
+		super().__init__(*args, **kwargs)
+		self._initPress()
+		self._sizeSpec = size
+		if size is not None:
+			_apply_control_size(self, size)
+		self.configureGlass(glass, radius, squircle)
+
+	def controlSize(self):
+		return self._sizeSpec
+
+	def setSize(self, size):
+		self._sizeSpec = size
+		_apply_control_size(self, size)
+		self.updateGeometry()
+		self.update()
+		return self
+
+
+class GlassCheckBox(_PressGlassMixin, QCheckBox):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
+		self._initPress()
 		self.configureGlass(glass, radius, squircle)
 
 
-class GlassCheckBox(_GlassMixin, QCheckBox):
+class GlassRadioButton(_PressGlassMixin, QRadioButton):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
-		self.configureGlass(glass, radius, squircle)
-
-
-class GlassRadioButton(_GlassMixin, QRadioButton):
-	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
-		super().__init__(*args, **kwargs)
+		self._initPress()
 		self.configureGlass(glass, radius, squircle)
 
 
 class GlassSlider(_GlassMixin, QSlider):
+	"""A glass slider with a thumb that lifts into a magnified lens while held."""
+
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
+		self._sliderPhysics = motion.SliderPhysics()
+		self._sliderClock = _MotionClock(self, self._sliderStep)
 		self.configureGlass(glass, radius, squircle)
+
+	def _sliderStep(self, dt: float) -> bool:
+		self._sliderPhysics.step(dt)
+		self.update()
+		return not self._sliderPhysics.lift.settled
+
+	def sliderLift(self) -> float:
+		return self._sliderPhysics.value
+
+	def advanceSlider(self, milliseconds: float):
+		self._sliderClock.stop()
+		self._sliderClock.advance(milliseconds)
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+			self._sliderPhysics.down()
+			self._sliderClock.start()
+		super().mousePressEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		self._sliderPhysics.up()
+		self._sliderClock.start()
+		super().mouseReleaseEvent(event)
+
+	def mouseCancelEvent(self, event):
+		self._sliderPhysics.up()
+		self._sliderClock.start()
+		super().mouseCancelEvent(event)
+
+	def keyPressEvent(self, event):
+		super().keyPressEvent(event)
+		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp,
+						   Qt.Key.Key_PageDown, Qt.Key.Key_Home, Qt.Key.Key_End):
+			self._sliderPhysics.down()
+			self._sliderClock.start()
+
+	def keyReleaseEvent(self, event):
+		super().keyReleaseEvent(event)
+		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_PageUp,
+						   Qt.Key.Key_PageDown, Qt.Key.Key_Home, Qt.Key.Key_End):
+			self._sliderPhysics.up()
+			self._sliderClock.start()
+
+	def focusOutEvent(self, event):
+		self._sliderPhysics.up()
+		self._sliderClock.start()
+		super().focusOutEvent(event)
 
 
 class GlassProgressBar(_GlassMixin, QProgressBar):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
+		self._progressPhase = 0.0
+		self._progressTimer = QTimer(self)
+		self._progressTimer.setInterval(16)
+		self._progressTimer.timeout.connect(self._progressStep)
 		self.configureGlass(glass, radius, squircle)
+
+	def isIndeterminate(self) -> bool:
+		return bool(self.property('indeterminate')) or (self.minimum() == 0 and self.maximum() == 0)
+
+	def indeterminate(self) -> bool:
+		return self.isIndeterminate()
+
+	def setIndeterminate(self, indeterminate: bool = True):
+		"""Switch between a determinate fill and a travelling indeterminate bar."""
+		self.setProperty('indeterminate', bool(indeterminate))
+		if indeterminate:
+			self._progressTimer.start()
+		else:
+			self._progressTimer.stop()
+			self._progressPhase = 0.0
+		self.update()
+		return self
+
+	def setValue(self, value):
+		if self.isIndeterminate() and not self.property('indeterminate'):
+			super().setValue(value)
+			return
+		super().setValue(value)
+
+	def _progressStep(self):
+		self._progressPhase = (self._progressPhase + 0.018) % 1.0
+		self.update()
+
+	def progressPhase(self) -> float:
+		return self._progressPhase
+
+	def advanceProgress(self, milliseconds: float):
+		if milliseconds is None:
+			return
+		self._progressPhase = (self._progressPhase + max(0.0, float(milliseconds)) / 1200.0) % 1.0
+		self.update()
+
+	def setRange(self, minimum: int, maximum: int):
+		before = self.isIndeterminate()
+		super().setRange(minimum, maximum)
+		if self.isIndeterminate() and not before:
+			self._progressTimer.start()
+		elif not self.isIndeterminate() and before:
+			self._progressTimer.stop()
+			self._progressPhase = 0.0
+		self.update()
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		if self.isIndeterminate():
+			self._progressTimer.start()
+
+	def hideEvent(self, event):
+		self._progressTimer.stop()
+		super().hideEvent(event)
 
 
 class GlassTabWidget(_GlassMixin, QTabWidget):
@@ -235,28 +759,198 @@ class GlassTabWidget(_GlassMixin, QTabWidget):
 
 
 class GlassMenu(_GlassMixin, QMenu):
+	"""A glass menu with an opening capsule-to-card morph, row highlight plate and keyboard focus."""
+
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=14, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+		self._menuMotion = motion.MenuMorph()
+		self._menuClock = _MotionClock(self, self._menuStep)
+		self._menuBase = None
+		self._menuTrigger = None
+		self._menuAnimating = False
+		self._closing = False
 		self.configureGlass(glass, radius, squircle)
+
+	def setTrigger(self, widget: QWidget | None):
+		"""Name the control a menu opens from; the morph starts at its box."""
+		self._menuTrigger = widget
+		return self
+
+	def triggerWidget(self):
+		return self._menuTrigger
+
+	def menuMotion(self):
+		return self._menuMotion
+
+	def morphProgress(self) -> float:
+		return self._menuMotion.progress
+
+	def _menuStep(self, dt: float):
+		progress = self._menuMotion.step(dt)
+		if self._menuAnimating and self._menuBase is not None:
+			from_w, from_h, valid_trigger = 44.0, 28.0, False
+			if self._menuTrigger is not None and self._menuTrigger.isVisible():
+				try:
+					box = self._menuTrigger.rect()
+					from_w, from_h, valid_trigger = box.width(), box.height(), True
+				except Exception:  # noqa: BLE001
+					valid_trigger = False
+			to = self._menuBase
+			trailing = bool(self.property('glassMenuAlign') != 'start')
+			layout = self._menuMotion.layout(from_w, from_h, to.width(), to.height(),
+											float(self.window().property('glassRadius') or 14.0), trailing=trailing)
+			if self._menuMotion.leaving and progress <= 0.0:
+				self._menuAnimating = False
+				self._menuClock.stop()
+				super().hide()
+				return False
+			if layout['settled']:
+				self._menuAnimating = False
+				self.setGeometry(to)
+				self.setWindowOpacity(1.0)
+				self._menuClock.stop()
+				return False
+			x = to.x() + layout['left']
+			y = to.y() + layout['top'] - (layout['fall'] if valid_trigger else 0.0)
+			w = max(8, int(round(layout['width'])))
+			h = max(8, int(round(layout['height'])))
+			self.setGeometry(int(round(x)), int(round(y)), w, h)
+			self.setWindowOpacity(max(0.05, min(1.0, layout['opacity'])))
+		return not self._menuMotion.settled
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		if self._menuBase is None:
+			self._menuBase = self.geometry()
+		self._closing = False
+		self._menuAnimating = True
+		self._menuMotion.open()
+		self._menuClock.start()
+		try:
+			first = next((a for a in self.actions() if a.isEnabled() and not a.isSeparator()), None)
+			if first is not None:
+				self.setActiveAction(first)
+		except Exception:  # noqa: BLE001
+			pass
+
+	def hideEvent(self, event):
+		self._menuAnimating = False
+		self._menuClock.stop()
+		self._menuBase = None
+		self.setWindowOpacity(1.0)
+		super().hideEvent(event)
+
+	def popup(self, *args, **kwargs):
+		self._menuBase = None
+		self._menuMotion = motion.MenuMorph()
+		return super().popup(*args, **kwargs)
+
+	def advanceMenu(self, milliseconds: float):
+		"""Deterministically step the menu morph (for tests); the timer does this live."""
+		self._menuClock.stop()
+		self._menuClock.advance(milliseconds)
+
+	def closeAnimated(self):
+		"""Close with the shorter release spring (121, 15.4)."""
+		if not self.isVisible():
+			self.close()
+			return
+		if self._menuBase is None:
+			self._menuBase = self.geometry()
+		self._closing = True
+		self._menuAnimating = True
+		self._menuMotion.close()
+		self._menuClock.start()
+
+	def keyPressEvent(self, event):
+		if event.key() == Qt.Key.Key_Escape:
+			event.accept()
+			self.closeAnimated()
+			return
+		super().keyPressEvent(event)
+
+
+class _ToolbarTitle(QWidget):
+	"""Bold title line with an optional smaller subtitle, painted over the toolbar's glass."""
+
+	def __init__(self, title='', subtitle='', parent=None):
+		super().__init__(parent)
+		self._title = str(title)
+		self._subtitle = str(subtitle) if subtitle else ''
+		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+		self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+
+	def title(self) -> str:
+		return self._title
+
+	def subtitle(self) -> str:
+		return self._subtitle
+
+	def setTitle(self, title, subtitle=None):
+		self._title = str(title)
+		if subtitle is not None:
+			self._subtitle = str(subtitle) if subtitle else ''
+		self.updateGeometry()
+		self.update()
+
+	def sizeHint(self) -> QSize:
+		metrics = self.fontMetrics()
+		width = max(metrics.horizontalAdvance(self._title), metrics.horizontalAdvance(self._subtitle)) + 16
+		height = metrics.height() + (metrics.height() - 4 if self._subtitle else 0) + 8
+		return QSize(max(60, width), max(24, height))
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+		color = self.palette().color(QPalette.ColorRole.Text)
+		if not color.isValid():
+			color = QColor('#ffffff')
+		rect = QRectF(self.rect()).adjusted(8.0, 2.0, -8.0, -2.0)
+		font = QFont(self.font())
+		font.setPixelSize(14)
+		font.setWeight(QFont.Weight.DemiBold)
+		painter.setFont(font)
+		painter.setPen(color)
+		if self._subtitle:
+			title_rect = QRectF(rect.left(), rect.top(), rect.width(), rect.height() * 0.56)
+			sub_rect = QRectF(rect.left(), title_rect.bottom() - 1.0, rect.width(), rect.height() * 0.44)
+			painter.drawText(title_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), self._title)
+			sub_font = QFont(self.font())
+			sub_font.setPixelSize(11)
+			sub_font.setWeight(QFont.Weight.Medium)
+			painter.setFont(sub_font)
+			sub = QColor(color)
+			sub.setAlpha(170)
+			painter.setPen(sub)
+			painter.drawText(sub_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), self._subtitle)
+		else:
+			painter.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), self._title)
+		painter.end()
 
 
 class GlassToolBar(_GlassMixin, QToolBar):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=16, squircle=None, **kwargs):
 		super().__init__(*args, **kwargs)
+		self._titleWidget = None
 		self.configureGlass(glass, radius, squircle)
 
 	def _styleToolButton(self, child):
-		if isinstance(child, QToolButton) and child.property('glass') in (None, False, '', 'off', 'none', 'false'):
-			child.setProperty('glass', _glassValue(self.property('glass')))
-			raw_radius = self.property('glassRadius')
-			if raw_radius not in (None, ''):
-				try:
-					child.setProperty('glassRadius', max(8.0, min(14.0, float(raw_radius) * 0.6)))
-				except (TypeError, ValueError):
-					pass
-			_ensureStyle(child)
-			child.update()
+		if isinstance(child, QToolButton):
+			if child.property('glass') in (None, False, '', 'off', 'none', 'false'):
+				child.setProperty('glass', _glassValue(self.property('glass')))
+				raw_radius = self.property('glassRadius')
+				if raw_radius not in (None, ''):
+					try:
+						child.setProperty('glassRadius', max(8.0, min(14.0, float(raw_radius) * 0.6)))
+					except (TypeError, ValueError):
+						pass
+				_ensureStyle(child)
+				child.update()
+			if not child.property('toolbarItem'):
+				child.setProperty('toolbarItem', True)
+				child.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+				child.installEventFilter(self)
 
 	def childEvent(self, event):
 		super().childEvent(event)
@@ -268,6 +962,75 @@ class GlassToolBar(_GlassMixin, QToolBar):
 		for child in self.findChildren(QToolButton):
 			self._styleToolButton(child)
 		return result
+
+	def _toolButtons(self) -> list[QToolButton]:
+		return [button for button in self.findChildren(QToolButton) if button.isEnabled() and not button.isHidden()
+				and button.property('toolbarItem')]
+
+	def addTitle(self, title, subtitle='') -> _ToolbarTitle:
+		"""Add a bold window title with an optional subtitle at the toolbar's front."""
+		widget = _ToolbarTitle(title, subtitle, self)
+		self.addWidget(widget)
+		self._titleWidget = widget
+		return widget
+
+	def setTitle(self, title, subtitle=None):
+		if self._titleWidget is None:
+			return self.addTitle(title, subtitle or '')
+		self._titleWidget.setTitle(title, subtitle)
+		return self._titleWidget
+
+	def titleWidget(self):
+		return self._titleWidget
+
+	def addSpacer(self) -> QWidget:
+		"""Add an expanding spacer that pushes later buttons to the far end."""
+		spacer = QWidget(self)
+		spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+		spacer.setMinimumWidth(8)
+		spacer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+		self.addWidget(spacer)
+		return spacer
+
+	def _stepFocus(self, current: QToolButton, key) -> bool:
+		buttons = self._toolButtons()
+		if not buttons:
+			return False
+		try:
+			index = buttons.index(current)
+		except ValueError:
+			index = -1
+		if key == Qt.Key.Key_Home:
+			target = buttons[0]
+		elif key == Qt.Key.Key_End:
+			target = buttons[-1]
+		elif key == Qt.Key.Key_Right:
+			target = buttons[(index + 1) % len(buttons)] if index >= 0 else buttons[0]
+		elif key == Qt.Key.Key_Left:
+			target = buttons[(index - 1) % len(buttons)] if index >= 0 else buttons[-1]
+		else:
+			return False
+		target.setFocus(Qt.FocusReason.TabFocusReason)
+		return True
+
+	def eventFilter(self, watched, event):
+		if isinstance(watched, QToolButton) and event.type() == QEvent.Type.KeyPress:
+			if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+				if self._stepFocus(watched, event.key()):
+					event.accept()
+					return True
+		return super().eventFilter(watched, event)
+
+	def keyPressEvent(self, event):
+		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Home, Qt.Key.Key_End):
+			buttons = self._toolButtons()
+			if buttons:
+				focus = QApplication.focusWidget()
+				current = focus if isinstance(focus, QToolButton) and focus in buttons else buttons[0]
+				if self._stepFocus(current, event.key()):
+					event.accept()
+					return
+		super().keyPressEvent(event)
 
 
 class GlassGroupBox(_GlassMixin, QGroupBox):
@@ -290,13 +1053,110 @@ class GlassPopover(_GlassMixin, QFrame):
 	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=20, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
+		self._popoverMotion = motion.DialogMotion()
+		self._popoverClock = _MotionClock(self, self._popoverStep)
+		self._popoverBase = None
+		self._popoverAnimating = False
 		self.configureGlass(glass, radius, squircle)
+
+	def popoverProgress(self) -> float:
+		return self._popoverMotion.value
+
+	def _popoverStep(self, dt: float) -> bool:
+		value = self._popoverMotion.step(dt)
+		if not self._popoverAnimating:
+			return False
+		if self._popoverMotion.leaving and self._popoverMotion.spring.value < 0.02:
+			self._popoverAnimating = False
+			self._popoverClock.stop()
+			self.hide()
+			return False
+		base = self._popoverBase
+		if base is not None:
+			self.setWindowOpacity(max(0.0, min(1.0, self._popoverMotion.opacity)))
+		if self._popoverMotion.spring.settled:
+			self._popoverAnimating = False
+			self.setWindowOpacity(1.0)
+			self._popoverClock.stop()
+			return False
+		return True
+
+	def showAnimated(self):
+		"""Show with the dialog swell (scale 0.92 to 1 and fade); plain `show()` stays immediate."""
+		self._popoverBase = self.geometry()
+		self._popoverMotion = motion.DialogMotion()
+		self.show()
+		if motion.prefers_reduced_motion():
+			self.setWindowOpacity(1.0)
+			return self
+		self._popoverMotion.open()
+		self._popoverAnimating = True
+		self._popoverClock.start()
+		return self
+
+	def hideAnimated(self):
+		if not self.isVisible() or motion.prefers_reduced_motion():
+			self.hide()
+			return self
+		if self._popoverBase is None:
+			self._popoverBase = self.geometry()
+		self._popoverAnimating = True
+		self._popoverMotion.close()
+		self._popoverClock.start()
+		return self
+
+	def advancePopover(self, milliseconds: float):
+		self._popoverClock.stop()
+		self._popoverClock.advance(milliseconds)
+
+	def hideEvent(self, event):
+		self._popoverClock.stop()
+		self._popoverAnimating = False
+		self.setWindowOpacity(1.0)
+		super().hideEvent(event)
+
+
+class _GlassScrim(QWidget):
+	"""A dimmer behind a modal sheet or dialog; clicking it asks the overlay to close."""
+
+	dismissRequested = Signal()
+
+	def __init__(self, parent=None, opacity=0.0):
+		super().__init__(parent)
+		self._opacity = max(0.0, min(1.0, float(opacity)))
+		self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+		self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+		self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+	def opacity(self) -> float:
+		return self._opacity
+
+	def setOpacity(self, opacity: float):
+		value = max(0.0, min(1.0, float(opacity)))
+		if abs(value - self._opacity) > 1e-4:
+			self._opacity = value
+			self.update()
+
+	def paintEvent(self, event):
+		if self._opacity <= 0.001:
+			return
+		painter = QPainter(self)
+		painter.fillRect(self.rect(), QColor(0, 0, 0, int(round(255 * 0.2 * self._opacity))))
+		painter.end()
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton:
+			self.dismissRequested.emit()
+			event.accept()
+			return
+		super().mousePressEvent(event)
 
 
 class GlassDialog(_GlassMixin, QDialog):
 	"""A glass dialog. Frameless and translucent by default so its rounded corners show the window behind it."""
 
-	def __init__(self, parent=None, title='', glass=DEFAULT_GLASS, radius=24, squircle=None, frameless=True):
+	def __init__(self, parent=None, title='', glass=DEFAULT_GLASS, radius=24, squircle=None, frameless=True,
+				 dismissible=True, animated=True):
 		super().__init__(parent)
 		if frameless:
 			self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -304,18 +1164,196 @@ class GlassDialog(_GlassMixin, QDialog):
 		self.setProperty('_glassSelfPaint', True)
 		if title:
 			self.setWindowTitle(title)
+		self._dismissible = bool(dismissible)
+		self._animated = bool(animated) and not motion.prefers_reduced_motion()
+		self._dialogMotion = motion.DialogMotion()
+		self._dialogClock = _MotionClock(self, self._dialogStep)
+		self._dialogBase = None
+		self._dialogAnimating = False
+		self._closing = False
+		self._scrimWidget = None
+		self._outsideFilter = False
 		self.configureGlass(glass, radius, squircle)
+
+	def isDismissible(self) -> bool:
+		return self._dismissible
+
+	def setDismissible(self, dismissible: bool):
+		self._dismissible = bool(dismissible)
+		return self
+
+	def dismissible(self) -> bool:
+		return self._dismissible
+
+	def dialogProgress(self) -> float:
+		return self._dialogMotion.value
+
+	def dialogScale(self) -> float:
+		return self._dialogMotion.scale
+
+	def scrimOpacity(self) -> float:
+		return self._dialogMotion.scrim_opacity
+
+	def scrimWidget(self):
+		return self._scrimWidget
+
+	def advanceDialog(self, milliseconds: float):
+		self._dialogClock.stop()
+		self._dialogClock.advance(milliseconds)
+
+	def _set_scrim(self, opacity: float):
+		widget = self._scrimWidget
+		if widget is not None:
+			widget.setOpacity(opacity)
+			widget.show()
+			widget.lower()
+
+	def _dialogStep(self, dt: float) -> bool:
+		value = self._dialogMotion.step(dt)
+		if not self._dialogAnimating:
+			return False
+		if self._closing and self._dialogMotion.gone:
+			self._finish_close()
+			return False
+		base = self._dialogBase
+		if base is not None:
+			self.setWindowOpacity(max(0.0, min(1.0, self._dialogMotion.opacity)))
+			self._set_scrim(self._dialogMotion.scrim_opacity)
+		if self._dialogMotion.spring.settled:
+			self._dialogAnimating = False
+			self.setWindowOpacity(1.0)
+			self._dialogClock.stop()
+			return False
+		return True
+
+	def dialogPaintRect(self) -> QRectF:
+		"""The card face rect: scaled about the centre from 0.92 to 1 as the dialog opens or closes."""
+		base = QRectF(self.rect())
+		scale = self._dialogMotion.scale if self._dialogAnimating or self._dialogMotion.value not in (0.0, 1.0) else 1.0
+		scale = max(0.5, min(1.1, scale))
+		w, h = base.width() * scale, base.height() * scale
+		return QRectF(base.center().x() - w / 2.0, base.center().y() - h / 2.0, w, h)
+
+	def _finish_close(self):
+		self._closing = False
+		self._dialogAnimating = False
+		self._dialogClock.stop()
+		self._cleanup_overlay()
+		self.setWindowOpacity(1.0)
+		super().reject()
+
+	def _cleanup_overlay(self):
+		if self._scrimWidget is not None:
+			self._scrimWidget.hide()
+			self._scrimWidget.deleteLater()
+			self._scrimWidget = None
+		if self._outsideFilter:
+			app = QApplication.instance()
+			if app is not None:
+				app.removeEventFilter(self)
+			self._outsideFilter = False
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		self._closing = False
+		self._dialogBase = self.geometry()
+		if self._dialogMotion.spring.value > 0.0:
+			self._dialogMotion.open(instant=True)
+			self._animated = False
+		if self._animated:
+			self._dialogMotion.open()
+			self._dialogAnimating = True
+			self._dialogClock.start()
+		else:
+			self._dialogMotion.open(instant=True)
+			self._dialogAnimating = False
+			self.setWindowOpacity(1.0)
+		parent = self.parentWidget()
+		if parent is not None and self._scrimWidget is None:
+			scrim = _GlassScrim(parent, 0.0)
+			scrim.setGeometry(parent.rect())
+			scrim.dismissRequested.connect(self._outside_dismiss)
+			scrim.show()
+			scrim.lower()
+			self._scrimWidget = scrim
+			self._set_scrim(self._dialogMotion.scrim_opacity)
+		app = QApplication.instance()
+		if app is not None and not self._outsideFilter:
+			app.installEventFilter(self)
+			self._outsideFilter = True
+
+	def hideEvent(self, event):
+		self._dialogClock.stop()
+		self._dialogAnimating = False
+		self._closing = False
+		self._cleanup_overlay()
+		self.setWindowOpacity(1.0)
+		super().hideEvent(event)
+
+	def _outside_dismiss(self):
+		if self._dismissible and self.isVisible() and not self._closing:
+			self.reject()
+
+	def eventFilter(self, watched, event):
+		if self._outsideFilter and event.type() == QEvent.Type.MouseButtonPress and self.isVisible() and not self._closing:
+			if self._dismissible:
+				target = watched
+				if isinstance(target, QWidget):
+					inside = target is self or self.isAncestorOf(target)
+					if not inside and target.window() is not self:
+						self.reject()
+		return super().eventFilter(watched, event)
+
+	def reject(self):
+		if not self._dismissible:
+			return
+		if not self.isVisible() or not self._animated:
+			self._cleanup_overlay()
+			super().reject()
+			return
+		if self._closing:
+			return
+		if self._dialogBase is None:
+			self._dialogBase = self.geometry()
+		self._closing = True
+		self._dialogAnimating = True
+		self._dialogMotion.close()
+		self._dialogClock.start()
+
+	def closeEvent(self, event):
+		self._dialogClock.stop()
+		self._dialogAnimating = False
+		self._closing = False
+		self._cleanup_overlay()
+		self.setWindowOpacity(1.0)
+		super().closeEvent(event)
+
+	def close(self):
+		return super().close()
+
+	def dismiss(self):
+		"""Ask the dialog to close: animated when visible, immediate otherwise."""
+		self.reject()
+		return self
+
+	def keyPressEvent(self, event):
+		if event.key() == Qt.Key.Key_Escape:
+			event.accept()
+			if self._dismissible:
+				self.reject()
+			return
+		super().keyPressEvent(event)
 
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		style = self.style()
 		if isinstance(style, GlassStyle):
-			style.paintWidgetGlass(self, painter)
+			style.paintWidgetGlass(self, painter, self.dialogPaintRect())
 		painter.end()
 		super().paintEvent(event)
 
 
-class GlassListRow(_GlassMixin, QFrame):
+class GlassListRow(_PressGlassMixin, QFrame):
 	"""A selectable row that shows a glass pill when selected. Emits `clicked` on a left click."""
 
 	clicked = Signal()
@@ -330,6 +1368,8 @@ class GlassListRow(_GlassMixin, QFrame):
 		if squircle is not None:
 			self.setProperty('glassSquircle', bool(squircle))
 		self.setProperty('glass', self._rowGlass if self._selected else 'off')
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+		self._initPress()
 		_ensureStyle(self)
 		self.setCursor(Qt.CursorShape.PointingHandCursor)
 		self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -363,58 +1403,195 @@ class GlassListRow(_GlassMixin, QFrame):
 		return self
 
 	def mouseReleaseEvent(self, event):
-		if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-			self.clicked.emit()
+		if event.button() == Qt.MouseButton.LeftButton:
+			self._pressUp()
+			if self.isEnabled() and self.rect().contains(event.position().toPoint()):
+				self.clicked.emit()
+				event.accept()
+				return
+		super().mouseReleaseEvent(event)
+
+	def keyPressEvent(self, event):
+		if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.isEnabled():
+			self._pressKeyDown(event)
 			event.accept()
 			return
-		super().mouseReleaseEvent(event)
+		super().keyPressEvent(event)
+
+	def keyReleaseEvent(self, event):
+		if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.isEnabled():
+			self._pressKeyUp(event)
+			if not event.isAutoRepeat():
+				self.clicked.emit()
+			event.accept()
+			return
+		super().keyReleaseEvent(event)
 
 
 class GlassSwitch(_GlassMixin, QAbstractButton):
-	"""A glass track with a sliding knob. Checkable, toggled(bool) works like any button."""
+	"""A glass track with a sliding knob. Drag, tap, a vertical swipe cancels, and position/colour/lift spring."""
 
 	def __init__(self, parent=None, checked=False, glass=DEFAULT_GLASS, radius=None, squircle=None):
 		super().__init__(parent)
 		self.setCheckable(True)
-		self.setChecked(bool(checked))
 		self.setFixedSize(52, 30)
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.setCursor(Qt.CursorShape.PointingHandCursor)
 		self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+		self._switchPhysics = motion.SwitchPhysics(bool(checked), travel=22.0)
+		self._switchNow = 0.0
+		self._switchClock = _MotionClock(self, self._switchStep)
+		self.setChecked(bool(checked))
 		self.configureGlass(glass, radius if radius is not None else 15, squircle)
 
 	def sizeHint(self) -> QSize:
 		return QSize(52, 30)
 
+	def _switchStep(self, dt: float):
+		self._switchNow += dt * 1000.0
+		self._switchPhysics.step(dt)
+		self.update()
+		return not (self._switchPhysics.position.settled and self._switchPhysics.color.settled
+					and self._switchPhysics.lift.settled)
+
+	def switchPosition(self) -> float:
+		return self._switchPhysics.position.value
+
+	def switchLift(self) -> float:
+		return self._switchPhysics.lift.value
+
+	def advanceSwitch(self, milliseconds: float):
+		self._switchClock.stop()
+		self._switchClock.advance(milliseconds)
+
+	def setChecked(self, checked: bool):
+		super().setChecked(bool(checked))
+		physics = getattr(self, '_switchPhysics', None)
+		if physics is not None and physics.gesture is None:
+			physics.set_checked(bool(checked))
+
+	def mousePressEvent(self, event):
+		if event.button() != Qt.MouseButton.LeftButton or not self.isEnabled():
+			return
+		box = self.rect()
+		if self._switchPhysics.down(event.position().x(), event.position().y(), now=self._switchNow,
+									pointer_id=1, width=box.width(), height=box.height(), left=0.0, top=0.0,
+									enabled=True):
+			self._switchClock.start()
+			self.setDown(True)
+			self.update()
+		event.accept()
+
+	def mouseMoveEvent(self, event):
+		if self._switchPhysics.gesture is None:
+			return
+		result = self._switchPhysics.move(event.position().x(), event.position().y(), now=self._switchNow)
+		self._switchClock.start()
+		self.update()
+		event.accept()
+
+	def mouseReleaseEvent(self, event):
+		if event.button() != Qt.MouseButton.LeftButton or self._switchPhysics.gesture is None:
+			super().mouseReleaseEvent(event)
+			return
+		self.setDown(False)
+		physics = self._switchPhysics
+		was_checked = self.isChecked()
+		result = physics.up(event.position().x(), event.position().y())
+		self._switchClock.start()
+		if result is not None and result != was_checked:
+			super().setChecked(bool(result))
+			self.clicked.emit()
+		self.update()
+		event.accept()
+
+	def keyPressEvent(self, event):
+		if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+			if not event.isAutoRepeat() and self.isEnabled():
+				self._switchPhysics.lift.set(1.0)
+				self._switchClock.start()
+			event.accept()
+			return
+		super().keyPressEvent(event)
+
+	def keyReleaseEvent(self, event):
+		if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+			if event.isAutoRepeat():
+				event.accept()
+				return
+			self._switchPhysics.lift.set(0.0)
+			self._switchClock.start()
+			if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.isEnabled():
+				self.click()
+			else:
+				self._keyboardClick()
+			event.accept()
+			return
+		super().keyReleaseEvent(event)
+
+	def _keyboardClick(self):
+		# QAbstractButton toggles on Space release itself when the base class sees the event; keep parity here.
+		if self.isEnabled():
+			self.click()
+
+	def focusOutEvent(self, event):
+		self._switchPhysics.lift.set(0.0)
+		self._switchClock.start()
+		super().focusOutEvent(event)
+
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		w, h = self.width(), self.height()
-		if self.isChecked():
-			tint = self.palette().color(QPalette.ColorRole.Highlight)
-			if not tint.isValid():
-				tint = QColor('#36c6ff')
-			tint.setAlpha(125)
-		else:
-			tint = QColor(18, 20, 30, 105)
-		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(tint)
-		painter.drawRoundedRect(QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0), h / 2.0 - 1.0, h / 2.0 - 1.0)
+		track = QRectF(2.0, 2.0, w - 4.0, h - 4.0)
+		trackRadius = track.height() / 2.0
+		text = self.palette().color(QPalette.ColorRole.Text)
+		if not text.isValid():
+			text = QColor('#ffffff')
+		off = QColor(18, 20, 30, 105) if text.lightness() > 128 else QColor(255, 255, 255, 95)
+		accent = self.palette().color(QPalette.ColorRole.Highlight)
+		if not accent.isValid():
+			accent = QColor('#34c759')
+		# The track: off colour with the on fill fading over it through the colour spring.
+		painter.setPen(QPen(QColor(255, 255, 255, 55), 1.0))
+		painter.setBrush(off)
+		painter.drawRoundedRect(track, trackRadius, trackRadius)
+		fillAlpha = self._switchPhysics.fill
+		if fillAlpha > 0.001:
+			fill = QColor(accent)
+			fill.setAlphaF(min(1.0, max(0.0, fillAlpha)))
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(fill)
+			painter.drawRoundedRect(track, trackRadius, trackRadius)
+		lift = max(0.0, min(1.0, self._switchPhysics.lift.value))
+		if lift > 0.01:
+			# Lifted, the thumb is a lens: a lighter inset track shows through its glass edge.
+			inset = track.adjusted(track.width() * 0.08 * lift, track.height() * 0.20 * lift,
+								   -track.width() * 0.08 * lift, -track.height() * 0.20 * lift)
+			insetGlass = QColor(255, 255, 255, int(72 * lift))
+			painter.setPen(QPen(QColor(255, 255, 255, int(90 * lift)), 1.0))
+			painter.setBrush(insetGlass)
+			painter.drawRoundedRect(inset, inset.height() / 2.0, inset.height() / 2.0)
 		d = max(12.0, h - 6.0)
-		x = w - d - 3.0 if self.isChecked() else 3.0
+		scale = 0.65 + 0.25 * self._switchPhysics.lift.value
+		x = 3.0 + self._switchPhysics.position.value * 22.0
 		y = (h - d) / 2.0
-		if self.isDown():
-			y += 0.6
-		shadow = QColor(0, 0, 0, 70)
+		thumb = QRectF(x + d / 2.0 - (d * scale) / 2.0, y + d / 2.0 - (d * scale) / 2.0, d * scale, d * scale)
 		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(shadow)
-		painter.drawEllipse(QRectF(x, y + 1.6, d, d))
-		gradient = QLinearGradient(x, y, x, y + d)
-		gradient.setColorAt(0.0, QColor(255, 255, 255, 255))
-		gradient.setColorAt(1.0, QColor(226, 232, 240, 255))
+		painter.setBrush(QColor(0, 0, 0, int(58 * (1.0 - 0.5 * lift))))
+		painter.drawEllipse(thumb.translated(0.0, 1.6))
+		faceAlpha = max(0.0, 1.0 - 0.85 * lift)
+		gradient = QLinearGradient(thumb.left(), thumb.top(), thumb.left(), thumb.bottom())
+		gradient.setColorAt(0.0, QColor(255, 255, 255, int(255 * faceAlpha)))
+		gradient.setColorAt(1.0, QColor(226, 232, 240, int(255 * faceAlpha)))
 		painter.setBrush(gradient)
-		painter.setPen(QPen(QColor(255, 255, 255, 150), 1.0))
-		painter.drawEllipse(QRectF(x, y, d, d))
-		if self.hasFocus():
+		painter.setPen(QPen(QColor(255, 255, 255, int((150 + 90 * lift))), 1.0 + 0.3 * lift))
+		painter.drawEllipse(thumb)
+		if lift > 0.01:
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(QColor(255, 255, 255, int(130 * lift)), 1.2))
+			painter.drawEllipse(thumb.adjusted(1.0, 1.0, -1.0, -1.0))
+		if self._keyboardFocus and self.isEnabled():
 			ring = self.palette().color(QPalette.ColorRole.Highlight)
 			ring.setAlpha(220)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -426,49 +1603,156 @@ class GlassSwitch(_GlassMixin, QAbstractButton):
 GlassToggle = GlassSwitch
 
 
-class GlassSegmentedControl(_GlassMixin, QWidget):
-	"""A glass capsule containing equal-width text segments; one segment is the raised glass pill."""
+class _SegmentBase(_GlassMixin, QWidget):
+	"""Shared selection engine for the segmented control and tab bar: drag threshold, rest/drag springs, lens."""
 
 	currentChanged = Signal(int)
 
-	def __init__(self, segments=(), current=0, parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None):
+	def __init__(self, tabs=(), current=0, parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None, *, size=None):
 		super().__init__(parent)
-		self._segments = [str(s) for s in segments]
+		self._segments = [str(s) for s in tabs]
 		n = len(self._segments)
 		self._current = max(0, min(int(current), n - 1)) if n else 0
 		self._hover = -1
+		self._gesturePointer = None
+		self._sizeSpec = size
 		self.setMouseTracking(True)
 		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.setMinimumHeight(36)
 		self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+		self._segmentPhysics = motion.SegmentPhysics(max(1, n), max(1.0, float(self.width()) / max(1, n)), self._current)
+		self._segmentClock = _MotionClock(self, self._segmentStep)
+		if size is not None:
+			_apply_control_size(self, size)
 		self.configureGlass(glass, radius, squircle)
 
 	def segments(self):
 		return list(self._segments)
 
+	def count(self) -> int:
+		return len(self._segments)
+
 	def currentIndex(self) -> int:
 		return self._current
+
+	def currentText(self) -> str:
+		if 0 <= self._current < len(self._segments):
+			return self._segments[self._current]
+		return ''
+
+	def _slot(self) -> float:
+		n = max(1, len(self._segments))
+		return max(1.0, (self.width() - 8.0) / n)
+
+	def _syncPhysics(self, instant: bool = True):
+		n = max(1, len(self._segments))
+		self._segmentPhysics.set_count(n, self._slot(), self._current, instant=instant)
 
 	def setCurrentIndex(self, index: int):
 		if not self._segments:
 			return
 		index = max(0, min(int(index), len(self._segments) - 1))
 		if index == self._current:
+			self._segmentPhysics.set_active(index)
+			self._segmentClock.start()
 			return
 		self._current = index
+		self._segmentPhysics.set_active(index)
+		self._segmentClock.start()
 		self.currentChanged.emit(index)
 		self.update()
 
+	def selectionPosition(self) -> float:
+		return self._segmentPhysics.position
+
+	def selectionLift(self) -> float:
+		return self._segmentPhysics.lift_value
+
+	def advanceSegments(self, milliseconds: float):
+		self._segmentClock.stop()
+		self._segmentClock.advance(milliseconds)
+
+	def _segmentStep(self, dt: float) -> bool:
+		self._segmentPhysics.step(dt)
+		self.update()
+		return not (self._segmentPhysics.x.settled and self._segmentPhysics.lift.settled)
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		if self._segmentPhysics.gesture is None:
+			self._syncPhysics(instant=True)
+		else:
+			self._segmentPhysics.slot = self._slot()
+
 	def sizeHint(self) -> QSize:
 		metrics = self.fontMetrics()
+		height = int(round(motion.sizeTokens(self._sizeSpec)[0])) if self._sizeSpec is not None else 36
 		width = sum(max(74, metrics.horizontalAdvance(s) + 40) for s in self._segments) if self._segments else 160
-		return QSize(width, 36)
+		return QSize(width, height)
 
 	def _indexAt(self, x: float) -> int:
 		n = len(self._segments)
 		if n < 1 or self.width() < 1:
 			return -1
-		return max(0, min(n - 1, int(x / (self.width() / n))))
+		return max(0, min(n - 1, int((x - 4.0) / self._slot())))
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self._segments and self.isEnabled():
+			index = self._indexAt(event.position().x())
+			if index >= 0:
+				self.setFocus(Qt.FocusReason.MouseFocusReason)
+				self._gesturePointer = 1
+				self._segmentPhysics.down(index, event.position().x(), now=0.0)
+				self._segmentClock.start()
+				self.update()
+				event.accept()
+				return
+		super().mousePressEvent(event)
+
+	def mouseMoveEvent(self, event):
+		if self._gesturePointer is not None:
+			self._segmentPhysics.move(event.position().x())
+			self._segmentClock.start()
+			self.update()
+			event.accept()
+			return
+		index = self._indexAt(event.position().x())
+		if index != self._hover:
+			self._hover = index
+			self.update()
+		super().mouseMoveEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		if self._gesturePointer is not None and event.button() == Qt.MouseButton.LeftButton:
+			self._gesturePointer = None
+			box = self.rect()
+			near = box.top() - 24 <= event.position().y() <= box.bottom() + 24
+			index = self._segmentPhysics.up(event.position().x(), near=near)
+			self._segmentClock.start()
+			if index is not None and index != self._current:
+				self._current = index
+				self.currentChanged.emit(index)
+			self.update()
+			event.accept()
+			return
+		super().mouseReleaseEvent(event)
+
+	def leaveEvent(self, event):
+		if self._hover != -1:
+			self._hover = -1
+			self.update()
+		super().leaveEvent(event)
+
+	def keyPressEvent(self, event):
+		if self._segments and self.isEnabled():
+			key = {Qt.Key.Key_Left: 'Left', Qt.Key.Key_Right: 'Right', Qt.Key.Key_Home: 'Home', Qt.Key.Key_End: 'End'}.get(event.key())
+			if key is not None:
+				index = self._segmentPhysics.keyboard(key, self._current)
+				if index is not None:
+					self.setCurrentIndex(index)
+				event.accept()
+				return
+		super().keyPressEvent(event)
 
 	def paintEvent(self, event):
 		super().paintEvent(event)
@@ -479,35 +1763,77 @@ class GlassSegmentedControl(_GlassMixin, QWidget):
 			painter.end()
 			return
 		rect = QRectF(self.rect())
-		segW = rect.width() / n
+		slotW = rect.width() / n
+		track = rect.adjusted(4.0, 3.0, -4.0, -3.0)
 		accent = self.palette().color(QPalette.ColorRole.Text)
 		if not accent.isValid():
 			accent = QColor('#ffffff')
+		pos = self._segmentPhysics.position
+		lift = max(0.0, self._segmentPhysics.lift_value)
+		# Rest capsule shape for the selection; on a segmented control it is a raised thumb, on a tab bar a lens.
+		thumbRect = QRectF(pos + 7.0, track.top() + 2.0, max(8.0, slotW - 14.0), max(8.0, track.height() - 4.0))
+		sx, sy = self._segmentPhysics.lens_scale(thumbRect.width(), thumbRect.height())
+		# grow around the centre as the lens lifts
+		cx, cy = thumbRect.center().x(), thumbRect.center().y()
+		thumbRect = QRectF(cx - thumbRect.width() * sx / 2.0, cy - thumbRect.height() * sy / 2.0,
+						   thumbRect.width() * sx, thumbRect.height() * sy)
+		radius = min(thumbRect.height() / 2.0, thumbRect.width() / 2.0)
+		is_tab = isinstance(self, GlassTabBar)
+		if is_tab:
+			# A tab bar's selection is glass on glass: a soft lit capsule, brighter as it lifts.
+			fill = QColor(255, 255, 255, int(46 + 42 * min(1.0, lift)))
+			border = QColor(255, 255, 255, int(95 + 62 * min(1.0, lift)))
+		else:
+			fill = QColor(255, 255, 255, int(70 + 32 * min(1.0, lift)))
+			border = QColor(255, 255, 255, int(155 + 60 * min(1.0, lift)))
+		if lift > 0.01:
+			sheen = QLinearGradient(thumbRect.topLeft(), thumbRect.bottomRight())
+			sheen.setColorAt(0.0, QColor(255, 255, 255, int(80 * min(1.0, lift))))
+			sheen.setColorAt(0.5, QColor(255, 255, 255, 0))
+			sheen.setColorAt(1.0, QColor(255, 255, 255, int(38 * min(1.0, lift))))
+			painter.setBrush(sheen)
+		else:
+			painter.setBrush(fill)
+		painter.setPen(QPen(border, 1.0 + 0.4 * min(1.0, lift)))
+		painter.drawRoundedRect(thumbRect, radius, radius)
+		if lift > 0.01:
+			# faint dispersion fringe at the rim of the lifted lens
+			fringe = QColor(120, 190, 255, int(80 * min(1.0, lift)))
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(fringe, 1.0))
+			painter.drawRoundedRect(thumbRect.adjusted(1.2, 0.0, -1.2, 0.0), radius, radius)
+		# Labels: selected label fades in and bends slightly with the lens; dividers only between unselected.
 		for i, label in enumerate(self._segments):
-			seg = QRectF(i * segW, 0.0, segW, rect.height())
+			seg = QRectF(i * slotW, 0.0, slotW, rect.height())
 			pill = seg.adjusted(3.0, 3.0, -3.0, -3.0)
-			radius = min(pill.height() / 2.0, pill.width() / 2.0)
-			if i == self._current:
-				painter.setPen(QPen(QColor(255, 255, 255, 160), 1.0))
-				painter.setBrush(QColor(255, 255, 255, 78))
-				painter.drawRoundedRect(pill, radius, radius)
-			elif i == self._hover:
+			if i == self._hover and i != self._current:
 				painter.setPen(Qt.PenStyle.NoPen)
 				painter.setBrush(QColor(255, 255, 255, 34))
-				painter.drawRoundedRect(pill, radius, radius)
-			if i > 0 and i - 1 != self._current and i != self._current:
-				divider = QColor(255, 255, 255, 90)
-				painter.setPen(QPen(divider, 1.0))
-				painter.drawLine(QRectF(seg.left(), 9.0, 0.0, rect.height() - 18.0).topLeft(),
-								 QRectF(seg.left(), 9.0, 0.0, rect.height() - 18.0).bottomLeft())
+				painter.drawRoundedRect(pill, min(pill.height(), pill.width()) / 2.0, min(pill.height(), pill.width()) / 2.0)
 			font = QFont(self.font())
 			font.setWeight(QFont.Weight.DemiBold if i == self._current else QFont.Weight.Medium)
 			painter.setFont(font)
+			selectedOffset = (pos - self._current * slotW) if i == self._current else 0.0
 			color = QColor(accent)
-			color.setAlpha(255 if i == self._current else 185)
+			color.setAlpha(255 if i == self._current else 178)
 			painter.setPen(color)
-			painter.drawText(seg, int(Qt.AlignmentFlag.AlignCenter), label)
-		if self.hasFocus():
+			if i == self._current and lift > 0.01:
+				# A light dispersion hint: the selected label splits by a fraction of a pixel at the rim.
+				fringe = max(0.25, 1.15 * min(1.0, lift))
+				blue = QColor(110, 180, 255, int(90 * min(1.0, lift)))
+				red = QColor(255, 110, 130, int(90 * min(1.0, lift)))
+				painter.setPen(blue)
+				painter.drawText(seg.translated(selectedOffset - fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+				painter.setPen(red)
+				painter.drawText(seg.translated(selectedOffset + fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+				painter.setPen(color)
+			painter.drawText(seg.translated(selectedOffset, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+			if i > 0 and i - 1 != self._current and i != self._current:
+				divider = QColor(255, 255, 255, 90)
+				painter.setPen(QPen(divider, 1.0))
+				x = seg.left()
+				painter.drawLine(QPointF(x, 9.0), QPointF(x, rect.height() - 9.0))
+		if self._keyboardFocus and self.isEnabled():
 			ring = self.palette().color(QPalette.ColorRole.Highlight)
 			ring.setAlpha(220)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -515,35 +1841,269 @@ class GlassSegmentedControl(_GlassMixin, QWidget):
 			painter.drawRoundedRect(rect.adjusted(1.2, 1.2, -1.2, -1.2), rect.height() / 2.0, rect.height() / 2.0)
 		painter.end()
 
+
+class GlassSegmentedControl(_SegmentBase):
+	"""A glass capsule containing equal-width text segments; the selected thumb springs, lifts and drags."""
+
+	def __init__(self, segments=(), current=0, parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None, *,
+				 size=None):
+		super().__init__(segments, current, parent, glass, radius, squircle, size=size)
+
+
+class GlassTabBar(_SegmentBase):
+	"""A glass tab bar: one selected tab under a lens selection that springs, drags and lifts."""
+
+	def __init__(self, tabs=(), current=0, parent=None, glass=DEFAULT_GLASS, radius=None, squircle=None, *,
+				 size=None):
+		super().__init__(tabs, current, parent, glass, radius, squircle, size=size)
+
+	def addTab(self, text: str) -> int:
+		self._segments.append(str(text))
+		self._segmentPhysics.count = len(self._segments)
+		self._segmentPhysics.slot = self._slot()
+		self._syncPhysics(instant=True)
+		self.updateGeometry()
+		self.update()
+		return len(self._segments) - 1
+
+	def insertTab(self, index: int, text: str) -> int:
+		index = max(0, min(int(index), len(self._segments)))
+		self._segments.insert(index, str(text))
+		if index <= self._current and self._segments:
+			self._current = min(len(self._segments) - 1, self._current + 1)
+		self._syncPhysics(instant=True)
+		self.update()
+		return index
+
+	def removeTab(self, index: int):
+		if 0 <= index < len(self._segments):
+			self._segments.pop(index)
+			self._current = max(0, min(self._current, len(self._segments) - 1))
+			self._syncPhysics(instant=True)
+			self.update()
+
+	def tabText(self, index: int) -> str:
+		return self._segments[index] if 0 <= index < len(self._segments) else ''
+
+	def setTabText(self, index: int, text: str):
+		if 0 <= index < len(self._segments):
+			self._segments[index] = str(text)
+			self.update()
+
+	def setCurrentIndex(self, index: int):
+		super().setCurrentIndex(index)
+
+
+class GlassStepper(_GlassMixin, QWidget):
+	"""Two buttons on one glass capsule that step a number down or up; hold repeats after a pause."""
+
+	valueChanged = Signal(object)
+
+	def __init__(self, value=0, minimum=0, maximum=100, step=1, parent=None, glass=DEFAULT_GLASS, radius=None,
+				 squircle=None, *, size=None):
+		super().__init__(parent)
+		self._min, self._max, self._step = float(minimum), float(maximum), float(step)
+		self._value = max(self._min, min(self._max, float(value)))
+		self._sizeSpec = size
+		self._repeatTimer = QTimer(self)
+		self._repeatTimer.setInterval(100)
+		self._repeatTimer.timeout.connect(self._repeatStep)
+		self._holdTimer = QTimer(self)
+		self._holdTimer.setSingleShot(True)
+		self._holdTimer.setInterval(450)
+		self._holdTimer.timeout.connect(self._beginRepeat)
+		self._repeatDirection = 0
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+		self.setCursor(Qt.CursorShape.PointingHandCursor)
+		self.setMinimumHeight(32)
+		if size is not None:
+			_apply_control_size(self, size)
+		self._press = motion.PressPhysics()
+		self._pressNow = 0.0
+		self._pressClock = _MotionClock(self, self._pressStep)
+		self._dragDirection = 0
+		self.configureGlass(glass, radius, squircle)
+
+	def _pressStep(self, dt: float) -> bool:
+		self._pressNow += dt * 1000.0
+		self._press.step(dt, now_ms=self._pressNow)
+		self.update()
+		return not self._press.settled
+
+	def controlSize(self):
+		return self._sizeSpec
+
+	def setSize(self, size):
+		self._sizeSpec = size
+		_apply_control_size(self, size)
+		self.updateGeometry()
+		self.update()
+		return self
+
+	def value(self) -> float:
+		return self._value
+
+	def setValue(self, value):
+		value = max(self._min, min(self._max, float(value)))
+		if value != self._value:
+			self._value = value
+			self.valueChanged.emit(int(value) if float(value).is_integer() else value)
+			self.update()
+
+	def minimum(self) -> float:
+		return self._min
+
+	def maximum(self) -> float:
+		return self._max
+
+	def singleStep(self) -> float:
+		return self._step
+
+	def setSingleStep(self, step: float):
+		self._step = max(1e-9, float(step))
+		self.update()
+		return self
+
+	def setStep(self, step: float):
+		return self.setSingleStep(step)
+
+	def setMinimum(self, minimum: float):
+		self._min = float(minimum)
+		self._max = max(self._max, self._min)
+		self.setValue(self._value)
+		return self
+
+	def setMaximum(self, maximum: float):
+		self._max = float(maximum)
+		self._min = min(self._min, self._max)
+		self.setValue(self._value)
+		return self
+
+	def setRange(self, minimum: float, maximum: float):
+		self._min, self._max = float(minimum), float(maximum)
+		if self._min > self._max:
+			self._min, self._max = self._max, self._min
+		self.setValue(self._value)
+		return self
+
+	def stepUp(self):
+		self.increase()
+
+	def stepDown(self):
+		self.decrease()
+
+	def stepBy(self, direction: int):
+		places = len(str(self._step).split('.')[1]) if '.' in str(self._step) else 0
+		next_value = round(self._value + int(direction) * self._step, places)
+		self.setValue(next_value)
+
+	def increase(self):
+		self.stepBy(1)
+
+	def decrease(self):
+		self.stepBy(-1)
+
+	def _zoneAt(self, x: float) -> int:
+		return -1 if x < self.width() / 2.0 else 1
+
+	def _beginRepeat(self):
+		if self._repeatDirection:
+			self._repeatTimer.start()
+
+	def _repeatStep(self):
+		if self._repeatDirection:
+			self.stepBy(self._repeatDirection)
+
 	def mousePressEvent(self, event):
-		if event.button() == Qt.MouseButton.LeftButton:
-			index = self._indexAt(event.position().x())
-			if index >= 0:
-				self.setCurrentIndex(index)
+		if event.button() == Qt.MouseButton.LeftButton and self.isEnabled():
+			direction = self._zoneAt(event.position().x())
+			if direction:
+				self._dragDirection = direction
+				self.setFocus(Qt.FocusReason.MouseFocusReason)
+				self._press.down(event.position().x(), event.position().y(), self.width(), self.height(),
+								 enabled=True, pointer_id=1)
+				self._pressClock.start()
+				self.stepBy(direction)
+				self._repeatDirection = direction
+				self._holdTimer.start()
 				event.accept()
 				return
 		super().mousePressEvent(event)
 
-	def mouseMoveEvent(self, event):
-		index = self._indexAt(event.position().x())
-		if index != self._hover:
-			self._hover = index
-			self.update()
-		super().mouseMoveEvent(event)
-
-	def leaveEvent(self, event):
-		if self._hover != -1:
-			self._hover = -1
-			self.update()
-		super().leaveEvent(event)
+	def mouseReleaseEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self._dragDirection:
+			self._dragDirection = 0
+			self._repeatDirection = 0
+			self._holdTimer.stop()
+			self._repeatTimer.stop()
+			self._press.up()
+			self._pressClock.start()
+			event.accept()
+			return
+		super().mouseReleaseEvent(event)
 
 	def keyPressEvent(self, event):
-		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self._segments:
-			step = -1 if event.key() == Qt.Key.Key_Left else 1
-			self.setCurrentIndex((self._current + step) % len(self._segments))
+		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Down):
+			self.decrease()
+			event.accept()
+			return
+		if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Up):
+			self.increase()
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_Home:
+			self.setValue(self._min)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_End:
+			self.setValue(self._max)
 			event.accept()
 			return
 		super().keyPressEvent(event)
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		rect = QRectF(self.rect())
+		mid = rect.center().x()
+		text = self.palette().color(QPalette.ColorRole.Text)
+		if not text.isValid():
+			text = QColor('#ffffff')
+		# Divider and glyphs
+		divider = QColor(text)
+		divider.setAlpha(75)
+		painter.setPen(QPen(divider, 1.0))
+		painter.drawLine(QPointF(mid, 8.0), QPointF(mid, rect.height() - 8.0))
+		spent_low = self._value <= self._min
+		spent_high = self._value >= self._max
+		for direction, cx in ((-1, rect.left() + rect.width() * 0.25), (1, rect.left() + rect.width() * 0.75)):
+			color = QColor(text)
+			if (direction < 0 and spent_low) or (direction > 0 and spent_high):
+				color.setAlpha(75)
+			elif not self.isEnabled():
+				color.setAlpha(95)
+			else:
+				color.setAlpha(235)
+			painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+			cy = rect.center().y()
+			s = 5.0
+			painter.drawLine(QPointF(cx - s, cy), QPointF(cx + s, cy))
+			if direction > 0:
+				painter.drawLine(QPointF(cx, cy - s), QPointF(cx, cy + s))
+		font = QFont(self.font())
+		font.setWeight(QFont.Weight.DemiBold)
+		painter.setFont(font)
+		painter.setPen(text)
+		value_text = str(int(self._value) if float(self._value).is_integer() else self._value)
+		painter.drawText(QRectF(rect.center().x() - 22.0, 0.0, 44.0, rect.height()), int(Qt.AlignmentFlag.AlignCenter), value_text)
+		if self._keyboardFocus and self.isEnabled():
+			ring = self.palette().color(QPalette.ColorRole.Highlight)
+			ring.setAlpha(220)
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(ring, 1.8))
+			painter.drawRoundedRect(rect.adjusted(1.2, 1.2, -1.2, -1.2), rect.height() / 2.0, rect.height() / 2.0)
+		painter.end()
 
 
 class GlassSpinner(_GlassMixin, QWidget):
@@ -574,24 +2134,43 @@ class GlassSpinner(_GlassMixin, QWidget):
 		self._timer.stop()
 
 	def advance(self):
-		self._angle = (self._angle + 12) % 360
+		self._angle = (self._angle + 30) % 360
 		self.update()
+
+	def spokes(self) -> list[float]:
+		"""Alpha of each of the eight spokes (0..1), lit in turn around the ring."""
+		phase = self._angle / 360.0
+		out = []
+		for i in range(8):
+			behind = (phase - i / 8.0) % 1.0
+			out.append(max(0.12, 1.0 - behind))
+		return out
 
 	def paintEvent(self, event):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		r = QRectF(self.rect()).adjusted(4.0, 4.0, -4.0, -4.0)
-		painter.setBrush(Qt.BrushStyle.NoBrush)
-		track = self.palette().color(QPalette.ColorRole.Text)
-		track.setAlpha(65)
-		arc = self.palette().color(QPalette.ColorRole.Highlight)
-		if not arc.isValid():
-			arc = QColor(255, 255, 255)
-		arc.setAlpha(235)
-		painter.setPen(QPen(track, 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-		painter.drawEllipse(r)
-		painter.setPen(QPen(arc, 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-		painter.drawArc(r, int(self._angle * 16), int(-100 * 16))
+		rect = QRectF(self.rect())
+		cx, cy = rect.center().x(), rect.center().y()
+		radius = max(3.0, min(rect.width(), rect.height()) / 2.0 - max(3.0, rect.width() * 0.12))
+		color = self.palette().color(QPalette.ColorRole.Highlight)
+		if not color.isValid():
+			color = self.palette().color(QPalette.ColorRole.Text)
+		if not color.isValid():
+			color = QColor('#ffffff')
+		width = max(1.8, min(rect.width(), rect.height()) * 0.095)
+		painter.setPen(Qt.PenStyle.NoPen)
+		for i, alpha in enumerate(self.spokes()):
+			angle = (self._angle + i * 45.0) % 360.0
+			painter.save()
+			painter.translate(cx, cy)
+			painter.rotate(angle)
+			pen_color = QColor(color)
+			pen_color.setAlphaF(min(1.0, 0.12 + 0.86 * alpha))
+			bar = QRectF(-width / 2.0, -radius, width, max(2.0, radius * 0.34))
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(pen_color)
+			painter.drawRoundedRect(bar, width / 2.0, width / 2.0)
+			painter.restore()
 		painter.end()
 
 
@@ -776,22 +2355,62 @@ class GlassSidebar(_GlassMixin, QFrame):
 	"""A glass sidebar holding selectable glass rows with optional subtitle and badge."""
 
 	currentChanged = Signal(int)
+	collapsedChanged = Signal(bool)
 
 	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=20, squircle=None):
 		super().__init__(parent)
 		self.setFrameShape(QFrame.Shape.NoFrame)
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.configureGlass(glass, radius, squircle)
 		self._layout = QVBoxLayout(self)
 		self._layout.setContentsMargins(10, 10, 10, 10)
 		self._layout.setSpacing(6)
 		self._rows = []
 		self._current = -1
+		self._collapsed = False
+		self._collapsible = True
+		self._expandedWidth = 0
+		self._collapsedWidth = 52
 
 	def rows(self):
 		return list(self._rows)
 
 	def currentIndex(self) -> int:
 		return self._current
+
+	def isCollapsed(self) -> bool:
+		return self._collapsed
+
+	def collapsed(self) -> bool:
+		return self._collapsed
+
+	def setCollapsible(self, collapsible: bool):
+		self._collapsible = bool(collapsible)
+		return self
+
+	def setCollapsed(self, collapsed: bool):
+		collapsed = bool(collapsed)
+		if collapsed == self._collapsed or (collapsed and not self._collapsible):
+			return self
+		self._collapsed = collapsed
+		if collapsed:
+			self._expandedWidth = max(self.width(), self._collapsedWidth) if self.width() > self._collapsedWidth else 240
+			for row in self._rows:
+				row.hide()
+			self.setFixedWidth(self._collapsedWidth)
+		else:
+			for row in self._rows:
+				row.show()
+			width = max(self._expandedWidth or 240, self._collapsedWidth)
+			self.setMinimumWidth(0)
+			self.setMaximumWidth(16777215)
+			self.resize(width, self.height())
+		self.collapsedChanged.emit(self._collapsed)
+		self.update()
+		return self
+
+	def toggleCollapsed(self):
+		return self.setCollapsed(not self._collapsed)
 
 	def addRow(self, text, subtitle='', badge=None, selected=False):
 		index = len(self._rows)
@@ -812,11 +2431,19 @@ class GlassSidebar(_GlassMixin, QFrame):
 			pill = GlassBadge(str(badge), row)
 			rowLayout.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
 		self._rows.append(row)
-		row.clicked.connect(lambda i=index: self.setCurrentIndex(i))
+		row.clicked.connect(lambda i=index: self._rowClicked(i))
+		row.installEventFilter(self)
 		self._layout.addWidget(row)
+		if self._collapsed:
+			row.hide()
 		if selected:
 			self.setCurrentIndex(index)
 		return row
+
+	def _rowClicked(self, index: int):
+		self.setCurrentIndex(index)
+		if 0 <= index < len(self._rows):
+			self._rows[index].setFocus(Qt.FocusReason.MouseFocusReason)
 
 	def setCurrentIndex(self, index: int):
 		if not self._rows:
@@ -831,6 +2458,347 @@ class GlassSidebar(_GlassMixin, QFrame):
 
 	def setCurrentRow(self, index: int):
 		self.setCurrentIndex(index)
+
+	def _move_current(self, delta: int):
+		if not self._rows:
+			return
+		self.setCurrentIndex((max(0, self._current) + delta) % len(self._rows))
+		if 0 <= self._current < len(self._rows):
+			self._rows[self._current].setFocus(Qt.FocusReason.TabFocusReason)
+
+	def keyPressEvent(self, event):
+		if event.key() == Qt.Key.Key_Down:
+			self._move_current(1)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_Up:
+			self._move_current(-1)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_Home:
+			self.setCurrentIndex(0)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_End:
+			self.setCurrentIndex(len(self._rows) - 1)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_Left:
+			self.setCollapsed(True)
+			event.accept()
+			return
+		if event.key() == Qt.Key.Key_Right:
+			self.setCollapsed(False)
+			event.accept()
+			return
+		super().keyPressEvent(event)
+
+	def eventFilter(self, watched, event):
+		if isinstance(watched, GlassListRow) and watched in self._rows and event.type() == QEvent.Type.KeyPress:
+			key = event.key()
+			if key == Qt.Key.Key_Down:
+				self._move_current(1)
+				return True
+			if key == Qt.Key.Key_Up:
+				self._move_current(-1)
+				return True
+			if key == Qt.Key.Key_Home:
+				self.setCurrentIndex(0)
+				return True
+			if key == Qt.Key.Key_End:
+				self.setCurrentIndex(len(self._rows) - 1)
+				return True
+			if key == Qt.Key.Key_Left:
+				self.setCollapsed(True)
+				return True
+			if key == Qt.Key.Key_Right:
+				self.setCollapsed(False)
+				return True
+		return super().eventFilter(watched, event)
+
+
+class GlassSheet(_GlassMixin, QFrame):
+	"""A glass sheet over its parent window: snaps between heights, drags with rubber banding, closes with a flick."""
+
+	openChanged = Signal(bool)
+	snapChanged = Signal(object)
+
+	def __init__(self, parent=None, glass=DEFAULT_GLASS, radius=28, squircle=None, *,
+				 snap_points=(0.38, 0.72), active=None, dismissible=True, fade_from_index=None, gap=8,
+				 animated=True):
+		super().__init__(parent)
+		self.setFrameShape(QFrame.Shape.NoFrame)
+		self._snapSpecs = list(snap_points or [0.5])
+		self._activeRequest = active
+		self._dismissible = bool(dismissible)
+		self._fadeFromIndex = fade_from_index
+		self._gap = float(gap)
+		self._animated = bool(animated) and not motion.prefers_reduced_motion()
+		self._sheetPhysics = None
+		self._sheetClock = _MotionClock(self, self._sheetStep)
+		self._sheetBase = QRect()
+		self._sheetNow = 0.0
+		self._sheetOpen = False
+		self._sheetClosing = False
+		self._scrimWidget = None
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+		self.configureGlass(glass, radius, squircle)
+
+	def snapPoints(self):
+		return list(self._snapSpecs)
+
+	def setSnapPoints(self, points):
+		self._snapSpecs = list(points or [0.5])
+		if self._sheetPhysics is not None and self.parentWidget() is not None:
+			self._updateLayout()
+			self._applySheet()
+		return self
+
+	def activeIndex(self) -> int:
+		return self._sheetPhysics.active if self._sheetPhysics is not None else 0
+
+	def activeSnapPoint(self):
+		if self._sheetPhysics is None:
+			return None
+		index = self._sheetPhysics.active
+		return self._snapSpecs[index] if 0 <= index < len(self._snapSpecs) else None
+
+	def setActiveIndex(self, index: int):
+		if self._sheetPhysics is None:
+			return
+		self._sheetPhysics.set_active(int(index))
+		self._sheetClock.start()
+		self.snapChanged.emit(self.activeSnapPoint())
+		return self
+
+	def setActiveSnapPoint(self, point):
+		if self._sheetPhysics is None:
+			return self
+		index = min(range(len(self._snapSpecs)), key=lambda i: abs(float(self._heightOf(self._snapSpecs[i])) - float(self._heightOf(point))))
+		return self.setActiveIndex(index)
+
+	def isOpen(self) -> bool:
+		return self._sheetOpen
+
+	def isDismissible(self) -> bool:
+		return self._dismissible
+
+	def setDismissible(self, dismissible: bool):
+		self._dismissible = bool(dismissible)
+		if self._sheetPhysics is not None:
+			self._sheetPhysics.dismissible = self._dismissible
+		return self
+
+	def sheetPhysics(self):
+		return self._sheetPhysics
+
+	def scrimWidget(self):
+		return self._scrimWidget
+
+	def _heightOf(self, point) -> float:
+		parent = self.parentWidget()
+		container = float(parent.height() if parent is not None else self.height()) or 480.0
+		if isinstance(point, str):
+			text = point.strip().casefold()
+			try:
+				if text.endswith('px'):
+					return max(1.0, float(text[:-2]))
+				value = float(text)
+			except ValueError:
+				return container * 0.5
+			return value * container if 0 < value <= 1 else value
+		value = float(point)
+		return value * container if 0 < value <= 1 else value
+
+	def _updateLayout(self):
+		parent = self.parentWidget()
+		container = parent.rect() if parent is not None else QRect(0, 0, max(self.width(), 320), max(self.height(), 480))
+		heights = [max(1.0, min(container.height() * 0.94, self._heightOf(point))) for point in self._snapSpecs]
+		panel_h = max(heights)
+		panel_top = container.height() - self._gap - panel_h
+		self._sheetBase = QRect(int(self._gap), int(panel_top), max(1, container.width() - int(self._gap * 2)), int(panel_h))
+		active = self._sheetPhysics.active if self._sheetPhysics is not None else None
+		if active is None and self._activeRequest is not None:
+			heights_px = [self._heightOf(point) for point in self._snapSpecs]
+			active = min(range(len(heights_px)), key=lambda i: abs(heights_px[i] - self._heightOf(self._activeRequest)))
+		self._sheetPhysics = motion.SheetPhysics(heights, container.height(), panel_h, panel_top, active=active,
+												 dismissible=self._dismissible, fade_from_index=self._fadeFromIndex)
+		return heights
+
+	def _ensureScrim(self):
+		parent = self.parentWidget()
+		if parent is None:
+			return
+		if self._scrimWidget is None:
+			scrim = _GlassScrim(parent, 0.0)
+			scrim.setGeometry(parent.rect())
+			scrim.dismissRequested.connect(self._scrimDismiss)
+			scrim.show()
+			scrim.lower()
+			self._scrimWidget = scrim
+		else:
+			self._scrimWidget.setGeometry(parent.rect())
+
+	def _scrimDismiss(self):
+		if self._dismissible and self._sheetOpen:
+			self.close()
+
+	def _applySheet(self):
+		physics = self._sheetPhysics
+		if physics is None:
+			return
+		base = self._sheetBase
+		y = base.top() + physics.value
+		self.setGeometry(base.x(), int(round(y)), base.width(), base.height())
+		if self._scrimWidget is not None:
+			opacity = physics.scrim_opacity()
+			self._scrimWidget.setOpacity(opacity)
+			self._scrimWidget.setVisible(opacity > 0.001 or self._sheetOpen)
+
+	def _sheetStep(self, dt: float) -> bool:
+		physics = self._sheetPhysics
+		if physics is None:
+			return False
+		self._sheetNow += dt * 1000.0
+		physics.step(dt)
+		self._applySheet()
+		if self._sheetClosing and physics.gone:
+			self._finishClose()
+			return False
+		if physics.spring.settled:
+			self._sheetClock.stop()
+			return False
+		return True
+
+	def open(self):
+		parent = self.parentWidget()
+		if parent is not None:
+			self._updateLayout()
+			self._ensureScrim()
+		else:
+			if self._sheetPhysics is None:
+				self._updateLayout()
+		self._sheetOpen = True
+		self._sheetClosing = False
+		self._sheetPhysics.open(instant=not self._animated)
+		if self._animated:
+			self._sheetClock.start()
+		self._applySheet()
+		self.show()
+		self.raise_()
+		self.setFocus(Qt.FocusReason.OtherFocusReason)
+		self.openChanged.emit(True)
+		return self
+
+	def close(self):
+		if not self._dismissible:
+			return False
+		if not self.isVisible() or not self._sheetOpen:
+			self.hide()
+			return super().close()
+		self._sheetOpen = False
+		self._sheetClosing = True
+		if not self._animated:
+			self._finishClose()
+		else:
+			self._sheetPhysics.close()
+			self._sheetClock.start()
+		self.openChanged.emit(False)
+		return True
+
+	def dismiss(self):
+		return self.close()
+
+	def _finishClose(self):
+		self._sheetClosing = False
+		self._sheetClock.stop()
+		self.hide()
+		if self._scrimWidget is not None:
+			self._scrimWidget.hide()
+		self.openChanged.emit(False)
+
+	def advanceSheet(self, milliseconds: float):
+		self._sheetClock.stop()
+		self._sheetClock.advance(milliseconds)
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self._sheetPhysics is not None:
+			if not self._sheetPhysics.leaving:
+				self._sheetPhysics.down(event.position().x(), event.position().y(), time_ms=self._sheetNow)
+				self.setCursor(Qt.CursorShape.ClosedHandCursor)
+				event.accept()
+				return
+		super().mousePressEvent(event)
+
+	def mouseMoveEvent(self, event):
+		physics = self._sheetPhysics
+		if physics is not None and physics.drag is not None:
+			result = physics.move(event.position().y(), time_ms=self._sheetNow)
+			if result is not None:
+				self._sheetClock.start()
+				self._applySheet()
+			event.accept()
+			return
+		super().mouseMoveEvent(event)
+
+	def mouseReleaseEvent(self, event):
+		physics = self._sheetPhysics
+		if physics is not None and physics.drag is not None:
+			if event.button() == Qt.MouseButton.LeftButton:
+				self.setCursor(Qt.CursorShape.ArrowCursor)
+				result = physics.up(self._sheetNow)
+				if result.get('closed'):
+					self._sheetOpen = False
+					self._sheetClosing = True
+					if not self._animated:
+						self._finishClose()
+					else:
+						self._sheetClock.start()
+					self.openChanged.emit(False)
+				else:
+					if result.get('changed'):
+						self.snapChanged.emit(self.activeSnapPoint())
+					self._sheetClock.start()
+				event.accept()
+				return
+		super().mouseReleaseEvent(event)
+
+	def keyPressEvent(self, event):
+		if event.key() == Qt.Key.Key_Escape:
+			if self._dismissible:
+				self.close()
+			event.accept()
+			return
+		if self._sheetPhysics is not None:
+			if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+				step = 1 if event.key() == Qt.Key.Key_Up else -1
+				index = max(0, min(len(self._sheetPhysics.rests) - 1, self._sheetPhysics.active + step))
+				if index != self._sheetPhysics.active:
+					self.setActiveIndex(index)
+				event.accept()
+				return
+		super().keyPressEvent(event)
+
+	def hideEvent(self, event):
+		self._sheetClock.stop()
+		if self._scrimWidget is not None:
+			self._scrimWidget.hide()
+		super().hideEvent(event)
+
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		painter = QPainter(self)
+		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		text = self.palette().color(QPalette.ColorRole.Text)
+		if not text.isValid():
+			text = QColor('#ffffff')
+		grabber = QColor(text)
+		grabber.setAlpha(105)
+		painter.setPen(Qt.PenStyle.NoPen)
+		painter.setBrush(grabber)
+		w = 36.0
+		painter.drawRoundedRect(QRectF((self.width() - w) / 2.0, 8.0, w, 4.0), 2.0, 2.0)
+		painter.end()
 
 
 class GlassTooltip(_GlassMixin, QWidget):
@@ -885,7 +2853,7 @@ class GlassTooltip(_GlassMixin, QWidget):
 		return self.showAt(top_left)
 
 
-class GlassColorSwatch(_GlassMixin, QAbstractButton):
+class GlassColorSwatch(_PressGlassMixin, QAbstractButton):
 	"""A circular glass swatch filled with a colour; checkable for selection."""
 
 	colorChanged = Signal(QColor)
@@ -897,8 +2865,10 @@ class GlassColorSwatch(_GlassMixin, QAbstractButton):
 		self.setCheckable(True)
 		self.setChecked(bool(selected))
 		self.setFixedSize(int(size), int(size))
+		self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 		self.setCursor(Qt.CursorShape.PointingHandCursor)
 		self.setToolTip(self._color.name())
+		self._initPress()
 		self.configureGlass(glass, radius if radius is not None else size / 2.0, squircle)
 
 	def color(self) -> QColor:
@@ -918,6 +2888,12 @@ class GlassColorSwatch(_GlassMixin, QAbstractButton):
 		painter = QPainter(self)
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		rect = QRectF(self.rect())
+		sx, sy, tx, ty = self._pressPhysics.transform
+		if abs(sx - 1.0) > 1e-5 or abs(sy - 1.0) > 1e-5 or abs(tx) > 1e-4 or abs(ty) > 1e-4:
+			cx, cy = rect.center().x(), rect.center().y()
+			painter.translate(cx + tx, cy + ty)
+			painter.scale(sx, sy)
+			painter.translate(-cx, -cy)
 		inner = rect.adjusted(5.0, 5.0, -5.0, -5.0)
 		painter.setPen(Qt.PenStyle.NoPen)
 		painter.setBrush(self._color)

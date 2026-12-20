@@ -21,9 +21,101 @@ import numpy as np
 
 from . import native
 
-__all__ = ('Glass', 'decode', 'render', 'STYLES')
+__all__ = ('Glass', 'decode', 'render', 'STYLES', 'MATERIALS', 'MATERIAL_NAMES', 'materialTokens')
 
 STYLES = ('frost', 'liquid')
+
+#: Neutral material names: `regular`, `clear`, `field` and `dark`. Their tokens come from measured glass samples
+#: (size-scaled refraction and bleed, blur radius, fill and highlight); the presets below fit those into the model.
+MATERIALS = {
+	'regular': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.109162, 'blur': 0.008,
+				'depth': 0.20, 'bend': 0.70, 'dispersion': 0.35, 'saturate': 1.20, 'haze': 0.18, 'shine': 0.62},
+	'clear': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.10, 'blur': 0.0138,
+			  'depth': 0.24, 'bend': 0.90, 'dispersion': 0.50, 'saturate': 1.00, 'haze': 0.10, 'shine': 0.55},
+	'field': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.14, 'blur': 0.008,
+			  'depth': 0.18, 'bend': 0.75, 'dispersion': 0.40, 'saturate': 1.55, 'haze': 0.14, 'shine': 0.80},
+	'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116,
+			 'depth': 0.22, 'bend': 0.80, 'dispersion': 0.40, 'saturate': 1.30, 'haze': 0.36, 'shine': 0.44},
+}
+MATERIAL_NAMES = tuple(MATERIALS)
+
+
+def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | None = None) -> dict:
+	"""Size-scaled glass material tokens for a material name and corner radius (logical pixels).
+
+	`dark` selects the dark face values when True, the light values when False, or `'dark'` when None. Geometry is
+	shared by both appearances: refraction height and amount grow with the corner radius (height capped at 20,
+	amount capped at 60), bleed is 0.7 of the radius, blur is 5 px regular/field and 8.611 px clear.
+	"""
+	key = str(name).casefold()
+	if key not in MATERIALS:
+		raise ValueError(f'material {name!r} is not one of {", ".join(MATERIALS)}')
+	r = max(0.0, float(radius))
+	clear = key == 'clear'
+	dark_face = (key == 'dark') if dark is None else bool(dark)
+	if key == 'field':
+		blur = 5.0
+		refraction_height = min(20.0, r / 2.0)
+		refraction_amount = -min(60.0, r)
+		bleed = 0.7 * r
+		highlight = {'height': 0.5, 'angle': math.pi / 2.0, 'spread': 2.094395102393195, 'amount': 0.5,
+					 'offset': -0.5, 'color_bias': -0.1875, 'fill_radius': 8.0, 'lighten': 0.7978073,
+					 'normal': 0.2729051}
+	elif clear:
+		blur = 8.611111
+		refraction_height = min(20.0, r / 2.0)
+		refraction_amount = -min(60.0, r)
+		bleed = 0.0
+		highlight = {'height': 0.5, 'angle': math.pi / 2.0, 'spread': 1.308996938995747, 'amount': 0.4,
+					 'offset': -0.5, 'color_bias': -0.25, 'fill_radius': 0.0, 'lighten': 0.0, 'normal': 0.0}
+	elif dark_face:
+		blur = 5.0
+		refraction_height = min(20.0, r / 2.0)
+		refraction_amount = -min(60.0, r)
+		bleed = 0.7 * r
+		highlight = {'height': 0.5, 'angle': math.pi / 2.0, 'spread': 2.094395102393195, 'amount': 0.5,
+					 'offset': -0.5, 'color_bias': -0.1875, 'fill_radius': 8.0, 'lighten': 0.0,
+					 'normal': 0.2729051}
+	else:
+		blur = 5.0
+		refraction_height = min(20.0, r / 2.0)
+		refraction_amount = -min(60.0, r)
+		bleed = 0.7 * r
+		highlight = {'height': 0.5, 'angle': math.pi / 2.0, 'spread': 2.094395102393195, 'amount': 0.5,
+					 'offset': -0.5, 'color_bias': -0.1875, 'fill_radius': 8.0, 'lighten': 0.7978073,
+					 'normal': 0.2729051}
+	if clear:
+		white, black, saturation = (0.8, 0.05, 1.0) if dark_face else (0.95, 0.2, 1.0)
+		fill = (0.0, 0.0, 0.0) if dark_face else (1.0, 1.0, 1.0)
+		fill_alpha = 0.05 if dark_face else 0.10
+	elif dark_face or key == 'dark':
+		white, black, saturation = 1.125, 0.08, 1.3
+		fill = (0.0567737, 0.0567737, 0.0567737)
+		fill_alpha = 0.0
+		highlight['lighten'] = 0.0
+	else:
+		white, black, saturation = 0.96, 0.4, 1.2
+		fill = (1.0, 1.0, 1.0)
+		fill_alpha = 0.109162
+	blur_opacity = 1.0 if clear else (0.8 if r >= 200 else 0.55 if r >= 80 else 0.4)
+	return {
+		'name': key, 'radius': r, 'dark': bool(dark_face), 'blur': blur, 'blurRadius': blur,
+		'blurOpacity': blur_opacity, 'blurOpacity0': blur_opacity, 'blurOpacity1': blur_opacity,
+		'blurOpacity2': 1.0, 'blurOpacity3': 1.0,
+		'refractionHeight': refraction_height, 'innerRefractionHeight': refraction_height,
+		'refractionAmount': refraction_amount, 'innerRefractionAmount': refraction_amount,
+		'bleed': bleed, 'bleedAmount': bleed, 'bleedHeight': bleed, 'faceOpacity': 1.0,
+		'faceColorMatrixWhite': white, 'faceColorMatrixBlack': black, 'faceSaturation': saturation,
+		'faceFill': fill, 'faceColorMatrixFillColor': fill, 'faceFillAlpha': fill_alpha,
+		'highlight': dict(highlight),
+		'keyFillHighlightHeight': highlight['height'], 'keyFillHighlightAngle': highlight['angle'],
+		'keyFillHighlightSpread': highlight['spread'], 'keyFillHighlightAmount': highlight['amount'],
+		'keyFillHighlightOffset': highlight['offset'], 'keyFillHighlightColorBias': highlight['color_bias'],
+		'blurFillBlurRadius': highlight['fill_radius'], 'lightenOpacity': highlight['lighten'],
+		'normalOpacity': highlight['normal'],
+		'shadowOffset': (0.0, 8.0 if not clear else 8.0), 'shadowSize': 62.5 if clear else 0.0,
+		'shadowHeight': 40.0 if clear else 0.0, 'shadowAlpha': 0.10 if clear else 0.0,
+	}
 
 #: What liquid glass starts from where its mapping says nothing.
 #: How far the haze leans to the light's colour (the rest stays a plain grey).
@@ -343,7 +435,7 @@ def decode(value: Any) -> Glass | None:
 	if value is True:
 		return Glass()
 	if isinstance(value, str):
-		value = {'style': value}
+		value = dict(MATERIALS[value.casefold()]) if value.casefold() in MATERIALS else {'style': value}
 	if not isinstance(value, dict):
 		raise ValueError(f'glass is frost, liquid or a mapping, not {value!r}')
 	unknown = sorted(set(value) - set(KNOWN_KEYS))

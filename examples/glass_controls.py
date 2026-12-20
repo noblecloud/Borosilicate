@@ -13,16 +13,17 @@ from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-W, H = 1360, 1220
+W, H = 1360, 1340
 app = c.app('--shot' in sys.argv)
 from borosilicate import GlassSurface
-from borosilicate.controls import (GlassBadge, GlassCard, GlassCheckBox, GlassColorSwatch,
-								   GlassComboBox, GlassDialog, GlassGroupBox, GlassLineEdit,
-								   GlassListWidget, GlassMediaControls, GlassMenu, GlassNotification, GlassPopover,
-								   GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
-								   GlassSegmentedControl, GlassSettingsRow, GlassSidebar, GlassSlider, GlassSparkline,
-								   GlassSpinner, GlassStatTile, GlassSwitch, GlassTabWidget, GlassToast, GlassToolBar,
-								   GlassToolButton, GlassTooltip, GlassWeatherTile)
+from borosilicate.controls import (GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassBadge, GlassCard,
+								   GlassCheckBox, GlassColorSwatch, GlassComboBox, GlassDialog, GlassGroupBox,
+								   GlassLineEdit, GlassListWidget, GlassMediaControls, GlassMenu, GlassNotification,
+								   GlassPopover, GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
+								   GlassSegmentedControl, GlassSettingsRow, GlassSheet, GlassSidebar, GlassSlider,
+								   GlassSparkline, GlassSpinner, GlassStatTile, GlassStepper, GlassSwitch, GlassTabBar,
+								   GlassTabWidget, GlassToast, GlassToolBar, GlassToolButton, GlassTooltip,
+								   GlassWeatherTile)
 
 PANE = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.10, 'blur': 0.025}
 INK = QColor('#1d1238')
@@ -75,6 +76,7 @@ view.addPane(QRectF(680, 550, 640, 220), PANE, radius=28, name='tiles')
 view.addPane(QRectF(40, 790, 620, 250), PANE, radius=28, name='cards')
 view.addPane(QRectF(680, 790, 640, 250), PANE, radius=28, name='settings')
 view.addPane(QRectF(40, 1058, 1280, 134), PANE, radius=28, name='media')
+view.addPane(QRectF(40, 1204, 1280, 108), PANE, radius=28, name='motion')
 
 label(view, 'Glass controls', 48, 32, size=32, weight=QFont.Weight.Bold)
 label(view, 'A reusable glass UI kit for Qt: inputs, pickers, switches, sliders, tabs, rows, tiles, cards and more',
@@ -231,6 +233,38 @@ groupLayout = QVBoxLayout(group)
 groupLayout.setContentsMargins(16, 20, 16, 8)
 groupLayout.addWidget(GlassCheckBox('Nested glass', group))
 
+# faithful motion states: sizes, variants, loading, stepper, tab bar, indeterminate progress and sheet trigger
+label(view, 'Motion and faithful states', 64, 1218)
+small_button = GlassPushButton('Small', view, size='sm')
+small_button.setGeometry(64, 1246, 78, 28)
+medium_button = GlassPushButton('Medium', view, size='md')
+medium_button.setGeometry(152, 1244, 94, 32)
+large_button = GlassPushButton('Large', view, size='lg', variant='filled')
+large_button.setGeometry(256, 1240, 104, 40)
+delete_button = GlassPushButton('Delete', view, destructive=True, size='md')
+delete_button.setGeometry(370, 1244, 92, 32)
+busy_button = GlassPushButton('Saving', view, loading=True, size='md')
+busy_button.setGeometry(472, 1244, 100, 32)
+stepper = GlassStepper(3, 0, 10, 1, view, size='md')
+stepper.setGeometry(584, 1244, 108, 32)
+tabs_bar = GlassTabBar(['All', 'Favourites', 'Recent'], 0, view, radius=19)
+tabs_bar.setGeometry(706, 1242, 250, 36)
+indeterminate = GlassProgressBar(view)
+indeterminate.setRange(0, 0)
+indeterminate.setGeometry(972, 1246, 150, 24)
+sheet_button = GlassPushButton('Sheet', view, size='sm')
+sheet_button.setGeometry(1136, 1246, 76, 28)
+sheet_holder = {}
+
+
+def show_sheet():
+    existing = sheet_holder.get('sheet')
+    if existing is not None:
+        existing.close()
+    sheet = GlassSheet(view, snap_points=(0.35, 0.6), active=0)
+    sheet.open()
+    view._demoSheet = sheet
+
 
 def show_menu(global_pos=None):
 	menu = GlassMenu(view)
@@ -276,5 +310,6 @@ menuButton.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 menuButton.customContextMenuRequested.connect(lambda pos: show_menu(menuButton.mapToGlobal(pos)))
 dialogButton.clicked.connect(show_dialog)
 tooltipButton.clicked.connect(show_tooltip)
+sheet_button.clicked.connect(show_sheet)
 print(f'glass tier: {view.gpu_tier}' + (f' ({view._gpu_failure})' if view._gpu_failure else ''))
 sys.exit(c.run(view, 'Glass controls'))
