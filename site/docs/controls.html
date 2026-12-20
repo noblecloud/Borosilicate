@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glass controls - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="controls.html" class=cur>Controls</a>
+<a href="effects.html">Effects, QML and styles</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a>
+<a href="acknowledgments.html">Acknowledgments</a></aside>
+<main class="prose">
+<h1 id="glass-controls">Glass controls</h1>
+<p><code>borosilicate.controls</code> is a reusable glass UI kit built on <code>GlassStyle</code>. Standard Qt controls keep their native text,
+icons, focus, hover and pressed states and draw a glass face in place of their panel. Custom controls use the same
+<code>PE_Widget</code> face, so they sit over a painted backdrop, a <code>GlassView</code> pane or another glass card.</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.controls</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassPushButton</span><span class="p">,</span> <span class="n">GlassSearchField</span><span class="p">,</span> <span class="n">GlassSwitch</span>
+
+<span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
+<span class="n">button</span> <span class="o">=</span> <span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Open'</span><span class="p">)</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">GlassSearchField</span><span class="p">(</span><span class="n">placeholder</span><span class="o">=</span><span class="s1">'Search'</span><span class="p">)</span>
+<span class="n">toggle</span> <span class="o">=</span> <span class="n">GlassSwitch</span><span class="p">(</span><span class="n">checked</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre>
+<p>Every wrapper installs <code>GlassStyle</code> on itself when the application style is not already a <code>GlassStyle</code>. Install
+<code>app.setStyle(GlassStyle())</code> for app-wide styling and style sheet selection; per-widget style under a parent style
+sheet follows Qt's usual proxy style limits.</p>
+<h2 id="shared-api">Shared API</h2>
+<p>Every control accepts <code>glass=</code> (a spec or a <code>Glass</code>, default <code>DEFAULT_GLASS</code> which is <code>{'style': 'liquid', 'look':
+'thin'}</code>), <code>radius=</code> (stored as <code>glassRadius</code>) and <code>squircle=</code> (stored as <code>glassSquircle</code>), and has
+<code>setGlass(glass, radius=None, squircle=None)</code>. The dynamic properties <code>glass</code>, <code>glassRadius</code>, <code>glassSquircle</code> and
+<code>glassBackdrop</code> work on any widget the style can see, so plain Qt widgets can opt in without a wrapper.</p>
+<ul>
+<li><code>glass</code>: glass spec, <code>'off'</code> / <code>None</code> / <code>False</code> turns glass off.</li>
+<li><code>glassRadius</code>: corner radius in logical pixels. Controls default to a capsule when the radius reaches half the
+  short side; panels, menus and dialogs use the style's radius.</li>
+<li><code>glassSquircle</code>: continuous-curvature corners (default the style's <code>squircle</code>).</li>
+<li><code>glassBackdrop</code>: a <code>QImage</code> or image path to use as the ground instead of capturing what is behind the widget.</li>
+</ul>
+<h2 id="standard-controls">Standard controls</h2>
+<p>These wrappers subclass their Qt counterparts and set the glass property on creation.</p>
+<table>
+<thead>
+<tr>
+<th>class</th>
+<th>Qt base</th>
+<th>what gets glass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GlassPushButton</code></td>
+<td><code>QPushButton</code></td>
+<td>capsule button panel, native label and icon</td>
+</tr>
+<tr>
+<td><code>GlassToolButton</code></td>
+<td><code>QToolButton</code></td>
+<td>capsule panel, native icon and text</td>
+</tr>
+<tr>
+<td><code>GlassLineEdit</code></td>
+<td><code>QLineEdit</code></td>
+<td>field panel, native text, cursor and selection</td>
+</tr>
+<tr>
+<td><code>GlassSearchField</code></td>
+<td><code>QLineEdit</code></td>
+<td>glass field with a drawn magnifier, search placeholder and clear button</td>
+</tr>
+<tr>
+<td><code>GlassComboBox</code></td>
+<td><code>QComboBox</code></td>
+<td>glass field with a drawn chevron; the popup list stays native</td>
+</tr>
+<tr>
+<td><code>GlassCheckBox</code></td>
+<td><code>QCheckBox</code></td>
+<td>glass square indicator, check mark in the text colour</td>
+</tr>
+<tr>
+<td><code>GlassRadioButton</code></td>
+<td><code>QRadioButton</code></td>
+<td>glass disc indicator, dot in the text colour</td>
+</tr>
+<tr>
+<td><code>GlassSlider</code></td>
+<td><code>QSlider</code></td>
+<td>glass groove, accent fill and glass handle, horizontal or vertical</td>
+</tr>
+<tr>
+<td><code>GlassProgressBar</code></td>
+<td><code>QProgressBar</code></td>
+<td>glass track, glass fill with accent wash and a dark centred label</td>
+</tr>
+<tr>
+<td><code>GlassTabWidget</code></td>
+<td><code>QTabWidget</code></td>
+<td>glass tabs and a glass tab pane, including the tab bar setup</td>
+</tr>
+<tr>
+<td><code>GlassMenu</code></td>
+<td><code>QMenu</code></td>
+<td>glass panel and glass highlight pill for the active item, native item text and checks</td>
+</tr>
+<tr>
+<td><code>GlassToolBar</code></td>
+<td><code>QToolBar</code></td>
+<td>glass toolbar panel and glass faces on its tool buttons</td>
+</tr>
+<tr>
+<td><code>GlassGroupBox</code></td>
+<td><code>QGroupBox</code></td>
+<td>glass group panel behind the title and content</td>
+</tr>
+<tr>
+<td><code>GlassListWidget</code></td>
+<td><code>QListWidget</code></td>
+<td>glass pill on the selected or hovered row, transparent viewport</td>
+</tr>
+</tbody>
+</table>
+<p><code>GlassStyle</code> hooks the same primitives directly. A plain <code>QPushButton</code>, <code>QToolButton</code>, <code>QLineEdit</code>, <code>QComboBox</code>,
+<code>QCheckBox</code>, <code>QRadioButton</code>, <code>QSlider</code>, <code>QProgressBar</code>, <code>QTabBar</code> or <code>QTabWidget</code>, <code>QMenu</code>, <code>QListWidget</code> or
+<code>QListView</code>, <code>QGroupBox</code> or <code>QToolBar</code> with a <code>glass</code> property gets the same treatment when the style is installed.
+Editable combo boxes keep their child line edit transparent over the combo face.</p>
+<h2 id="custom-controls">Custom controls</h2>
+<p>The custom controls paint their content in <code>paintEvent</code> or a layout on top of the glass face.</p>
+<table>
+<thead>
+<tr>
+<th>class</th>
+<th>purpose</th>
+<th>useful API</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GlassPopover</code></td>
+<td>in-window glass panel for popovers and small modal cards</td>
+<td><code>glass</code>, <code>radius</code>, layout methods</td>
+</tr>
+<tr>
+<td><code>GlassDialog</code></td>
+<td>frameless translucent glass dialog</td>
+<td><code>parent</code>, <code>title</code>, <code>radius</code>, <code>frameless</code>; standard <code>QDialog</code> API</td>
+</tr>
+<tr>
+<td><code>GlassCard</code></td>
+<td>padded glass card container with optional title</td>
+<td><code>body()</code>, <code>add(widget)</code>, <code>setTitle(text)</code>, <code>titleLabel</code></td>
+</tr>
+<tr>
+<td><code>GlassSidebar</code></td>
+<td>glass sidebar of selectable glass rows with subtitles and badges</td>
+<td><code>addRow(text, subtitle='', badge=None, selected=False)</code>, <code>setCurrentIndex(i)</code>, <code>currentIndex()</code>, <code>currentChanged(int)</code></td>
+</tr>
+<tr>
+<td><code>GlassListRow</code></td>
+<td>selectable glass pill row used by sidebars and custom lists</td>
+<td><code>setSelected(bool)</code>, <code>isSelected()</code>, <code>clicked</code> signal</td>
+</tr>
+<tr>
+<td><code>GlassSettingsRow</code></td>
+<td>settings row with title, detail and trailing control</td>
+<td><code>setDetail(text)</code>, <code>setControl(widget)</code>, <code>control</code>, <code>titleLabel</code>, <code>detailLabel</code></td>
+</tr>
+<tr>
+<td><code>GlassSwitch</code> / <code>GlassToggle</code></td>
+<td>checkable glass track with sliding knob</td>
+<td><code>checked=</code>, standard <code>clicked</code> and <code>toggled(bool)</code></td>
+</tr>
+<tr>
+<td><code>GlassSegmentedControl</code></td>
+<td>glass capsule with equal-width segments and a raised selected pill</td>
+<td><code>segments()</code>, <code>currentIndex()</code>, <code>setCurrentIndex(i)</code>, <code>currentChanged(int)</code>, arrow keys and click</td>
+</tr>
+<tr>
+<td><code>GlassSpinner</code> / <code>GlassActivityIndicator</code></td>
+<td>glass disc with rotating accent arc</td>
+<td><code>start(interval=None)</code>, <code>stop()</code>, <code>isRunning()</code>, <code>advance()</code></td>
+</tr>
+<tr>
+<td><code>GlassBadge</code> / <code>GlassPill</code></td>
+<td>compact glass capsule for counts and short labels</td>
+<td><code>text()</code>, <code>setText(text)</code>, automatic size</td>
+</tr>
+<tr>
+<td><code>GlassNotification</code></td>
+<td>glass notification card with title, message and close button</td>
+<td><code>titleLabel</code>, <code>messageLabel</code>, <code>closeButton</code>, <code>dismiss()</code>, <code>dismissed</code> signal</td>
+</tr>
+<tr>
+<td><code>GlassToast</code></td>
+<td>single-line toast with an optional auto-dismiss timer</td>
+<td><code>duration=ms</code> (0 stays until dismissed), <code>setDuration(ms)</code></td>
+</tr>
+<tr>
+<td><code>GlassMediaControls</code></td>
+<td>transport strip with previous, play/pause, next and a glass slider</td>
+<td><code>playButton</code>, <code>previousButton</code>, <code>nextButton</code>, <code>slider</code>, <code>playToggled(bool)</code>, <code>previousClicked</code>, <code>nextClicked</code>, <code>positionChanged(int)</code></td>
+</tr>
+<tr>
+<td><code>GlassColorSwatch</code></td>
+<td>checkable circular colour swatch over glass</td>
+<td><code>color()</code>, <code>setColor(colour)</code>, <code>colorChanged(QColor)</code>, <code>selected=</code></td>
+</tr>
+<tr>
+<td><code>GlassSparkline</code> / <code>GlassChart</code></td>
+<td>glass card with an area sparkline and end markers</td>
+<td><code>values()</code>, <code>setValues(sequence)</code>, <code>setLineColor(colour)</code>, <code>fill=</code>, <code>dots=</code></td>
+</tr>
+<tr>
+<td><code>GlassStatTile</code></td>
+<td>glass tile with label, value, unit, optional note and sparkline</td>
+<td><code>setValue(value, unit=None)</code>, <code>setSubtitle(text)</code>, <code>setValues(sequence)</code>, <code>titleLabel</code>, <code>valueLabel</code>, <code>unitLabel</code>, <code>sparkline</code></td>
+</tr>
+<tr>
+<td><code>GlassWeatherTile</code></td>
+<td>stat tile shaped for place, temperature and condition</td>
+<td><code>GlassWeatherTile(place, temperature, condition='', values=None, ...)</code></td>
+</tr>
+<tr>
+<td><code>GlassTooltip</code></td>
+<td>glass tooltip window</td>
+<td><code>setText(text)</code>, <code>showAt(global_pos)</code>, <code>showFor(anchor, text=None, below=True)</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="states-and-focus">States and focus</h2>
+<ul>
+<li>Buttons, fields and sliders modulate the face on hover, press and disabled states.</li>
+<li>Focus rings use the palette highlight colour. Check boxes and radio buttons draw a ring around the indicator;
+  unchecked indicators draw a darker outline so the empty state stays visible on a bright backdrop.</li>
+<li>Menus draw the hovered item as a glass pill and then let the base style draw text, icons, check marks and shortcuts.</li>
+<li>List rows draw glass only for selected and hovered rows; selected text uses the normal text colour for contrast.</li>
+</ul>
+<h2 id="composition-and-limits">Composition and limits</h2>
+<ul>
+<li>The kit uses the CPU glass face from <code>GlassStyle</code>. The ground is captured from the nearest ancestor that paints
+  something, climbing past plain layout pages, and glass ancestors render their own face first. A control inside a
+  <code>GlassPopover</code>, <code>GlassDialog</code> or <code>GlassCard</code> therefore sits on that panel's glass.</li>
+<li>A top-level window such as a <code>GlassMenu</code>, <code>GlassDialog</code> or <code>GlassTooltip</code> captures the owner window behind it. If it
+  has no owner window, set <code>glassBackdrop</code>; otherwise it falls back to a flat palette ground.</li>
+<li>The face is rebuilt on every repaint. Use it for panels and controls, not per-frame animation. For animated glass use
+  <code>GlassView</code> or a fixed backdrop through <code>glassBackdrop</code>.</li>
+<li><code>GlassComboBox</code> popup lists stay native; use <code>GlassMenu</code> or a <code>GlassPopover</code> with <code>GlassListWidget</code> for glass lists.</li>
+<li>Not wrapped yet: spin boxes, scroll bars, table and tree headers, dock panels. The underlying <code>GlassStyle</code> hooks
+  still cover plain widgets with the <code>glass</code> property.</li>
+</ul>
+<h2 id="example">Example</h2>
+<p><code>examples/glass_controls.py</code> lays out the full kit over a colourful <code>GlassView</code> backdrop, including a popover, menu,
+dialog and tooltip triggers. Run it directly or render a still with <code>--shot out.png</code>.</p>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old casserole dishes. Generic for Pyrex — Py included.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
+<p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

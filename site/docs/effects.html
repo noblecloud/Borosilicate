@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html">Widgets</a>
+<a href="controls.html">Controls</a>
 <a href="effects.html" class=cur>Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
 <a href="performance.html">Performance</a>
@@ -264,12 +265,17 @@ spec. Widgets draw their content and children on top as usual.</p>
 <span class="n">app</span><span class="o">.</span><span class="n">setStyle</span><span class="p">(</span><span class="n">GlassStyle</span><span class="p">(</span><span class="n">radius</span><span class="o">=</span><span class="mi">18</span><span class="p">))</span>
 <span class="n">panel</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'glass'</span><span class="p">,</span> <span class="s1">'liquid'</span><span class="p">)</span>          <span class="c1"># a child widget of a painted parent</span>
 </code></pre>
-<p>When Qt asks the style to paint the widget's background through <code>QStyle.PE_Widget</code>, <code>GlassStyle</code> captures the parent
-behind the widget (hiding the widget for the grab), builds a glass face with the CPU tier and draws it in place of the
-base style's background. The style's <code>polish</code> sets <code>WA_StyledBackground</code> on widgets that already have the property;
-set the property before the widget is shown.</p>
-<p>Two optional dynamic properties tune one widget: <code>glassRadius</code> (float, default the style's <code>radius</code>) and
-<code>glassSquircle</code> (bool, default the style's <code>squircle</code>).</p>
+<p>When Qt asks the style to paint a widget's background through <code>QStyle.PE_Widget</code>, <code>GlassStyle</code> renders the nearest
+painted ancestor behind it, builds a glass face with the CPU tier and draws it in place of the base style's
+background. The style's <code>polish</code> sets <code>WA_StyledBackground</code> on widgets that already have the property; set the
+property before the widget is shown.</p>
+<p>The same property on a standard control replaces its panel or indicator with glass: <code>QPushButton</code>, <code>QToolButton</code>,
+<code>QLineEdit</code>, <code>QComboBox</code>, <code>QCheckBox</code>, <code>QRadioButton</code>, <code>QSlider</code>, <code>QProgressBar</code>, <code>QTabBar</code>, <code>QTabWidget</code>, <code>QMenu</code>,
+<code>QListWidget</code>, <code>QListView</code>, <code>QGroupBox</code> and <code>QToolBar</code>. Their labels, icons, focus, hover and pressed states still
+come from the base style. See <a href="controls.html">Glass controls</a> for the ready-made wrappers and the full UI kit.</p>
+<p>Three optional dynamic properties tune one widget: <code>glassRadius</code> (float, default the style's <code>radius</code>, or a capsule
+for pill controls), <code>glassSquircle</code> (bool, default the style's <code>squircle</code>) and <code>glassBackdrop</code> (a <code>QImage</code> or image
+path to use as the ground).</p>
 <p>Style sheets can then select those widgets on the property, for example:</p>
 <pre class="hl"><code><span class="o">*[</span><span class="nt">glass</span><span class="o">=</span><span class="s2">"liquid"</span><span class="o">]</span><span class="w"> </span><span class="nt">QLabel</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="k">color</span><span class="p">:</span><span class="w"> </span><span class="kc">white</span><span class="p">;</span><span class="w"> </span><span class="k">font-weight</span><span class="p">:</span><span class="w"> </span><span class="mi">600</span><span class="p">;</span><span class="w"> </span><span class="p">}</span>
 </code></pre>
@@ -277,14 +283,13 @@ set the property before the widget is shown.</p>
 or run a shader.</p>
 <p>Limits (the stage is experimental):</p>
 <ul>
-<li>Only widgets whose background goes through the style's <code>PE_Widget</code> hook are painted with glass: <code>QWidget</code> and <code>QFrame</code>
-  with <code>WA_StyledBackground</code> (or a style sheet background). Controls that paint their own background in their own
-  primitives (<code>QLabel</code>, <code>QPushButton</code>, <code>QLineEdit</code>, ...) do not; put a glass container behind them.</li>
-<li>A top-level widget (a menu, popup or toolbar window) has no parent to capture and is painted normally.</li>
+<li>A top-level widget (a menu, popup, tooltip or dialog) captures the owner window's background when it has one.
+  Otherwise set <code>glassBackdrop</code>.</li>
 <li>Install the style on the application when style sheets are in use. Setting the style per widget under a parent
   style sheet is not supported (Qt's style proxy stacking).</li>
-<li>The parent is grabbed and the face rebuilt on every repaint of the widget, so this is for static panels, not
-  per-frame animation. Use <code>GlassView</code> (GPU) or <code>GlassEffect</code> with a fixed backdrop image instead.</li>
+<li>The nearest painted ancestor is rendered and the face rebuilt on every repaint of the widget, so this is for static
+  panels and controls, not per-frame animation. Use <code>GlassView</code> (GPU) or <code>GlassEffect</code> with a fixed backdrop image
+  instead.</li>
 </ul>
 <h2 id="examples">Examples</h2>
 <table>
@@ -302,6 +307,10 @@ or run a shader.</p>
 <tr>
 <td><code>examples/qml_glass.py</code></td>
 <td>The QML module, <code>Glass</code> on the CPU and (with <code>--gpu</code>) <code>GlassEffect</code> as a ShaderEffect.</td>
+</tr>
+<tr>
+<td><code>examples/glass_controls.py</code></td>
+<td>The glass controls kit: buttons, inputs, pickers, tabs, sidebar, rows, tiles, cards, sparkline, notifications, popover, menu and dialog over a colourful backdrop.</td>
 </tr>
 </tbody>
 </table>

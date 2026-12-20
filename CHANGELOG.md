@@ -36,6 +36,15 @@
     `refresh()`.
   - `GlassEffect`, a `ShaderEffect` (GPU) with `backdropItem` and the `Glass` fields as QML properties, using checked-in
     `.qsb` shaders built from `src/borosilicate/qml/shaders/*.frag` by `tools/build_qml_shaders.py`.
+- `GlassStyle` paints standard controls too when they carry the `glass` property, and top-level windows capture
+  their owner window or `glassBackdrop`. Add the `borosilicate.controls` glass UI kit: wrappers for `QPushButton`,
+  `QToolButton`, `QLineEdit`, `GlassSearchField`, `QComboBox`, `QCheckBox`, `QRadioButton`, `QSlider`,
+  `QProgressBar`, `QTabWidget`, `QMenu`, `QToolBar`, `QGroupBox` and `QListWidget`, plus `GlassCard`, `GlassPopover`,
+  `GlassDialog`, `GlassSidebar`, `GlassListRow`, `GlassSettingsRow`, `GlassSwitch`/`GlassToggle`,
+  `GlassSegmentedControl`, `GlassSpinner`/`GlassActivityIndicator`, `GlassBadge`/`GlassPill`,
+  `GlassNotification`, `GlassToast`, `GlassMediaControls`, `GlassColorSwatch`, `GlassSparkline`/`GlassChart`,
+  `GlassStatTile`, `GlassWeatherTile` and `GlassTooltip`. Add `examples/glass_controls.py`, `docs/controls.md` and
+  `tests/test_glass_controls.py`; the existing test suite still passes.
 - `GlassStyle`, an experimental `QProxyStyle` painting glass behind widgets whose `glass` dynamic property holds a
   spec; QSS can select on `[glass="..."]`, and `glassRadius` / `glassSquircle` tune one widget.
 - New docs page `Effects, QML and styles`, examples `examples/effect.py` and `examples/qml_glass.py`, and tests for
