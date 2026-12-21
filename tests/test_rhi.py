@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import QRectF  # noqa: E402
+from PySide6.QtCore import QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -50,7 +50,7 @@ class _Card:
 
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
-	         'image.frag.qsb']
+	         'image.frag.qsb', 'capture.frag.qsb']
 	for name in files:
 		path = rhi.SHADER_DIR / name
 		assert path.is_file(), name
@@ -132,6 +132,9 @@ def test_pack_group():
 	group = {'members': [card, card], 'rects': rects, 'k': 12.0, 'pairs': {(0, 1): 12.0}}
 	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((20.0, 40.0, 360.0, 160.0))
+	# without a capture the group maps the full viewport at full resolution, as before
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShape']) == pytest.approx((0.0, 0.0, 1.0 / W, 1.0 / H))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens']) == pytest.approx((card.style.depth, card.style.bend, card.style.zoom, 1.0))
 	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uShort'])[0] == pytest.approx(120.0)
 	assert struct.unpack_from('<i', buf, rhi.UNIFORM_OFFSETS['uCount'])[0] == 2
 	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uSquircle'])[0] == 1.0
@@ -144,6 +147,35 @@ def test_pack_group():
 	radii_off = rhi.UNIFORM_OFFSETS['uRadii']
 	sharp, turn, sq, _ = _vec4(buf, radii_off)
 	assert sharp == pytest.approx(50.0) and turn == pytest.approx(40.0) and sq == pytest.approx(1.0)
+	# a region capture maps the rect origin and inverse size, and packs its scale for the blur's mip level
+	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0, capture=((100, 50, 300, 200), 0.5))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShape']) == pytest.approx((100.0, 50.0, 1.0 / 300.0, 1.0 / 200.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens']) == pytest.approx((card.style.depth, card.style.bend, card.style.zoom, 0.5))
+
+
+def test_pack_capture():
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_capture(buf, 0, 100.0, 50.0, 300.0, 200.0, 150, 100, W, H, 1.0, 0.0, 2)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uView']) == pytest.approx((150.0, 100.0, 1.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((100.0, 50.0, 300.0, 200.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShape']) == pytest.approx((float(W), float(H), 2.0, 0.0))
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 0.0
+
+
+def test_capture_scale_normalisation(app):
+	for raw, want in [('full', 'full'), ('', 'full'), ('off', 'full'), (1.0, 1.0), ('auto', 'auto'),
+	                  ('perceptual', 'auto'), (0.5, 0.5), ('0.25', 0.25)]:
+		assert rhi.RhiGround._normaliseCaptureScale(raw) == want
+	for bad in ('bogus', 0, 0.0, 1.5, -1, float('nan')):
+		with pytest.raises(ValueError):
+			rhi.RhiGround._normaliseCaptureScale(bad)
+	view = GlassView(gpu_tier='cpu', capture_scale='auto')
+	assert view.captureScale == 'auto'
+	view.captureScale = 0.5
+	assert view.captureScale == 0.5
+	with pytest.raises(ValueError):
+		GlassView(gpu_tier='cpu', capture_scale='bogus')
+	view.deleteLater()
 
 
 # --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------
@@ -270,6 +302,87 @@ def test_offscreen_has_no_rhi_widget(app):
 	assert rhi.RhiGround.available() is False
 	view = GlassView()
 	assert view.gpu_tier == 'cpu' and not view.gpu_active
+
+
+# --- retained group capture planning (no GPU needed) ---------------------------------------------------------
+
+
+def _rhi_ground(panes, size=(W, H), style=STYLE):
+	image = QImage(size[0], size[1], QImage.Format.Format_RGBA8888)
+	image.fill(QColor(30, 50, 70, 255))
+	cards = [_Card(QRectF(*pane[0]), pane[2] if len(pane) > 2 else style, radius=pane[1]) for pane in panes]
+	widget = rhi.RhiGround(image, lambda: cards, 1.0)
+	widget.merge = True
+	widget.mergeDistance = 80.0
+	return widget, cards
+
+
+def _plans(widget, cards, vw=W, vh=H, dpr=1.0):
+	return widget._capturePlan(widget._ops(cards, dpr), vw, vh, dpr, 0.0, 1.0)
+
+
+def test_capture_plan_shares_one_region_capture_across_groups(app):
+	panes = [((20, 20, 80, 60), 20), ((110, 30, 70, 60), 20),
+	         ((300, 20, 80, 60), 20), ((390, 30, 70, 60), 20)]
+	widget, cards = _rhi_ground(panes)
+	plans, by_index = _plans(widget, cards)
+	# both merged groups read the same untouched backdrop, so one capture serves them
+	assert len(plans) == 1
+	plan = plans[0]
+	assert plan.members == (0, 1)
+	assert by_index[0] is plan and by_index[1] is plan
+	assert plan.scale == 1.0 and plan.taps == 1
+	# the capture covers the groups' regions, not the whole viewport
+	assert plan.size[0] * plan.size[1] < W * H
+	assert plan.rect[0] <= 20 and plan.rect[1] <= 20
+	assert plan.rect[0] + plan.rect[2] >= 460 and plan.rect[1] + plan.rect[3] >= 90
+	widget.deleteLater()
+
+
+def test_capture_plan_invalidation(app):
+	top = ((20, 10, 60, 40), 12)
+	reach = ((40, 150, 70, 60), 12, FROST)      # a frost card below the group, close enough to reach its region
+	group = [((30, 230, 80, 60), 20), ((120, 240, 70, 60), 20)]
+	widget, cards = _rhi_ground([top, reach] + group)
+	plans, _ = _plans(widget, cards)
+	assert len(plans) == 1
+	signature = plans[0].signature
+	# a card above the group does not feed its capture
+	cards[0].rect.moveTo(30, 10)
+	plans_top, _ = _plans(widget, cards)
+	assert plans_top[0].signature == signature
+	# the group's own panes moving does not either: the backdrop below is unchanged
+	cards[2].rect.moveTo(32, 232)
+	plans_self, _ = _plans(widget, cards)
+	assert plans_self[0].signature == signature
+	# a draw below that reaches the region does invalidate it
+	cards[1].rect.moveTo(50, 160)
+	plans_reach, _ = _plans(widget, cards)
+	assert plans_reach[0].signature != signature
+	signature = plans_reach[0].signature
+	# a new backdrop does
+	other = QImage(W, H, QImage.Format.Format_RGBA8888)
+	other.fill(QColor(200, 120, 40, 255))
+	widget.setImage(other)
+	plans_backdrop, _ = _plans(widget, cards)
+	assert plans_backdrop[0].signature != signature
+	# a resize does
+	plans_resize, _ = _plans(widget, cards, W + 40, H)
+	assert plans_resize[0].signature != plans_backdrop[0].signature
+	# a style with a wider blur reaches further and changes the capture rect
+	blurred = {'style': 'liquid', 'look': 'thin', 'blur': 0.08, 'blur-rim': 1.0}
+	widget_blur, cards_blur = _rhi_ground([top, reach] + group, style=blurred)
+	plans_blur, _ = _plans(widget_blur, cards_blur)
+	assert plans_blur[0].size[0] * plans_blur[0].size[1] >= plans[0].size[0] * plans[0].size[1]
+	# capture scale auto: sharp glass stays at full resolution, a fully blurred pane goes coarse
+	widget_blur.captureScale = 'auto'
+	plans_auto, _ = _plans(widget_blur, cards_blur)
+	assert plans_auto[0].scale < 1.0
+	widget.captureScale = 'auto'
+	plans_sharp, _ = _plans(widget, cards)
+	assert plans_sharp[0].scale == 1.0
+	for item in (widget, widget_blur):
+		item.deleteLater()
 
 
 # --- real GPU tests (skipped on the offscreen platform) ------------------------------------------------------
@@ -506,3 +619,112 @@ def test_rhi_metal_api_override_and_picture_card(app, monkeypatch):
 	widget.close()
 	widget.deleteLater()
 	app.processEvents()
+
+
+# --- retained group capture on a real RHI widget (skipped offscreen) -----------------------------------------
+
+
+def _rhi_widget(app, panes, size=(W, H), style=STYLE):
+	image = QImage(size[0], size[1], QImage.Format.Format_RGBA8888)
+	image.fill(QColor(40, 70, 100, 255))
+	cards = [_Card(QRectF(*rect), style, radius=radius) for rect, radius in panes]
+	widget = rhi.RhiGround(image, lambda: cards, 1.0)
+	widget.merge = True
+	widget.mergeDistance = 80.0
+	widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	widget.resize(*size)
+	widget.show()
+	for _ in range(6):
+		app.processEvents()
+	return widget, cards
+
+
+def _mean_diff(a, b):
+	return float(np.abs(imageToArray(a) - imageToArray(b)).mean()) * 255.0
+
+
+def test_rhi_group_capture_retained_shared_and_invalidated(app):
+	_need_rhi(app)
+	panes = [((20, 20, 80, 60), 20), ((110, 30, 70, 60), 20),
+	         ((300, 20, 80, 60), 20), ((390, 30, 70, 60), 20),
+	         ((40, 240, 80, 60), 20), ((130, 250, 70, 60), 20)]
+	widget, cards = _rhi_widget(app, panes)
+	try:
+		assert widget.ok, widget.error
+		# start from a cold cache so the first frame's capture is recorded
+		widget._clearCaptures()
+		widget.resetCaptureStats()
+		first = widget.grabFramebuffer()
+		s1 = dict(widget.frameCaptures[-1])
+		# three merged groups read the same untouched backdrop: one shared region capture
+		assert s1['groups'] == 3 and s1['plans'] == 1 and s1['captures'] == 1 and s1['hits'] == 0
+		assert s1['capturedPixels'] < s1['fullPixels']
+		second = widget.grabFramebuffer()
+		s2 = dict(widget.frameCaptures[-1])
+		assert s2['captures'] == 0 and s2['hits'] == 1
+		assert s2['reusedPixels'] == s1['capturedPixels']
+		assert _mean_diff(first, second) == 0.0
+		# a new backdrop invalidates the capture and changes the picture
+		other = QImage(W, H, QImage.Format.Format_RGBA8888)
+		other.fill(QColor(200, 60, 30, 255))
+		widget.setImage(other)
+		third = widget.grabFramebuffer()
+		s3 = dict(widget.frameCaptures[-1])
+		assert s3['captures'] == 1 and s3['hits'] == 0
+		assert _mean_diff(second, third) > 1.0
+		# resizing drops the retained captures and recaptures at the new size
+		dpr = widget.devicePixelRatioF()
+		widget.resetCaptureStats()
+		widget.resize(W + 80, H + 40)
+		for _ in range(4):
+			app.processEvents()
+		fourth = widget.grabFramebuffer()
+		assert widget.captureTotals['captures'] >= 1 and widget.captureTotals['capturedPixels'] > 0
+		assert (fourth.width(), fourth.height()) == (round((W + 80) * dpr), round((H + 40) * dpr))
+	finally:
+		widget.close()
+		widget.deleteLater()
+		app.processEvents()
+
+
+def test_rhi_group_capture_scale_auto(app):
+	_need_rhi(app)
+	panes = [((20, 20, 80, 60), 20), ((110, 30, 70, 60), 20),
+	         ((300, 20, 80, 60), 20), ((390, 30, 70, 60), 20)]
+	widget, cards = _rhi_widget(app, panes)
+	try:
+		assert widget.ok, widget.error
+		widget._clearCaptures()
+		widget.resetCaptureStats()
+		full = widget.grabFramebuffer()
+		s_full = dict(widget.frameCaptures[-1])
+		assert s_full['captures'] == 1
+		# sharp glass: auto chooses device resolution, so the retained capture is reused untouched
+		widget.captureScale = 'auto'
+		auto = widget.grabFramebuffer()
+		s_auto = dict(widget.frameCaptures[-1])
+		assert s_auto['captures'] == 0 and s_auto['reusedPixels'] == s_full['capturedPixels']
+		assert _mean_diff(full, auto) == 0.0
+	finally:
+		widget.close()
+		widget.deleteLater()
+		app.processEvents()
+	# a fully blurred pane: auto picks a coarser bucket and captures far fewer texels
+	blurred = {'style': 'liquid', 'look': 'thin', 'blur': 0.08, 'blur-rim': 1.0}
+	widget, cards = _rhi_widget(app, panes, style=blurred)
+	try:
+		assert widget.ok, widget.error
+		widget._clearCaptures()
+		widget.resetCaptureStats()
+		full = widget.grabFramebuffer()
+		s_full = dict(widget.frameCaptures[-1])
+		widget.captureScale = 'auto'
+		auto = widget.grabFramebuffer()
+		s_auto = dict(widget.frameCaptures[-1])
+		assert s_auto['captures'] == 1
+		assert s_auto['capturedPixels'] * 16 < s_full['capturedPixels']
+		assert _mean_diff(full, auto) < 4.0
+	finally:
+		widget.close()
+		widget.deleteLater()
+		app.processEvents()

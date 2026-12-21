@@ -47,7 +47,10 @@ to 0, so the outline can pop as a pane crosses that distance. There is no fade o
 - A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. The
   smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.
 - Frost panes and CPU faces never merge.
-- Each group still copies the whole viewport once to refract it.
+- Each merged group reads a backdrop capture. On the RHI tier that capture is limited to the region the group samples
+  and kept across frames, shared by groups that read the same scene state and recaptured only when that state
+  changes; the OpenGL fallback still copies the whole viewport once per group per frame. See
+  [performance.md](performance.md#retained-group-capture-rhi-tier).
 
 ## More
 

@@ -14,6 +14,7 @@ covers the frame.
 from __future__ import annotations
 
 import collections
+import hashlib
 import math
 import os
 import struct
@@ -31,7 +32,7 @@ from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthS
                            QRhiVertexInputLayout, QRhiViewport)
 from PySide6.QtWidgets import QRhiWidget
 
-from . import model
+from . import capture, model
 from .gpu import mergeGroups, mergePairs
 
 SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
@@ -129,7 +130,7 @@ def pack_frost(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, 0.0))
 
 
-def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
+def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 	cards = group['members']
 	rects = group['rects']
 	x0 = min(r[0] for r in rects)
@@ -139,10 +140,18 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	s = cards[0].style
 	short = float(min(min(r[2], r[3]) for r in rects))
 	depth = max(2.0, s.depth * short)
+	# The capture texture covers `rect` (device px) at `scale` texels per device px; a full-viewport
+	# capture is the default, so a group drawn without one maps exactly as before.
+	if capture is None:
+		cap_x, cap_y, cap_w, cap_h, cap_scale = 0.0, 0.0, float(vw), float(vh), 1.0
+	else:
+		rect, cap_scale = capture
+		cap_x, cap_y, cap_w, cap_h = (float(v) for v in rect)
 	_pack_common(buf, base, vw, vh, ydown, flip)
 	_pack_vec4(buf, base, 'uCard', (x0, y0, x1 - x0, y1 - y0))
+	_pack_vec4(buf, base, 'uShape', (cap_x, cap_y, 1.0 / max(cap_w, 1.0), 1.0 / max(cap_h, 1.0)))
 	_pack_float(buf, base, 'uShort', short)
-	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, 0.0))
+	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, float(cap_scale)))
 	_pack_vec4(buf, base, 'uSplit', (s.dispersion, s.middleDispersion, s.saturate, s.blur))
 	_pack_vec4(buf, base, 'uTint', (*s.tint, s.tintAmount))
 	lx, ly = s.light
@@ -174,6 +183,13 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	struct.pack_into('<32f', buf, base + UNIFORM_OFFSETS['uRadii'], *rad_arr)
 
 
+def pack_capture(buf, base, x0, y0, w, h, cw, ch, vw, vh, ydown, flip, taps):
+	"""Capture pass: copy the scene rect (x0, y0, w, h) device px into a cw x ch texture, box-filtered `taps` x `taps`."""
+	_pack_common(buf, base, cw, ch, ydown, flip)
+	_pack_vec4(buf, base, 'uCard', (x0, y0, w, h))
+	_pack_vec4(buf, base, 'uShape', (vw, vh, float(taps), 0.0))
+
+
 def _card_scissor(rect, dpr, vh):
 	x, y, w, h = rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr
 	return (math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
@@ -191,12 +207,47 @@ def _group_scissor(rects, k, vh):
 	        math.ceil(vh - y0) - math.floor(vh - y1) + 2 * margin)
 
 
+def _rectTuple(rect, dpr):
+	return (rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr)
+
+
+def _opDescriptor(op, dpr, group_scale=None):
+	"""(descriptor bytes, footprint rect) for one draw op: what it draws and where it can land.
+
+	The descriptor holds everything that changes the pixels (geometry, radius, corners, style or
+	face image); the footprint is the rect the draw is scissored to. Equal descriptors for the
+	ops below a capture mean the same scene pixels, so a retained capture stays valid.
+	"""
+	group, card = op
+	if group is not None:
+		rects = tuple(tuple(r) for r in group['rects'])
+		members = tuple((round(c.radius * dpr, 6), bool(c.squircle)) for c in group['members'])
+		pairs = tuple(sorted((a, b, round(k, 6)) for (a, b), k in group.get('pairs', {}).items()))
+		style = group['members'][0].style
+		desc = ('group', style.key(), rects, members, round(group['k'], 6), pairs, group_scale)
+		margin = math.ceil(group['k'] * 0.25) + 4
+		x0 = min(r[0] for r in rects) - margin
+		y0 = min(r[1] for r in rects) - margin
+		x1 = max(r[0] + r[2] for r in rects) + margin
+		y1 = max(r[1] + r[3] for r in rects) + margin
+		return repr(desc).encode('utf-8'), (x0, y0, x1 - x0, y1 - y0)
+	rect = _rectTuple(card.geometry(), dpr)
+	face = getattr(card, 'face', None)
+	if face is not None and not hasattr(card, 'gl'):
+		desc = ('image', rect, face.cacheKey(), face.width(), face.height())
+	else:
+		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key())
+	return repr(desc).encode('utf-8'), (rect[0] - 3, rect[1] - 3, rect[2] + 6, rect[3] + 6)
+
+
 class RhiGround(QRhiWidget):
 	"""A `QRhiWidget` that composites the stage the way `GpuGround` does: backdrop, then each card in order.
 
 	`items()` gives the cards bottom first (the same objects `GpuGround` takes); `setImage` replaces the
-	backdrop. The public attributes (`merge`, `mergeDistance`, `frames`, `continuous`, `ok`, `error`) and
-	methods (`setImage`, `update`) mirror `GpuGround`, so `GlassView` can drive either GPU tier.
+	backdrop. The public attributes (`merge`, `mergeDistance`, `captureScale`, `captureCacheSize`, `frames`,
+	`continuous`, `ok`, `error`) and methods (`setImage`, `update`) mirror `GpuGround`, so `GlassView` can drive
+	either GPU tier. Merged groups read a retained, region-limited backdrop capture (see `borosilicate.capture`);
+	`frameCaptures` and `captureTotals` record captures, reuses and texels per frame.
 	"""
 
 	failed = Signal(str)
@@ -248,6 +299,16 @@ class RhiGround(QRhiWidget):
 		self._ground_dirty = True
 		self._failed_sent = False
 		self._pass_open = False
+		# Retained shared backdrop capture for merged groups: one capture per distinct input state,
+		# kept across frames and reused by every group that reads the same state at the same scale.
+		self._captureScale = 'full'
+		self.captureCacheSize = 4
+		self._captures = {}
+		self._captureCache = capture.CaptureCache(self.captureCacheSize)
+		self._capture_rp = None
+		self.frameCaptures = collections.deque(maxlen=240)
+		self.captureTotals = {'frames': 0, 'groups': 0, 'plans': 0, 'captures': 0, 'hits': 0,
+		                      'capturedPixels': 0, 'reusedPixels': 0, 'fullPixels': 0}
 
 	@staticmethod
 	def available() -> bool:
@@ -268,6 +329,43 @@ class RhiGround(QRhiWidget):
 		self._pendingImage = image
 		self._ground_dirty = True
 		self.update()
+
+	@staticmethod
+	def _normaliseCaptureScale(value):
+		"""`'full'` (device resolution, the default), `'auto'` (perceptual chooser) or a scale in (0, 1]."""
+		if isinstance(value, str):
+			text = value.strip().lower()
+			if text in ('', 'full', 'off', 'none', '1', '1.0'):
+				return 'full'
+			if text in ('auto', 'perceptual', 'chooser'):
+				return 'auto'
+			try:
+				number = float(text)
+			except ValueError:
+				raise ValueError(f'unknown capture_scale {value!r}; use "full", "auto" or a number in (0, 1]') from None
+		else:
+			try:
+				number = float(value)
+			except (TypeError, ValueError):
+				raise ValueError(f'unknown capture_scale {value!r}; use "full", "auto" or a number in (0, 1]') from None
+		if not math.isfinite(number) or not 0.0 < number <= 1.0:
+			raise ValueError(f'capture_scale must be above 0 and at most 1, not {value!r}')
+		return 1.0 if number == 1.0 else number
+
+	@property
+	def captureScale(self):
+		"""Merged-group capture resolution: `'full'` (default), `'auto'` or a fixed scale in (0, 1]."""
+		return self._captureScale
+
+	@captureScale.setter
+	def captureScale(self, value):
+		self._captureScale = self._normaliseCaptureScale(value)
+
+	def resetCaptureStats(self):
+		"""Clear the per-frame capture records and totals (for benchmarks and tests)."""
+		self.frameCaptures.clear()
+		for key in self.captureTotals:
+			self.captureTotals[key] = 0
 
 	# --- resource helpers ----------------------------------------------------------------------------------
 
@@ -313,6 +411,9 @@ class RhiGround(QRhiWidget):
 		self._scene_srb = None
 		self._copy_srb = None
 		self._faces = {}
+		self._captures = {}
+		self._captureCache.clear()
+		self._capture_rp = None
 		self._size = None
 		self._ground_dirty = True
 		self._rhi = None
@@ -333,7 +434,7 @@ class RhiGround(QRhiWidget):
 	def _loadShaders(self):
 		self._shaders = {}
 		for name in ('glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb',
-		             'frost.frag.qsb', 'image.frag.qsb'):
+		             'frost.frag.qsb', 'image.frag.qsb', 'capture.frag.qsb'):
 			path = SHADER_DIR / name
 			shader = QShader.fromSerialized(path.read_bytes())
 			if not shader.isValid():
@@ -347,7 +448,8 @@ class RhiGround(QRhiWidget):
 		return self._own(buf)
 
 	def _newTexture(self, size, flags=0):
-		tex = self._rhi.newTexture(QRhiTexture.Format.RGBA8, QSize(size), 1, QRhiTexture.Flag(flags))
+		qsize = QSize(int(size[0]), int(size[1])) if isinstance(size, (tuple, list)) else QSize(size)
+		tex = self._rhi.newTexture(QRhiTexture.Format.RGBA8, qsize, 1, QRhiTexture.Flag(flags))
 		if not tex.create():
 			raise RuntimeError('could not create RHI texture')
 		return self._own(tex)
@@ -460,6 +562,10 @@ class RhiGround(QRhiWidget):
 	def _rebuildForSize(self, size):
 		for name in list(self._pipelines):
 			self._destroy(self._pipelines.pop(name))
+		self._clearCaptures()
+		if self._capture_rp is not None:
+			self._destroy(self._capture_rp)
+			self._capture_rp = None
 		for resource in (self._scene_srb, self._copy_srb, self._scene_rt, self._scene_rp,
 		                 self._scene_tex, self._copy_tex):
 			self._destroy(resource)
@@ -487,7 +593,81 @@ class RhiGround(QRhiWidget):
 			self._copy_srb = self._makeSrb(self._copy_tex, self._sampler_mip)
 		for entry in self._faces.values():
 			entry[2] = self._makeSrb(entry[1], self._sampler)
+		for entry in self._captures.values():
+			entry['srb'] = self._makeSrb(entry['tex'], self._sampler_mip)
 		self._destroy(old)
+
+	# --- retained shared backdrop capture (merged groups) ---------------------------------------------------
+
+	def _clearCaptures(self):
+		for entry in list(self._captures.values()):
+			self._destroyCapture(entry)
+		self._captures = {}
+		self._captureCache.clear()
+
+	def _destroyCapture(self, entry):
+		self._destroy(entry['srb'])
+		self._destroy(entry['rt'])
+		self._destroy(entry['tex'])
+
+	def _newCaptureEntry(self, size):
+		tex = self._newTexture(size, QRhiTexture.Flag.RenderTarget | QRhiTexture.Flag.MipMapped
+		                       | QRhiTexture.Flag.UsedWithGenerateMips)
+		rt = self._rhi.newTextureRenderTarget(QRhiTextureRenderTargetDescription(tex))
+		if self._capture_rp is None:
+			self._capture_rp = rt.newCompatibleRenderPassDescriptor()
+			self._own(self._capture_rp)
+		rt.setRenderPassDescriptor(self._capture_rp)
+		if not rt.create():
+			raise RuntimeError('could not create RHI capture render target')
+		self._own(rt)
+		srb = self._makeSrb(tex, self._sampler_mip)
+		return {'tex': tex, 'rt': rt, 'srb': srb, 'size': (int(size[0]), int(size[1]))}
+
+	def _capturePipeline(self, entry):
+		pipeline = self._pipelines.get('capture')
+		if pipeline is None:
+			pipeline = self._makePipeline('capture', 'capture.frag.qsb', self._capture_rp)
+		return pipeline
+
+	def _baseDigest(self, vw, vh, dpr, ydown, flip_rt):
+		"""Digest of everything outside the draw list that the scene texture depends on."""
+		digest = hashlib.blake2b(digest_size=16)
+		image = self.image
+		valid = image is not None and not image.isNull()
+		key = image.cacheKey() if valid else 0
+		size = (image.width(), image.height()) if valid else (0, 0)
+		digest.update(repr(('scene', vw, vh, dpr, ydown, flip_rt, key, size)).encode('utf-8'))
+		return digest
+
+	def _captureScaleFor(self, style, short, dpr):
+		mode = self._captureScale
+		if mode == 'auto':
+			return capture.glassCaptureScale(style, short, dpr=dpr, allow_full=True)
+		if mode == 'full':
+			return 1.0
+		return float(mode)
+
+	def _capturePlan(self, ops, vw, vh, dpr, ydown, flip_rt):
+		"""Capture requests for the merged groups, grouped into shared captures, and each op's plan."""
+		if not self.merge:
+			return [], {}
+		base = self._baseDigest(vw, vh, dpr, ydown, flip_rt)
+		seen = []
+		requests = []
+		for index, (group, card) in enumerate(ops):
+			scale = None
+			if group is not None:
+				style = group['members'][0].style
+				short = float(min(min(r[2], r[3]) for r in group['rects']))
+				scale = self._captureScaleFor(style, short, dpr)
+				rect = capture.groupCaptureRect(style, group['rects'], group['k'], vw, vh)
+				if rect is not None:
+					signature = capture.regionSignature(base, seen, rect)
+					requests.append(capture.CaptureRequest(index, signature, rect, scale))
+			descriptor, footprint = _opDescriptor((group, card), dpr, scale)
+			seen.append((footprint, descriptor))
+		return capture.planCaptures(requests)
 
 	# --- Qt RHI lifecycle ----------------------------------------------------------------------------------
 
@@ -560,7 +740,34 @@ class RhiGround(QRhiWidget):
 			self._ground_dirty = False
 			self._pendingImage = None
 
-		n_slots = 2 + len(ops)
+		# Merged groups read a captured backdrop: one capture per distinct input state, kept across
+		# frames and shared by every group that reads the same state at the same scale.
+		plans, by_index = self._capturePlan(ops, vw, vh, dpr, ydown, flip_rt)
+		self._captureCache.capacity = max(1, int(self.captureCacheSize))
+		self._captureCache.begin()
+		capture_now = set()
+		hits = 0
+		captured_pixels = 0
+		reused_pixels = 0
+		for plan in plans:
+			texels = plan.size[0] * plan.size[1]
+			entry = self._captures.get(plan.key)
+			if self._captureCache.lookup(plan.key) and entry is not None and entry['size'] == plan.size:
+				hits += 1
+				reused_pixels += texels
+				continue
+			if entry is not None:
+				self._destroyCapture(entry)
+			self._captures[plan.key] = self._newCaptureEntry(plan.size)
+			self._captureCache.commit(plan.key)
+			capture_now.add(plan.key)
+			captured_pixels += texels
+		for key in self._captureCache.evict():
+			old = self._captures.pop(key, None)
+			if old is not None:
+				self._destroyCapture(old)
+
+		n_slots = 2 + len(ops) + len(capture_now)
 		self._ensureCapacity(n_slots)
 		buf = bytearray(n_slots * self._slot_size)
 		slot = 0
@@ -569,13 +776,26 @@ class RhiGround(QRhiWidget):
 
 		scene_jobs = []
 		face_ids = set()
-		for group, card in ops:
+		emitted = set()
+		for index, (group, card) in enumerate(ops):
 			if group is not None:
+				plan = by_index.get(index)
+				if plan is None:
+					continue
+				if plan.key in capture_now and plan.key not in emitted:
+					entry = self._captures[plan.key]
+					x0, y0, w, h = plan.rect
+					cw, ch = entry['size']
+					pack_capture(buf, slot * self._slot_size, x0, y0, w, h, cw, ch, vw, vh, ydown, flip_rt,
+					             plan.taps)
+					scene_jobs.append({'kind': 'capture', 'slot': slot, 'key': plan.key})
+					emitted.add(plan.key)
+					slot += 1
 				base = slot * self._slot_size
-				pack_group(buf, base, group, dpr, vw, vh, ydown, flip_rt)
+				pack_group(buf, base, group, dpr, vw, vh, ydown, flip_rt, capture=(plan.rect, plan.scale))
 				scene_jobs.append({
-					'pipeline': 'group', 'srb': self._copy_srb, 'scissor': _group_scissor(group['rects'], group['k'], vh),
-					'copy': True, 'slot': slot,
+					'kind': 'draw', 'pipeline': 'group', 'srb': self._captures[plan.key]['srb'],
+					'scissor': _group_scissor(group['rects'], group['k'], vh), 'copy': False, 'slot': slot,
 				})
 				slot += 1
 				continue
@@ -586,7 +806,7 @@ class RhiGround(QRhiWidget):
 				x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
 				pack_image(buf, slot * self._slot_size, x, y, w, h, vw, vh, ydown, flip_img)
 				scene_jobs.append({
-					'pipeline': 'image', 'srb': entry[2], 'scissor': _card_scissor(r, dpr, vh),
+					'kind': 'draw', 'pipeline': 'image', 'srb': entry[2], 'scissor': _card_scissor(r, dpr, vh),
 					'copy': False, 'slot': slot,
 				})
 				slot += 1
@@ -599,7 +819,7 @@ class RhiGround(QRhiWidget):
 				else:
 					pack_glass(buf, base, card, dpr, vw, vh, ydown, flip_rt)
 				scene_jobs.append({
-					'pipeline': kind, 'srb': self._copy_srb, 'scissor': _card_scissor(r, dpr, vh),
+					'kind': 'draw', 'pipeline': kind, 'srb': self._copy_srb, 'scissor': _card_scissor(r, dpr, vh),
 					'copy': True, 'slot': slot,
 				})
 				slot += 1
@@ -627,8 +847,22 @@ class RhiGround(QRhiWidget):
 		cb.endPass()
 		self._pass_open = False
 
-		# Cards, bottom to top.
+		# Captures and cards, bottom to top.
 		for job in scene_jobs:
+			if job['kind'] == 'capture':
+				entry = self._captures[job['key']]
+				cw, ch = entry['size']
+				self._startPass(cb, entry['rt'])
+				cb.setGraphicsPipeline(self._capturePipeline(entry))
+				cb.setViewport(QRhiViewport(0, 0, cw, ch))
+				cb.setShaderResources(self._scene_srb, 1, (0, job['slot'] * self._slot_size))
+				cb.draw(3)
+				cb.endPass()
+				self._pass_open = False
+				updates = rhi.nextResourceUpdateBatch()
+				updates.generateMips(entry['tex'])
+				cb.resourceUpdate(updates)
+				continue
 			if job['copy']:
 				updates = rhi.nextResourceUpdateBatch()
 				updates.copyTexture(self._copy_tex, self._scene_tex, QRhiTextureCopyDescription())
@@ -651,6 +885,14 @@ class RhiGround(QRhiWidget):
 		cb.draw(3)
 		cb.endPass()
 		self._pass_open = False
+		stats = {'groups': sum(1 for plan in plans for _ in plan.members), 'plans': len(plans),
+		         'captures': len(capture_now), 'hits': hits,
+		         'capturedPixels': captured_pixels, 'reusedPixels': reused_pixels,
+		         'fullPixels': sum(len(plan.members) for plan in plans) * vw * vh}
+		self.frameCaptures.append(stats)
+		for name, value in stats.items():
+			self.captureTotals[name] += value
+		self.captureTotals['frames'] += 1
 		return sum(1 for c in cards if hasattr(c, 'gl'))
 
 	def _startPass(self, cb, rt, updates=None):

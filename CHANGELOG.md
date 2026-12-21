@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Merged-group capture on the RHI tier: each merged group now reads a retained capture of the scene region its
+  shader samples instead of copying the whole viewport once per group every frame. Groups that read the same scene
+  state at the same scale share one capture; the capture texture and mip chain stay cached (`RhiGround.captureCacheSize`)
+  and are invalidated only when the backdrop, the region or a draw below the group that reaches the region changes
+  (a group's own panes moving or a draw above it does not). Add Qt-free `borosilicate.capture` with the perceptual
+  capture-scale chooser (`chooseCaptureScale`, `gaussianLeak`, `glassCaptureScale`), region/signature planning and the
+  capture cache bookkeeping, plus `shaders/capture.frag` and a capture-rect mapping in `group.frag`. Add opt-in
+  `capture_scale` on `GlassView`/`GlassSurface` (`'full'` default, `'auto'`, or a fixed scale) and per-frame
+  `RhiGround.frameCaptures`/`captureTotals` stats. The OpenGL fallback and CPU tiers are unchanged. Measured on a
+  1200 x 800 viewport with four merged groups: 3,840,000 copied texels and four mip generations per frame before,
+  one shared 804,864-texel capture on the first frame and none on unchanged frames after; pixel parity 0.0002/255.
+  Tests in `tests/test_capture.py` and `tests/test_rhi.py`; docs in `docs/performance.md` and `docs/merging.md`.
 - Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
   matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
   `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.

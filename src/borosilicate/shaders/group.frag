@@ -32,7 +32,9 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 }
 
 vec3 groundAt(vec2 s, float lod) {
-    vec2 uv = s / gu.uView.xy;
+    // The capture texture covers the rect (origin uShape.xy, size 1 / uShape.zw) of the scene; at full
+    // viewport that is s / uView.
+    vec2 uv = (s - gu.uShape.xy) * gu.uShape.zw;
     if (gu.uFlip > 0.5) uv.y = 1.0 - uv.y;
     return textureLod(uGround, uv, lod).rgb;
 }
@@ -184,7 +186,9 @@ void main() {
     // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
     float boxR = max(1.0, floor(gu.uSplit.w * shortSide * 0.5));
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * gu.uExtra.x * 0.05 * shortSide * rimW);
-    float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
+    // uLens.w is the capture scale (capture texels per device px): a coarse capture needs a finer mip for the same blur.
+    float capScale = max(gu.uLens.w, 0.01);
+    float softLod = max(0.0, log2(0.5 * blurW * capScale) - 1.0);
     float softMix = mix(x, 1.0, min(gu.uExtra.x, 1.0) * rimW);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
@@ -205,7 +209,7 @@ void main() {
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
     if (gu.uExtra.w > 0.0) {
         float out_ = 0.03 * shortSide + 3.0;
-        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_) - 1.0));
+        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_ * capScale) - 1.0));
         shown = mix(shown, vibrant(beyond, gu.uExtra.z), clamp(gu.uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
     if (gu.uLook.x > 0.0) {
