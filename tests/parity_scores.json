@@ -1,0 +1,336 @@
+{
+  "platforms": {
+    "darwin": {
+      "c": {
+        "checker": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_chamfer": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_circle": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_squircle": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "frost": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "hero": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_clear": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_dark": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_field": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_regular": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "photo": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_large": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_medium": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_small": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "tinted": {
+          "mean": 0.0001,
+          "over16": 0.0,
+          "p99": 0.0
+        }
+      },
+      "numpy": {
+        "checker": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_chamfer": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_circle": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "edge_squircle": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "frost": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "hero": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_clear": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_dark": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_field": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "material_regular": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "merged": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "photo": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_large": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_medium": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "size_small": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        },
+        "tinted": {
+          "mean": 0.0,
+          "over16": 0.0,
+          "p99": 0.0
+        }
+      },
+      "opengl": {
+        "checker": {
+          "mean": 2.8041,
+          "over16": 0.096395,
+          "p99": 49.0
+        },
+        "edge_chamfer": {
+          "mean": 3.0805,
+          "over16": 0.118773,
+          "p99": 44.0
+        },
+        "edge_circle": {
+          "mean": 3.5186,
+          "over16": 0.133125,
+          "p99": 55.0
+        },
+        "edge_squircle": {
+          "mean": 3.6916,
+          "over16": 0.132598,
+          "p99": 70.0
+        },
+        "frost": {
+          "mean": 1.1508,
+          "over16": 0.039416,
+          "p99": 28.0
+        },
+        "hero": {
+          "mean": 0.7464,
+          "over16": 0.015231,
+          "p99": 22.0
+        },
+        "material_clear": {
+          "mean": 0.9413,
+          "over16": 0.018044,
+          "p99": 26.0
+        },
+        "material_dark": {
+          "mean": 0.7377,
+          "over16": 0.007928,
+          "p99": 15.0
+        },
+        "material_field": {
+          "mean": 0.9568,
+          "over16": 0.013166,
+          "p99": 19.0
+        },
+        "material_regular": {
+          "mean": 0.8369,
+          "over16": 0.011082,
+          "p99": 18.0
+        },
+        "merged": {
+          "mean": 2.1672,
+          "over16": 0.053924,
+          "p99": 58.0
+        },
+        "photo": {
+          "mean": 0.7032,
+          "over16": 0.00717,
+          "p99": 15.0
+        },
+        "size_large": {
+          "mean": 4.3749,
+          "over16": 0.163212,
+          "p99": 59.0
+        },
+        "size_medium": {
+          "mean": 2.1836,
+          "over16": 0.088571,
+          "p99": 43.0
+        },
+        "size_small": {
+          "mean": 0.6189,
+          "over16": 0.02555,
+          "p99": 31.0
+        },
+        "tinted": {
+          "mean": 3.9269,
+          "over16": 0.131053,
+          "p99": 104.0
+        }
+      },
+      "rhi": {
+        "checker": {
+          "mean": 2.4048,
+          "over16": 0.064375,
+          "p99": 41.0
+        },
+        "edge_chamfer": {
+          "mean": 2.56,
+          "over16": 0.080781,
+          "p99": 34.0
+        },
+        "edge_circle": {
+          "mean": 3.0334,
+          "over16": 0.100775,
+          "p99": 43.0
+        },
+        "edge_squircle": {
+          "mean": 3.1887,
+          "over16": 0.09919,
+          "p99": 54.0
+        },
+        "frost": {
+          "mean": 1.1509,
+          "over16": 0.039416,
+          "p99": 28.0
+        },
+        "hero": {
+          "mean": 0.6742,
+          "over16": 0.010631,
+          "p99": 18.0
+        },
+        "material_clear": {
+          "mean": 0.9306,
+          "over16": 0.017836,
+          "p99": 25.0
+        },
+        "material_dark": {
+          "mean": 0.7255,
+          "over16": 0.007598,
+          "p99": 14.0
+        },
+        "material_field": {
+          "mean": 0.8933,
+          "over16": 0.011719,
+          "p99": 18.0
+        },
+        "material_regular": {
+          "mean": 0.7828,
+          "over16": 0.01037,
+          "p99": 17.0
+        },
+        "merged": {
+          "mean": 2.1507,
+          "over16": 0.0536,
+          "p99": 57.0
+        },
+        "photo": {
+          "mean": 0.6549,
+          "over16": 0.006007,
+          "p99": 14.0
+        },
+        "size_large": {
+          "mean": 3.7323,
+          "over16": 0.113397,
+          "p99": 50.0
+        },
+        "size_medium": {
+          "mean": 1.8246,
+          "over16": 0.059097,
+          "p99": 34.0
+        },
+        "size_small": {
+          "mean": 0.5,
+          "over16": 0.018241,
+          "p99": 23.0
+        },
+        "tinted": {
+          "mean": 3.4851,
+          "over16": 0.102616,
+          "p99": 102.0
+        }
+      }
+    }
+  },
+  "reference": "numpy CPU face",
+  "tolerance": {
+    "mean": 0.5,
+    "over16": 0.005,
+    "p99": 2.0
+  },
+  "version": 1
+}

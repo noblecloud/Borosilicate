@@ -108,6 +108,42 @@ jobs:
           QSG_RENDER_LOOP: basic
         run: python -m pytest -q -rs tests/test_qml.py -k gpu
 
+      - name: Parity report (CPU + OpenGL llvmpipe)
+        if: runner.os == 'Linux'
+        env:
+          QT_QPA_PLATFORM: xcb
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          BOROSILICATE_RHI_API: opengl
+        run: |
+          xvfb-run -a -s '-screen 0 1280x1024x24' \
+            python tools/parity_report.py out/parity --check tests/parity_scores.json
+
+      - name: Parity report (CPU + Metal)
+        if: runner.os == 'macOS'
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: python tools/parity_report.py out/parity --check tests/parity_scores.json
+
+      - name: Parity report (CPU + Direct3D 11)
+        if: runner.os == 'Windows'
+        env:
+          QT_QPA_PLATFORM: windows
+          BOROSILICATE_RHI_API: d3d11
+        run: python tools/parity_report.py out/parity --check tests/parity_scores.json
+
+      - name: Upload parity report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report-${{ matrix.os }}
+          path: |
+            out/parity/report.md
+            out/parity/report.json
+            out/parity/heatmaps
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload parity artifacts
         if: failure()
         uses: actions/upload-artifact@v4

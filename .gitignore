@@ -10,3 +10,4 @@ rust/borosilicate_kernel/target/
 rust/borosilicate_kernel/*.so
 rust/borosilicate_kernel/*.pyd
 .pytest_cache/
+out/

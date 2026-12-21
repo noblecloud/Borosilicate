@@ -56,6 +56,55 @@ maturin develop --release     # installs into the active virtualenv
 `maturin build --release` writes a wheel to `target/wheels`. More targets and wheels are in
 [the crate's README](../rust/borosilicate_kernel/README.md).
 
+## How close is each tier
+
+`python tools/parity_report.py out/` renders a fixed set of scenes with every tier that can start on the host
+(numpy, C, Rust CPU faces; OpenGL and RHI GPU tiers), compares each against the numpy CPU face, and writes
+`out/report.md`, `out/report.json` and 4x difference heatmaps under `out/heatmaps/`. Tiers that cannot start are
+listed with the reason instead of a score. Run `--check tests/parity_scores.json` to fail only when a score for the
+current platform regresses past the stored score (plus the tolerance in that file). The scenes are the checker grid,
+a procedural photo, large type, each material (`regular`, `clear`, `field`, `dark`), frost, tinted glass, a merged
+group (GPU tiers only), three edge shapes and three pane sizes.
+
+Latest numbers from a macOS arm64 host with PySide6 6.12.1 and Qt 6.12.1 (Metal RHI, OpenGL 4.1 fallback core
+profile). Mean is the mean absolute RGB channel difference out of 255; p99 is the 99th percentile of the per-pixel
+maximum RGB channel difference; `over16` is the share of pixels whose maximum channel difference is over 16/255.
+
+| tier | mean across scenes | worst scene mean | worst p99 | worst share over 16/255 |
+|---|---|---|---|---|
+| numpy (reference) | 0 | 0 | 0 | 0% |
+| C | 0.0000 | 0.0001 (`tinted`) | 0/255 | 0% |
+| Rust | not measured (Rust extension not installed) | | | |
+| OpenGL | 2.028 | 4.375 (`size_large`) | 104/255 (`tinted`) | 16.32% (`size_large`) |
+| RHI (Metal) | 1.793 | 3.732 (`size_large`) | 102/255 (`tinted`) | 11.34% (`size_large`) |
+
+Per-scene mean difference out of 255 (the same run; `merged` is GPU-only):
+
+| scene | C | OpenGL | RHI (Metal) |
+|---|---|---|---|
+| checker | 0.000 | 2.804 | 2.405 |
+| photo | 0.000 | 0.703 | 0.655 |
+| hero | 0.000 | 0.746 | 0.674 |
+| frost | 0.000 | 1.151 | 1.151 |
+| tinted | 0.000 | 3.927 | 3.485 |
+| merged | — | 2.167 | 2.151 |
+| edge_squircle | 0.000 | 3.692 | 3.189 |
+| edge_chamfer | 0.000 | 3.080 | 2.560 |
+| edge_circle | 0.000 | 3.519 | 3.033 |
+| size_small | 0.000 | 0.619 | 0.500 |
+| size_medium | 0.000 | 2.184 | 1.825 |
+| size_large | 0.000 | 4.375 | 3.732 |
+| material_regular | 0.000 | 0.837 | 0.783 |
+| material_clear | 0.000 | 0.941 | 0.931 |
+| material_field | 0.000 | 0.957 | 0.893 |
+| material_dark | 0.000 | 0.738 | 0.726 |
+
+The CPU C kernel matches the numpy face to rounding (at most 1/255 on one channel in a few scenes). The GPU shaders
+are close but not identical: their bevel height is analytic, their blur uses a fixed 13-tap disc rather than the CPU
+box passes, and their frost is mip-based. Rust and the Linux llvmpipe OpenGL path were not measured on this host;
+the report lists them as unavailable with the reason, and CI stores per-platform scores so a regression on another
+platform is caught once its baseline is recorded.
+
 ## Guidance
 
 - Use the GPU tier when you can. Dragging a pane there changes a uniform and draws once, with no face to rebuild.
