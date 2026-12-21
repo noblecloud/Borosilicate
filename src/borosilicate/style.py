@@ -68,7 +68,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
 from PySide6.QtWidgets import QStyleOptionButton, QStyleOptionToolButton
 
 from . import model
-from ._ink import checkPath, focusHalo, raisedKnob
+from ._ink import checkPath, focusHalo, raisedKnob, roundedPath, specularRim
 from .palette import accent, isDark, role, withAlpha
 from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
 from .widgets import GlassView, _loadImage, arrayToImage, imageToArray
@@ -508,7 +508,7 @@ class GlassStyle(QProxyStyle):
 		if host is not None:
 			if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
 				if getattr(widget, '_rim', False):
-					self._drawRim(widget, painter, rect, radius)
+					self._drawRim(widget, painter, rect, radius, squircle=squircle)
 				return True
 		self._active.add(id(widget))
 		try:
@@ -518,7 +518,7 @@ class GlassStyle(QProxyStyle):
 		finally:
 			self._active.discard(id(widget))
 		if drawn and getattr(widget, '_rim', False):
-			self._drawRim(widget, painter, rect, radius)
+			self._drawRim(widget, painter, rect, radius, squircle=squircle)
 		return drawn
 
 	def _drawWidgetGlass(self, widget: QWidget, painter: QPainter, state=None) -> bool:
@@ -539,13 +539,29 @@ class GlassStyle(QProxyStyle):
 		if callable(press):
 			rect = press(rect)
 		dark = _isDark(widget)
-		radius = min(self._radius(widget, rect, 'panel'), 9.0)
-		painter.save()
-		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-		painter.setPen(Qt.PenStyle.NoPen)
-		painter.setBrush(_withAlpha(_accent(widget), 0.26 if dark else 0.14))
-		painter.drawRoundedRect(rect, radius, radius)
-		painter.restore()
+		radius = min(self._radius(widget, rect, 'panel'), rect.height() / 2.0, 16.0)
+		# A small pane of glass stained with the accent, lit at its rim; a flat wash if nothing behind can be read.
+		colour = _accent(widget)
+		glass = model.decode({'style': 'liquid', 'look': 'thin', 'tint': colour.name(), 'tint-amount': 0.34 if dark else 0.26,
+							  'depth': 0.3, 'saturate': 1.3, 'haze': 0.0, 'middle-dispersion': 0.0})
+		drawn = False
+		if id(widget) not in self._active:
+			self._active.add(id(widget))
+			try:
+				drawn = self._drawFace(widget, painter, rect, glass, radius, True)
+			except Exception:  # noqa: BLE001 - fall back to the wash
+				drawn = False
+			finally:
+				self._active.discard(id(widget))
+		if not drawn:
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(_withAlpha(colour, 0.26 if dark else 0.14))
+			painter.drawRoundedRect(rect, radius, radius)
+			painter.restore()
+			return True
+		specularRim(painter, rect, radius, 0.8 if dark else 0.7, squircle=True)
 		return True
 
 	def _stateGlass(self, glass, state, strength: float = 1.0):
@@ -577,7 +593,7 @@ class GlassStyle(QProxyStyle):
 			pass
 		return bool(widget.hasFocus())
 
-	def _drawFocusRing(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float):
+	def _drawFocusRing(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float, squircle: bool | None = None):
 		"""A 3 px accent halo (about 50% alpha) that follows the control's exact corner shape.
 
 		A widget cannot paint outside its own box, so the halo fills the outermost 3 px of `rect`.
@@ -589,8 +605,7 @@ class GlassStyle(QProxyStyle):
 		width = 3.0
 		half = r.adjusted(width / 2, width / 2, -width / 2, -width / 2)
 		rad = max(0.0, min(radius - width / 2, half.width() / 2.0, half.height() / 2.0))
-		path = QPainterPath()
-		path.addRoundedRect(half, rad, rad)
+		path = roundedPath(half, rad, self._squircle(widget) if squircle is None else squircle)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -598,7 +613,8 @@ class GlassStyle(QProxyStyle):
 		painter.drawPath(path)
 		painter.restore()
 
-	def _drawRim(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float, strength: float = 1.0):
+	def _drawRim(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float, strength: float = 1.0,
+				 squircle: bool | None = None):
 		"""A 1 px glass rim: bright along the top edge, fading toward the sides, a faint shade at the bottom."""
 		r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
 		if r.width() < 2.0 or r.height() < 2.0:
@@ -614,8 +630,7 @@ class GlassStyle(QProxyStyle):
 			color = QColor(color)
 			color.setAlphaF(color.alphaF() * strength)
 			grad.setColorAt(stop, color)
-		path = QPainterPath()
-		path.addRoundedRect(r, rad, rad)
+		path = roundedPath(r, rad, self._squircle(widget) if squircle is None else squircle)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -623,11 +638,10 @@ class GlassStyle(QProxyStyle):
 		painter.drawPath(path)
 		painter.restore()
 
-	def _drawHairline(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float):
+	def _drawHairline(self, widget: QWidget, painter: QPainter, rect: QRectF, radius: float, squircle: bool | None = None):
 		r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)
 		rad = max(0.0, min(radius - 0.5, r.width() / 2.0, r.height() / 2.0))
-		path = QPainterPath()
-		path.addRoundedRect(r, rad, rad)
+		path = roundedPath(r, rad, self._squircle(widget) if squircle is None else squircle)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -639,6 +653,8 @@ class GlassStyle(QProxyStyle):
 		"""A small control in a dark appearance is dark translucent glass: a light wash over the ground, not a dark tint."""
 		if kind not in ('pill', 'field') or not _isDark(widget):
 			return glass
+		if glass.tintAmount > 0.0 and tuple(round(c, 3) for c in glass.tint) != (1.0, 1.0, 1.0):
+			return glass   # a glass the app tinted on purpose keeps its colour
 		amount = 0.09 if kind == 'field' else 0.12
 		return replace(glass, tint=(1.0, 1.0, 1.0), tintAmount=amount, haze=min(glass.haze, 0.10), saturate=min(glass.saturate, 1.2))
 
@@ -695,14 +711,14 @@ class GlassStyle(QProxyStyle):
 				drawn = self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr)
 			if drawn and decorated:
 				if kind == 'field':
-					self._drawHairline(widget, painter, rect, radius)
+					self._drawHairline(widget, painter, rect, radius, isSquircle)
 				else:
-					self._drawRim(widget, painter, rect, radius)
+					self._drawRim(widget, painter, rect, radius, squircle=isSquircle)
 		finally:
 			if not enabled:
 				painter.restore()
 		if drawn and focus and enabled and self._isFocused(widget, None):
-			self._drawFocusRing(widget, painter, rect, radius)
+			self._drawFocusRing(widget, painter, rect, radius, isSquircle)
 
 	# --- primitives ---------------------------------------------------------------------------------------------
 

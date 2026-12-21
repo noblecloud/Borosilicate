@@ -28,15 +28,17 @@ import time
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QKeyEvent, QLinearGradient, QMouseEvent, QPainter, QPainterPath, QPalette,
-						   QPen, QPixmap)
+						   QImage, QPen, QPixmap)
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QFrame,
 							   QGraphicsEffect, QScrollArea,
 							   QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QProgressBar, QPushButton,
 							   QRadioButton, QSizePolicy, QSlider, QStyle, QTabWidget, QToolBar, QToolButton,
 							   QVBoxLayout, QWidget, QWidgetAction)
 
-from . import motion
-from ._ink import dimmed, focusHalo, raisedKnob
+import numpy as np
+
+from . import model, motion
+from ._ink import dimmed, focusHalo, raisedKnob, roundedPath, softShadow, specularRim
 from .palette import accent, isDark, role, withAlpha
 from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
 from .style import GlassStyle
@@ -49,6 +51,85 @@ __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLAS
 		   'GlassStepper', 'GlassSheet', 'GlassSpinner', 'GlassActivityIndicator', 'GlassBadge', 'GlassPill',
 		   'GlassNotification', 'GlassToast', 'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow',
 		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile', 'GlassSettingsGroup')
+
+
+def _beadGlass(dark: bool, lift: float):
+	"""The selection bead: clear, thick-rimmed glass with a light wash; held, it clears and magnifies a little more."""
+	return model.decode({'style': 'liquid', 'look': 'thin', 'tint': '#ffffff',
+						 'tint-amount': (0.07 if dark else 0.16) * (1.0 - 0.6 * lift), 'depth': 0.24, 'bend': 1.0,
+						 'zoom': 1.05 + 0.08 * lift, 'dispersion': 0.45 + 0.6 * lift, 'middle-dispersion': 0.0,
+						 'saturate': 1.45, 'shine': 1.3, 'haze': 0.0})
+
+
+def _premultipliedArray(image: QImage) -> np.ndarray:
+	img = image.convertToFormat(QImage.Format.Format_RGBA8888_Premultiplied)
+	w, h = img.width(), img.height()
+	raw = np.frombuffer(img.constBits(), dtype=np.uint8, count=img.sizeInBytes()).reshape(h, img.bytesPerLine())
+	return raw[:, :w * 4].reshape(h, w, 4).astype(np.float32) / 255.0
+
+
+def glassBead(widget: QWidget, painter: QPainter, rect: QRectF, radius: float, dark: bool, lift: float, ink: QImage,
+			  dpr: float) -> bool:
+	"""Draw `ink` (the widget's own labels, transparent elsewhere) and over it a bead of clear glass at `rect` that
+	bends what is under it: the ground behind the widget, its face, and the ink. False if no ground could be read,
+	so the caller can draw a plain knob instead."""
+	style = widget.style()
+	groundOf = getattr(style, '_ground', None)
+	if groundOf is None:
+		return False
+	try:
+		ground = groundOf(widget, dpr)
+	except Exception:  # noqa: BLE001 - no picture behind: the caller draws a plain knob
+		return False
+	if ground is None or ground.ndim != 3:
+		return False
+	ground = ground[..., :3]
+	spec = getattr(style, '_glassSpec', None)
+	face = spec(widget) if spec is not None else None
+	if face is not None and face.tintAmount > 0.0:
+		# The field's own stain, roughly as its face shows it.
+		amount = min(1.0, face.tintAmount) * 0.6
+		ground = ground * (1.0 - amount) + np.asarray(face.tint, np.float32) * amount
+	layer = _premultipliedArray(ink)
+	if layer.shape[:2] == ground.shape[:2]:
+		ground = ground * (1.0 - layer[..., 3:4]) + layer[..., :3]
+	painter.drawImage(QRectF(0.0, 0.0, ink.width() / dpr, ink.height() / dpr), ink)
+	x, y = int(round(rect.x() * dpr)), int(round(rect.y() * dpr))
+	w, h = max(2, int(round(rect.width() * dpr))), max(2, int(round(rect.height() * dpr)))
+	bead = model.render(np.ascontiguousarray(ground, np.float32), x, y, w, h, radius * dpr, _beadGlass(dark, lift))
+	rgba = np.ascontiguousarray((np.clip(bead, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8))
+	image = QImage(rgba.tobytes(), w, h, QImage.Format.Format_RGBA8888).copy()
+	softShadow(painter, rect, radius, role('shadow', dark), blur=10.0, dy=3.0, strength=0.9 if dark else 0.6)
+	painter.save()
+	painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+	painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+	painter.drawImage(QRectF(x / dpr, y / dpr, w / dpr, h / dpr), image)
+	# The liquid face softens what it shows, so the ink under the bead's flat middle is drawn again, sharp, at the
+	# bead's magnification: the rim still bends the track and the sky, the label stays legible.
+	glass = _beadGlass(dark, lift)
+	inset = glass.depth * min(rect.width(), rect.height()) * 0.55
+	flat = QRectF(rect).adjusted(inset, inset * 0.6, -inset, -inset * 0.6)
+	if flat.width() > 2.0 and flat.height() > 2.0:
+		c = rect.center()
+		painter.save()
+		painter.setClipPath(roundedPath(flat, min(flat.width(), flat.height()) / 2.0))
+		painter.translate(c)
+		painter.scale(glass.zoom, glass.zoom)
+		painter.translate(-c)
+		painter.drawImage(QRectF(0.0, 0.0, ink.width() / dpr, ink.height() / dpr), ink)
+		painter.restore()
+	# Light through the bead gathers along its far (bottom) edge.
+	inner = QRectF(rect).adjusted(1.3, 1.3, -1.3, -1.3)
+	glow = QLinearGradient(inner.topLeft(), inner.bottomLeft())
+	glow.setColorAt(0.0, QColor(255, 255, 255, 0))
+	glow.setColorAt(0.55, QColor(255, 255, 255, 0))
+	glow.setColorAt(1.0, QColor(255, 255, 255, 80 if dark else 110))
+	painter.setBrush(Qt.BrushStyle.NoBrush)
+	painter.setPen(QPen(QBrush(glow), 1.4))
+	painter.drawPath(roundedPath(inner, max(0.0, radius - 1.3)))
+	painter.restore()
+	specularRim(painter, rect, radius, 1.0 if dark else 0.85)
+	return True
 
 #: Neutral material presets: the measured regular, clear, field and dark tokens (see `model.MATERIALS`).
 GLASS_REGULAR = 'regular'
@@ -2553,25 +2634,28 @@ class _SegmentBase(_GlassMixin, QWidget):
 			if i > 0 and i != self._current and i - 1 != self._current:
 				painter.setPen(QPen(role('separator', dark), 1.0))
 				painter.drawLine(QPointF(seg.left(), height * 0.28), QPointF(seg.left(), height * 0.72))
-		raisedKnob(painter, thumbRect, dark, lens=lift, radius=radius, faceAlpha=0.3 if dark else 1.0)
-		# Labels: all in `label`, medium weight; the selected one travels with the selection.
+		# Labels: all in `label`, medium weight; the selected one travels with the selection. They are drawn into a
+		# layer of their own so the selection, a bead of clear glass, can bend them.
 		font = QFont(self.font())
 		font.setWeight(QFont.Weight.Medium)
-		painter.setFont(font)
-		color = role('label', dark)
+		dpr = float(painter.device().devicePixelRatioF() or 1.0)
+		ink = QImage(max(1, int(round(rect.width() * dpr))), max(1, int(round(rect.height() * dpr))),
+					 QImage.Format.Format_ARGB32_Premultiplied)
+		ink.setDevicePixelRatio(dpr)
+		ink.fill(Qt.GlobalColor.transparent)
+		inkPainter = QPainter(ink)
+		inkPainter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+		inkPainter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+		inkPainter.setFont(font)
+		inkPainter.setPen(role('label', dark))
 		for i, label in enumerate(self._segments):
 			seg = QRectF(4.0 + i * slot, 0.0, slot, height)
 			offset = (pos - self._current * slot) if i == self._current else 0.0
-			target = seg.translated(offset, 0.0)
-			if i == self._current and lift > 0.01:
-				# A light dispersion hint at the rim of the lens.
-				fringe = max(0.25, 1.0 * lift)
-				painter.setPen(QColor(110, 180, 255, int(70 * lift)))
-				painter.drawText(target.translated(-fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
-				painter.setPen(QColor(255, 110, 130, int(70 * lift)))
-				painter.drawText(target.translated(fringe, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
-			painter.setPen(color)
-			painter.drawText(target, int(Qt.AlignmentFlag.AlignCenter), label)
+			inkPainter.drawText(seg.translated(offset, 0.0), int(Qt.AlignmentFlag.AlignCenter), label)
+		inkPainter.end()
+		if not glassBead(self, painter, thumbRect, radius, dark, lift, ink, dpr):
+			raisedKnob(painter, thumbRect, dark, lens=lift, radius=radius, faceAlpha=0.3 if dark else 1.0)
+			painter.drawImage(rect.topLeft(), ink)
 		if self._keyboardFocus and self.isEnabled():
 			focusHalo(painter, self, rect.adjusted(1.5, 1.5, -1.5, -1.5), height / 2.0 - 1.5)
 		painter.end()

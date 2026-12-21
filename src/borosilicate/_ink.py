@@ -2,12 +2,67 @@
 raised knob and a check mark. Colours come from `palette` roles; nothing here knows about a particular widget."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QConicalGradient, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 
 from .palette import accent, isDark, role, withAlpha
 
-__all__ = ('softShadow', 'focusHalo', 'raisedKnob', 'checkPath', 'dimmed')
+__all__ = ('softShadow', 'focusHalo', 'raisedKnob', 'checkPath', 'dimmed', 'roundedPath', 'specularRim')
+
+
+def roundedPath(rect: QRectF, radius: float, squircle: bool = False, steps: int = 24) -> QPainterPath:
+	"""The outline the glass face is cut to (`model.roundedRectDistance`), so a rim, hairline or halo drawn on it
+	lies exactly on the face's edge. A squircle corner is the superellipse |x|^4 + |y|^4 = R^4 with R = 1.25 radius
+	(capped at half the short side); a radius of half the short side or more is a plain circle or capsule."""
+	r = QRectF(rect)
+	short = min(r.width(), r.height())
+	radius = max(0.0, min(float(radius), short / 2.0))
+	path = QPainterPath()
+	if not squircle or radius <= 0.0 or radius >= short / 2.0 - 1e-6:
+		path.addRoundedRect(r, radius, radius)
+		return path
+	R = min(radius * 1.25, short / 2.0)
+	corners = ((r.right() - R, r.top() + R, 1, -1, 0.0), (r.right() - R, r.bottom() - R, 1, 1, 0.0),
+			   (r.left() + R, r.bottom() - R, -1, 1, 0.0), (r.left() + R, r.top() + R, -1, -1, 0.0))
+	first = True
+	# clockwise from the top edge: each corner runs from its vertical tangent point to its horizontal one or back
+	order = ((0, False), (1, True), (2, False), (3, True))
+	for (cx, cy, sx, sy, _), (_, flip) in zip(corners, order):
+		for i in range(steps + 1):
+			t = (i / steps) * (math.pi / 2.0)
+			if flip:
+				t = math.pi / 2.0 - t
+			# t = 0 sits on the horizontal edge (top/bottom), t = pi/2 on the vertical edge
+			px = cx + sx * R * math.sin(t) ** 0.5
+			py = cy + sy * R * math.cos(t) ** 0.5
+			if first:
+				path.moveTo(px, py)
+				first = False
+			else:
+				path.lineTo(px, py)
+	path.closeSubpath()
+	return path
+
+
+def specularRim(painter: QPainter, rect: QRectF, radius: float, strength: float = 1.0, light: float = 135.0,
+				squircle: bool = False):
+	"""The rim of a piece of liquid glass: a hairline that catches the light where the edge faces it (`light`, degrees,
+	counter-clockwise from 3 o'clock; 135 is the top left) and again, weaker, on the opposite side where the light
+	leaves the glass; dim between."""
+	r = QRectF(rect).adjusted(0.6, 0.6, -0.6, -0.6)
+	gradient = QConicalGradient(r.center(), light)
+	a = lambda v: QColor(255, 255, 255, int(max(0.0, min(1.0, v * strength)) * 255))
+	for stop, value in ((0.0, 0.95), (0.08, 0.7), (0.2, 0.16), (0.32, 0.1), (0.5, 0.55), (0.58, 0.35), (0.7, 0.1),
+						(0.86, 0.16), (0.94, 0.7), (1.0, 0.95)):
+		gradient.setColorAt(stop, a(value))
+	painter.save()
+	painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+	painter.setBrush(Qt.BrushStyle.NoBrush)
+	painter.setPen(QPen(QBrush(gradient), 1.2))
+	painter.drawPath(roundedPath(r, max(0.0, radius - 0.6), squircle))
+	painter.restore()
 
 
 def dimmed(painter: QPainter, enabled: bool, level: float = 0.4):
