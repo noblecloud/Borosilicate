@@ -34,10 +34,10 @@
 <h2>Quick start</h2>
 <pre><code class="language-python">from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 app = QApplication([])
-view = GlassView(merge=True)          # optional: backdrop='photo.png'
+view = pyrex.GlassView(merge=True)          # optional: backdrop='photo.png'
 view.resize(900, 600)
 style = {'style': 'liquid', 'look': 'thin'}
 view.addPane(QRectF(40, 40, 260, 200), style, radius=40)
@@ -120,13 +120,12 @@ view.setOverlay(paint)</code></pre></div>
 <section id="own-painter" class="wrap">
 <h2>Paint it yourself</h2>
 <p>You do not have to use <code>GlassView</code>. The model is Qt-free, so a pane's face is an array you can paint on any surface.</p>
-<pre><code class="language-python">from borosilicate import decode, render
-from borosilicate.widgets import imageToArray, arrayToImage
+<pre><code class="language-python">import borosilicate as pyrex
 
-glass = decode({'style': 'liquid', 'look': 'thin'})
-ground = imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
-face = render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
-painter.drawImage(x, y, arrayToImage(face))</code></pre>
+glass = pyrex.decode({'style': 'liquid', 'look': 'thin'})
+ground = pyrex.widgets.imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
+face = pyrex.render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
+painter.drawImage(x, y, pyrex.widgets.arrayToImage(face))</code></pre>
 </section>
 
 <section id="docs" class="wrap">

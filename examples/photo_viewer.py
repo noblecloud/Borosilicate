@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainterPath, QPen
 
 W, H = 1200, 760
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 CAPTION = QRectF(60, 60, 470, 130)
 STRIP = QRectF(250, 624, 700, 112)
@@ -73,7 +73,7 @@ def paint(p):
 	c.text(p, W / 2, 596, '1 of 5', 14, QFont.Weight.DemiBold, align='c', w=200, alpha=.9)
 
 
-view = GlassView(use_gpu=False)
+view = pyrex.GlassView(use_gpu=False)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 bar = {'style': 'liquid', 'look': 'thin', 'tint': '#0a1226', 'tint-amount': 0.30, 'blur': 0.02}

@@ -17,7 +17,7 @@ shot = '--shot' in sys.argv
 app = c.app(shot)
 
 from PySide6.QtWidgets import QWidget
-from borosilicate import GlassEffect
+import borosilicate as pyrex
 
 
 def backdrop():
@@ -73,17 +73,17 @@ win.resize(W, H)
 
 card = Card('Refracted', ['GlassEffect(backdrop="behind")', 'grabs the parent window behind the card', 'and bends it on the CPU tier.'], win)
 card.setGeometry(70, 80, 430, 210)
-GlassEffect({'style': 'liquid', 'look': 'thin', 'tint': '#0b1030', 'tint-amount': .25, 'blur': .01},
+pyrex.GlassEffect({'style': 'liquid', 'look': 'thin', 'tint': '#0b1030', 'tint-amount': .25, 'blur': .01},
             radius=28, backdrop='behind', content=True, target=card)
 
 pane = Card('Frosted', ['GlassEffect(backdrop=image)', 'uses a fixed picture as the ground,', 'stretched to the widget.'], win)
 pane.setGeometry(540, 330, 350, 190)
-GlassEffect({'style': 'frost', 'tint': '#101840', 'tint-amount': .35, 'blur': .12},
+pyrex.GlassEffect({'style': 'frost', 'tint': '#101840', 'tint-amount': .35, 'blur': .12},
             radius=24, backdrop=win.backdrop, content=True, target=pane)
 
 swatch = Swatch(win)
 swatch.setGeometry(560, 60, 310, 190)
-GlassEffect({'style': 'liquid', 'look': 'thin'}, radius=28, target=swatch)
+pyrex.GlassEffect({'style': 'liquid', 'look': 'thin'}, radius=28, target=swatch)
 
 if shot:
 	win.show()

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPen
 
 W, H = 1200, 760
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 MAIN = QRectF(60, 60, 520, 640)
 HOURS = QRectF(620, 60, 520, 190)
@@ -70,7 +70,7 @@ def paint(p):
 		c.text(p, WEEK.right() - 32, ry, f'{hi}°', 17, QFont.Weight.DemiBold, align='r')
 
 
-view = GlassView(use_gpu=False)
+view = pyrex.GlassView(use_gpu=False)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 dusk = {'style': 'liquid', 'look': 'thin', 'tint': '#0e1a40', 'tint-amount': 0.30, 'blur': 0.02}

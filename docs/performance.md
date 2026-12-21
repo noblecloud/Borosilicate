@@ -24,8 +24,8 @@ same source gives the same pixels on every machine. The compiled library is cach
 To see which kernel is in use:
 
 ```python
-from borosilicate import native   # same as borosilicate.native
-print(native.backend())           # 'rust', 'c' or 'numpy'
+import borosilicate as pyrex
+print(pyrex.native.backend())           # 'rust', 'c' or 'numpy'
 ```
 
 ## Environment variables

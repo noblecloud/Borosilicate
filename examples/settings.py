@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPen
 
 W, H = 1200, 760
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 SIDE = QRectF(70, 70, 280, 620)
 SHEET = QRectF(380, 70, 750, 620)
@@ -75,7 +75,7 @@ def paint(p):
 		toggle(p, SHEET.right() - 44 - 52, y, on)
 
 
-view = GlassView(use_gpu=False)
+view = pyrex.GlassView(use_gpu=False)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 view.addPane(SIDE, {'style': 'frost', 'tint': '#ffffff', 'tint-amount': 0.25, 'blur': 0.12}, radius=36)

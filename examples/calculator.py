@@ -14,8 +14,7 @@ from PySide6.QtWidgets import QLabel
 
 W, H = 420, 640
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassSurface
-from borosilicate.controls import GlassPushButton
+import borosilicate as pyrex
 
 
 def backdrop():
@@ -49,7 +48,7 @@ def label(parent, text, x, y, w, h, size=14, weight=QFont.Weight.Medium, align=Q
 	return item
 
 
-class CalculatorSurface(GlassSurface):
+class CalculatorSurface(pyrex.GlassSurface):
 	def keyPressEvent(self, event):
 		key = event.key()
 		text = event.text()
@@ -207,7 +206,7 @@ BTN_W = (W - LEFT * 2 - GAP * 3) // 4
 BTN_H = 66
 for row, keys in enumerate(KEYS):
 	for col, key in enumerate(keys):
-		button = GlassPushButton(key, view, radius=18, destructive=(key == 'AC'))
+		button = pyrex.GlassPushButton(key, view, radius=18, destructive=(key == 'AC'))
 		if key in ('÷', '×', '−', '+'):
 			button.setTint('#6db8ff')
 		if key == '=':

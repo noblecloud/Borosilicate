@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'src') not in sys.path:
 	sys.path.insert(0, str(ROOT / 'src'))
 
-from borosilicate.playground import main  # noqa: E402
+import borosilicate as pyrex
+import borosilicate.playground  # noqa: E402,F401 - not imported by the package itself
 
 if __name__ == '__main__':
-	main()
+	pyrex.playground.main()

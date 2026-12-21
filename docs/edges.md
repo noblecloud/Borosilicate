@@ -102,11 +102,11 @@ bevel spreads a small bend over a wide band. Nothing is fitted; the refraction f
 The functions are public:
 
 ```python
-from borosilicate import edgeTable, edgeHeight, decodeEdge
+import borosilicate as pyrex
 
-table = edgeTable('circle')              # 257 floats, read only, cached per edge
-h = edgeHeight('squircle', [0, 0.5, 1])  # the height at x
-decodeEdge({'shape': 'chamfer', 'width': 0.5, 'angle': 30})   # ('chamfer', 0.5, 30.0)
+table = pyrex.edgeTable('circle')              # 257 floats, read only, cached per edge
+h = pyrex.edgeHeight('squircle', [0, 0.5, 1])  # the height at x
+pyrex.decodeEdge({'shape': 'chamfer', 'width': 0.5, 'angle': 30})   # ('chamfer', 0.5, 30.0)
 ```
 
 The CPU kernels read the table from their parameters. The GPU tier uploads it as a uniform array. Both draw the same

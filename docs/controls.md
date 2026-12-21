@@ -8,12 +8,12 @@ with the CPU tier kept as fallback.
 
 ```python
 from PySide6.QtWidgets import QApplication
-from borosilicate.controls import GlassPushButton, GlassSearchField, GlassSwitch
+import borosilicate as pyrex
 
 app = QApplication([])
-button = GlassPushButton('Open')
-search = GlassSearchField(placeholder='Search')
-toggle = GlassSwitch(checked=True)
+button = pyrex.GlassPushButton('Open')
+search = pyrex.GlassSearchField(placeholder='Search')
+toggle = pyrex.GlassSwitch(checked=True)
 ```
 
 Every wrapper installs `GlassStyle` on itself when the application style is not already a `GlassStyle`. Install
@@ -113,12 +113,11 @@ accepted, including GPU panes; fields use `field`, while buttons, switches, slid
 tier. Parent controls to it as usual:
 
 ```python
-from borosilicate import GlassSurface
-from borosilicate.controls import GlassPushButton, GlassSearchField
+import borosilicate as pyrex
 
-surface = GlassSurface()
-button = GlassPushButton('Open', surface)
-search = GlassSearchField(surface)
+surface = pyrex.GlassSurface()
+button = pyrex.GlassPushButton('Open', surface)
+search = pyrex.GlassSearchField(surface)
 ```
 
 When a GPU tier is active, `GlassStyle` detects the surface above a control and registers the control's glass face as

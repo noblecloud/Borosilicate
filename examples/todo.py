@@ -13,9 +13,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QLabel, QListWidge
 
 W, H = 480, 620
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassSurface
-from borosilicate.controls import (GlassBadge, GlassCheckBox, GlassLineEdit, GlassListWidget, GlassPushButton,
-								   GlassSegmentedControl)
+import borosilicate as pyrex
 
 
 def backdrop():
@@ -58,7 +56,7 @@ class TaskRow(QWidget):
 		layout = QHBoxLayout(self)
 		layout.setContentsMargins(10, 4, 10, 4)
 		layout.setSpacing(10)
-		self.checkbox = GlassCheckBox('', self)
+		self.checkbox = pyrex.GlassCheckBox('', self)
 		self.checkbox.setFixedSize(26, 26)
 		self.checkbox.setChecked(done)
 		self.checkbox.toggled.connect(on_toggle)
@@ -85,7 +83,7 @@ class TaskRow(QWidget):
 		super().mouseReleaseEvent(event)
 
 
-class TodoSurface(GlassSurface):
+class TodoSurface(pyrex.GlassSurface):
 	pass
 
 
@@ -103,14 +101,14 @@ view.setPalette(palette)
 
 label(view, 'Tasks', 40, 34, 240, 44, 32, QFont.Weight.Bold)
 label(view, 'Small things, kept in one place', 42, 76, 300, 22, 14, alpha=.68)
-badge = GlassBadge('5 open', view)
+badge = pyrex.GlassBadge('5 open', view)
 badge.move(W - 40 - badge.width(), 40)
 
-entry = GlassLineEdit(view)
+entry = pyrex.GlassLineEdit(view)
 entry.setPlaceholderText('Add a task')
 entry.setTextMargins(14, 0, 14, 0)
 entry.setGeometry(40, 114, 294, 40)
-add_button = GlassPushButton('Add', view, variant='filled', tint='#2f7cf6')
+add_button = pyrex.GlassPushButton('Add', view, variant='filled', tint='#2f7cf6')
 add_button.setGeometry(344, 114, 96, 40)
 font = QFont(add_button.font())
 font.setPixelSize(14)
@@ -121,15 +119,15 @@ add_palette.setColor(QPalette.ColorRole.ButtonText, QColor('#ffffff'))
 add_palette.setColor(QPalette.ColorRole.Text, QColor('#ffffff'))
 add_button.setPalette(add_palette)
 
-filters = GlassSegmentedControl(['All', 'Open', 'Done'], 0, view, radius=18)
+filters = pyrex.GlassSegmentedControl(['All', 'Open', 'Done'], 0, view, radius=18)
 filters.setGeometry(40, 170, 238, 36)
-clear_button = GlassPushButton('Clear done', view, destructive=True, radius=18)
+clear_button = pyrex.GlassPushButton('Clear done', view, destructive=True, radius=18)
 clear_button.setGeometry(290, 170, 150, 36)
 font = QFont(clear_button.font())
 font.setPixelSize(13)
 clear_button.setFont(font)
 
-listing = GlassListWidget(view, radius=16)
+listing = pyrex.GlassListWidget(view, radius=16)
 listing.setGeometry(40, 224, 400, 320)
 listing.setSpacing(4)
 listing.setUniformItemSizes(True)

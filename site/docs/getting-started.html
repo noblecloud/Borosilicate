@@ -39,12 +39,13 @@
 <li>scipy is used if present for one blur; a numpy fallback is used without it.</li>
 </ul>
 <h2 id="a-first-window">A first window</h2>
+<p>By convention the package is imported as <code>pyrex</code>, as numpy is imported as <code>np</code>.</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtCore</span><span class="w"> </span><span class="kn">import</span> <span class="n">QRectF</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassView</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
 
 <span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
-<span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">()</span>
+<span class="n">view</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassView</span><span class="p">()</span>
 <span class="n">view</span><span class="o">.</span><span class="n">resize</span><span class="p">(</span><span class="mi">900</span><span class="p">,</span> <span class="mi">600</span><span class="p">)</span>
 <span class="n">view</span><span class="o">.</span><span class="n">addPane</span><span class="p">(</span><span class="n">QRectF</span><span class="p">(</span><span class="mi">60</span><span class="p">,</span> <span class="mi">60</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">220</span><span class="p">),</span> <span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">},</span> <span class="n">radius</span><span class="o">=</span><span class="mi">40</span><span class="p">)</span>
 <span class="n">view</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
@@ -128,8 +129,8 @@ OpenGL fallback until their RHI backends pass CI (set <code>BOROSILICATE_RHI_API
 </table>
 <p>On macOS the OpenGL fallback widget needs a 4.1 core context; ask for one before the <code>QApplication</code> exists, or you
 may get a legacy context. If your own app creates other <code>QOpenGLWidget</code>s, call this first:</p>
-<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.gpu</span><span class="w"> </span><span class="kn">import</span> <span class="n">useCoreProfile</span>
-<span class="n">useCoreProfile</span><span class="p">()</span>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate.gpu</span>
+<span class="n">pyrex</span><span class="o">.</span><span class="n">gpu</span><span class="o">.</span><span class="n">useCoreProfile</span><span class="p">()</span>
 <span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
 </code></pre>
 <p>If you force the RHI tier on OpenGL (<code>gpu_tier='opengl'</code> is the OpenGL widget tier; <code>BOROSILICATE_RHI_API=opengl</code>

@@ -17,13 +17,15 @@ Optional parts:
 
 ## A first window
 
+By convention the package is imported as `pyrex`, as numpy is imported as `np`.
+
 ```python
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 app = QApplication([])
-view = GlassView()
+view = pyrex.GlassView()
 view.resize(900, 600)
 view.addPane(QRectF(60, 60, 300, 220), {'style': 'liquid', 'look': 'thin'}, radius=40)
 view.show()
@@ -101,8 +103,8 @@ On macOS the OpenGL fallback widget needs a 4.1 core context; ask for one before
 may get a legacy context. If your own app creates other `QOpenGLWidget`s, call this first:
 
 ```python
-from borosilicate.gpu import useCoreProfile
-useCoreProfile()
+import borosilicate.gpu
+pyrex.gpu.useCoreProfile()
 app = QApplication([])
 ```
 

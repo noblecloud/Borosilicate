@@ -29,11 +29,11 @@
 <h1 id="glass-styles">Glass styles</h1>
 <p>A glass style says how one pane looks: its tint, blur, bevel and light. You give it to <code>GlassView.addPane</code>, <code>GlassPane</code>
 or <code>borosilicate.decode</code> as a <strong>spec</strong>: a string, a dict, or a ready-made <code>Glass</code>.</p>
-<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">decode</span>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
 
-<span class="n">decode</span><span class="p">(</span><span class="s1">'liquid'</span><span class="p">)</span>                                    <span class="c1"># a string: just the style</span>
-<span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>         <span class="c1"># a dict</span>
-<span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#2a8cb0'</span><span class="p">,</span> <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">,</span> <span class="s1">'depth'</span><span class="p">:</span> <span class="mf">0.2</span><span class="p">})</span>
+<span class="n">pyrex</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s1">'liquid'</span><span class="p">)</span>                                    <span class="c1"># a string: just the style</span>
+<span class="n">pyrex</span><span class="o">.</span><span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>         <span class="c1"># a dict</span>
+<span class="n">pyrex</span><span class="o">.</span><span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#2a8cb0'</span><span class="p">,</span> <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.3</span><span class="p">,</span> <span class="s1">'depth'</span><span class="p">:</span> <span class="mf">0.2</span><span class="p">})</span>
 </code></pre>
 <p><code>decode</code> returns a frozen <code>Glass</code> dataclass, or <code>None</code> for <code>None</code>, <code>False</code>, <code>0</code>, <code>''</code>, <code>'off'</code>, <code>'none'</code> or <code>'false'</code>
 (<code>addPane</code> raises <code>ValueError</code> for those). <code>True</code> gives the default <code>Glass()</code> (a frost pane). Anything that is not a
@@ -42,7 +42,7 @@ known keys; an unknown <code>look</code> value warns and lists the known looks (
 <p>Spec keys use dashes (<code>tint-amount</code>). <code>Glass</code> fields use camelCase (<code>tintAmount</code>). To change one field of a decoded
 style, use <code>dataclasses.replace</code>:</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">replace</span>
-<span class="n">thin</span> <span class="o">=</span> <span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
+<span class="n">thin</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
 <span class="n">wide</span> <span class="o">=</span> <span class="n">replace</span><span class="p">(</span><span class="n">thin</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mf">0.25</span><span class="p">)</span>
 </code></pre>
 <p>All sizes are shares of the pane's <strong>short side</strong>, so a style looks the same on any pane size and on any screen.</p>

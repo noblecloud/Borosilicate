@@ -11,10 +11,10 @@ additionally hosts faces on the GPU layer when its widget sits inside a GPU `Gla
 
 ```python
 from PySide6.QtWidgets import QWidget
-from borosilicate import GlassEffect
+import borosilicate as pyrex
 
 card = MyCard(parent)               # any QWidget, or a QGraphicsItem in a scene
-effect = GlassEffect('liquid', radius=24, backdrop='behind', content=True)
+effect = pyrex.GlassEffect('liquid', radius=24, backdrop='behind', content=True)
 effect.attach(card)                 # same as GlassEffect(..., target=card)
 ```
 
@@ -146,9 +146,9 @@ Notes:
 spec. Widgets draw their content and children on top as usual.
 
 ```python
-from borosilicate import GlassStyle
+import borosilicate as pyrex
 
-app.setStyle(GlassStyle(radius=18))
+app.setStyle(pyrex.GlassStyle(radius=18))
 panel.setProperty('glass', 'liquid')          # a child widget of a painted parent
 ```
 

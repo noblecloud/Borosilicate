@@ -27,7 +27,7 @@
 <a href="acknowledgments.html">Acknowledgments</a></aside>
 <main class="prose">
 <h1 id="widgets-glassview-and-glasspane">Widgets: GlassView and GlassPane</h1>
-<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassView</span><span class="p">,</span> <span class="n">GlassPane</span>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>   <span class="c1"># pyrex.GlassView, pyrex.GlassPane</span>
 </code></pre>
 <h2 id="glassview">GlassView</h2>
 <p><code>GlassView(QWidget)</code> draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
@@ -178,17 +178,19 @@ mouse move, not once at the end.</p>
 <li>When a GPU tier is active, a transparent child widget fills the view and draws everything: a <code>QRhiWidget</code> on the
   <code>'rhi'</code> tier or a <code>QOpenGLWidget</code> on the <code>'opengl'</code> tier. It is transparent to the mouse, so the view receives the
   events.</li>
+<li>A GPU view also hosts <code>GlassStyle</code> child controls: their glass faces are registered as panes on the GPU layer,
+  mapped to the widget and synced on move, resize, show/hide, stacking and destruction. <code>GlassSurface</code> is a
+  <code>GlassView</code> subclass with <code>interactive=False</code> by default for this; see <a href="controls.html">Glass controls</a>.</li>
 </ul>
 <h3 id="using-the-cpu-model-on-your-own-painter">Using the CPU model on your own painter</h3>
 <p>You do not have to use <code>GlassView</code>. The model is Qt-free, so you can build a pane's face as an array and paint it
 yourself:</p>
-<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">decode</span><span class="p">,</span> <span class="n">render</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.widgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">imageToArray</span><span class="p">,</span> <span class="n">arrayToImage</span>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
 
-<span class="n">glass</span> <span class="o">=</span> <span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
-<span class="n">ground</span> <span class="o">=</span> <span class="n">imageToArray</span><span class="p">(</span><span class="n">backdrop_qimage</span><span class="p">)</span>            <span class="c1"># H x W x 3 float32, 0..1</span>
-<span class="n">face</span> <span class="o">=</span> <span class="n">render</span><span class="p">(</span><span class="n">ground</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">h</span><span class="p">,</span> <span class="n">radius</span><span class="p">,</span> <span class="n">glass</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>   <span class="c1"># H x W x 4 float32, straight RGBA</span>
-<span class="n">painter</span><span class="o">.</span><span class="n">drawImage</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">arrayToImage</span><span class="p">(</span><span class="n">face</span><span class="p">))</span>
+<span class="n">glass</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">decode</span><span class="p">({</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">})</span>
+<span class="n">ground</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">widgets</span><span class="o">.</span><span class="n">imageToArray</span><span class="p">(</span><span class="n">backdrop_qimage</span><span class="p">)</span>            <span class="c1"># H x W x 3 float32, 0..1</span>
+<span class="n">face</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">render</span><span class="p">(</span><span class="n">ground</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">w</span><span class="p">,</span> <span class="n">h</span><span class="p">,</span> <span class="n">radius</span><span class="p">,</span> <span class="n">glass</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>   <span class="c1"># H x W x 4 float32, straight RGBA</span>
+<span class="n">painter</span><span class="o">.</span><span class="n">drawImage</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">,</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">widgets</span><span class="o">.</span><span class="n">arrayToImage</span><span class="p">(</span><span class="n">face</span><span class="p">))</span>
 </code></pre>
 <p><code>render(ground, x, y, w, h, radius, glass, squircle=False)</code> takes pixel units. The face is <code>h</code> by <code>w</code> and sits at
 <code>(x, y)</code> on <code>ground</code>. The rim is mirrored where the pane is near the edge of the ground. The result is straight (not
@@ -243,6 +245,10 @@ you, and you rarely need to build one yourself.</p>
 <tr>
 <td><code>name</code></td>
 <td>A string you can use to tell panes apart.</td>
+</tr>
+<tr>
+<td><code>visible</code></td>
+<td>Default <code>True</code>; set <code>False</code> to skip drawing the pane while keeping its place in the stack.</td>
 </tr>
 </tbody>
 </table>

@@ -73,8 +73,8 @@ while the compiler runs. On macOS the build is skipped unless the command line t
 same source gives the same pixels on every machine. The compiled library is cached under
 <code>~/.cache/borosilicate/native</code> (<code>$XDG_CACHE_HOME</code>) or <code>~/Library/Caches/borosilicate/native</code> on macOS.</p>
 <p>To see which kernel is in use:</p>
-<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">native</span>   <span class="c1"># same as borosilicate.native</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">native</span><span class="o">.</span><span class="n">backend</span><span class="p">())</span>           <span class="c1"># 'rust', 'c' or 'numpy'</span>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">pyrex</span><span class="o">.</span><span class="n">native</span><span class="o">.</span><span class="n">backend</span><span class="p">())</span>           <span class="c1"># 'rust', 'c' or 'numpy'</span>
 </code></pre>
 <h2 id="environment-variables">Environment variables</h2>
 <table>

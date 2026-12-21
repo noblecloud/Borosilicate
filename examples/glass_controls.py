@@ -30,15 +30,12 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 W, H = 1440, 900
 DARK = '--dark' in sys.argv
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassSurface
-from borosilicate.controls import (GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassCheckBox, GlassColorSwatch, GlassComboBox,
-								   GlassNotification, GlassProgressBar, GlassPushButton, GlassRadioButton,
-								   GlassSearchField, GlassSegmentedControl, GlassSettingsGroup, GlassSettingsRow,
-								   GlassSidebar, GlassSlider, GlassStepper, GlassSwitch, GlassToolButton)
-from borosilicate.palette import role
+import borosilicate as pyrex
 
-MATERIAL = GLASS_DARK if DARK else GLASS_REGULAR
-FIELD = GLASS_DARK if DARK else GLASS_FIELD
+role = pyrex.palette.role
+
+MATERIAL = pyrex.GLASS_DARK if DARK else pyrex.GLASS_REGULAR
+FIELD = pyrex.GLASS_DARK if DARK else pyrex.GLASS_FIELD
 
 # geometry, logical px
 WIN = QRectF(200, 96, 1040, 760)     # the window
@@ -409,17 +406,17 @@ def row(group, title, detail='', control=None, height=None):
 
 # --- the window ---------------------------------------------------------------------------------------------------
 
-view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
+view = pyrex.GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
 view.setFixedSize(W, H)   # the backdrop is drawn for this size; the system must not shrink the window
 view.setPalette(app.palette())
 
 # sidebar: search, account, sections
-sidebar = GlassSidebar(view, glass=MATERIAL, radius=SIDE_RADIUS)
+sidebar = pyrex.GlassSidebar(view, glass=MATERIAL, radius=SIDE_RADIUS)
 sidebar.setGeometry(SIDE.toRect())
 sl = sidebar.layout()
 sl.setContentsMargins(10, 12, 10, 12)
 sl.setSpacing(2)
-find = GlassSearchField(sidebar, glass=FIELD)
+find = pyrex.GlassSearchField(sidebar, glass=FIELD)
 find.setPlaceholderText('Search')
 find.setFixedHeight(CONTROL_H)
 sl.addWidget(find)
@@ -458,7 +455,7 @@ bl.setContentsMargins(0, 8, 0, 8)
 bl.setSpacing(8)
 navs = []
 for name in ('back', 'forward'):
-	b = GlassToolButton(bar, glass=MATERIAL)
+	b = pyrex.GlassToolButton(bar, glass=MATERIAL)
 	b.setIcon(glyphIcon(name))
 	b.setIconSize(QSize(16, 16))
 	b.setFixedSize(32, 32)
@@ -481,7 +478,7 @@ pv.setSpacing(28)
 
 
 def group(title=''):
-	g = GlassSettingsGroup(page, title, glass=MATERIAL)
+	g = pyrex.GlassSettingsGroup(page, title, glass=MATERIAL)
 	g.layout().setSpacing(6)
 	g.layout().takeAt(g.layout().count() - 1)   # no trailing stretch: the column sets the rhythm
 	header = g.headerLabel
@@ -497,7 +494,7 @@ def group(title=''):
 
 # account card
 account = group()
-manage = GlassPushButton('Manage Account…', glass=MATERIAL, variant='filled')
+manage = pyrex.GlassPushButton('Manage Account…', glass=MATERIAL, variant='filled')
 manage.setFixedHeight(CONTROL_H)
 card = row(account, 'Alex Morgan', 'alex@example.com', manage, height=72)
 card.layout().insertWidget(0, Avatar('AM', 44, card), 0, Qt.AlignmentFlag.AlignVCenter)
@@ -511,17 +508,17 @@ card.layout().itemAt(1).layout().addStretch(1)
 
 # appearance
 appearance = group('Appearance')
-theme = GlassSegmentedControl(['Light', 'Dark', 'Auto'], 1 if DARK else 0, glass=MATERIAL)
+theme = pyrex.GlassSegmentedControl(['Light', 'Dark', 'Auto'], 1 if DARK else 0, glass=MATERIAL)
 theme.setFixedSize(192, CONTROL_H)
 row(appearance, 'Theme', 'Windows and controls follow this', theme)
 swatches = []
 for i, name in enumerate(('accent', 'purple', 'pink', 'orange', 'yellow', 'green')):
-	sw = GlassColorSwatch(role(name, DARK), size=20, selected=(i == 0), glass='off')
+	sw = pyrex.GlassColorSwatch(role(name, DARK), size=20, selected=(i == 0), glass='off')
 	sw.setAccessibleName(f'{name.capitalize()} accent')
 	swatches.append(sw)
 	sw.clicked.connect(lambda _=False, k=i: [s.setChecked(j == k) for j, s in enumerate(swatches)])
 row(appearance, 'Accent colour', '', holder(*swatches, spacing=10))
-size = GlassComboBox(glass=FIELD)
+size = pyrex.GlassComboBox(glass=FIELD)
 size.addItems(['Small', 'Medium', 'Large'])
 size.setCurrentIndex(1)
 size.setFixedSize(120, CONTROL_H)
@@ -529,35 +526,35 @@ row(appearance, 'Sidebar icon size', '', size)
 
 # sync
 sync = group('Sync')
-storage = GlassProgressBar(glass=MATERIAL)
+storage = pyrex.GlassProgressBar(glass=MATERIAL)
 storage.setValue(68)
 storage.setTextVisible(False)
 storage.setFixedWidth(160)
 row(sync, 'Storage', '68 GB of 100 GB used', storage)
-row(sync, 'Sync automatically', 'Keep your devices up to date in the background', GlassSwitch(checked=True, glass=MATERIAL))
-attach = GlassCheckBox('Include attachments', glass=MATERIAL)
+row(sync, 'Sync automatically', 'Keep your devices up to date in the background', pyrex.GlassSwitch(checked=True, glass=MATERIAL))
+attach = pyrex.GlassCheckBox('Include attachments', glass=MATERIAL)
 attach.setChecked(True)
 attachRow = row(sync, '', '', None)
 attachRow.titleLabel.hide()
 attachRow.layout().insertWidget(0, attach, 1, Qt.AlignmentFlag.AlignVCenter)
-newest, ask = GlassRadioButton('Keep newest', glass=MATERIAL), GlassRadioButton('Ask each time', glass=MATERIAL)
+newest, ask = pyrex.GlassRadioButton('Keep newest', glass=MATERIAL), pyrex.GlassRadioButton('Ask each time', glass=MATERIAL)
 newest.setChecked(True)
 row(sync, 'When versions conflict', '', holder(newest, ask, spacing=20))
 
 # sound
 sound = group('Sound')
-volume = GlassSlider(Qt.Orientation.Horizontal, glass=MATERIAL)
+volume = pyrex.GlassSlider(Qt.Orientation.Horizontal, glass=MATERIAL)
 volume.setValue(62)
 volume.setFixedWidth(180)
 volume.setAccessibleName('Volume')
 row(sound, 'Volume', '', holder(Glyph('speaker-low', 16), volume, Glyph('speaker-high', 16), spacing=8))
-fade = GlassStepper(3, 0, 12, 1, glass=MATERIAL)
+fade = pyrex.GlassStepper(3, 0, 12, 1, glass=MATERIAL)
 fade.setFixedSize(92, CONTROL_H)
 row(sound, 'Crossfade', '', holder(fade, text(None, 'seconds', 13, QFont.Weight.Normal, 'secondaryLabel'), spacing=8))
 pv.addStretch(1)
 
 # notification, in the screen corner
-note = GlassNotification('Backup complete', 'Your 2,431 photos are safe.', view, glass=MATERIAL, radius=18)
+note = pyrex.GlassNotification('Backup complete', 'Your 2,431 photos are safe.', view, glass=MATERIAL, radius=18)
 note.setGeometry(NOTE.toRect())
 
 view.setBackdrop(withWindow(wallpaper(), [(SIDE, SIDE_RADIUS, 10, 2, .07, .30), (NOTE, 18, 18, 6, .14, .45)]))

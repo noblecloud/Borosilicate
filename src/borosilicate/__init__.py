@@ -26,7 +26,8 @@ from .controls import (DEFAULT_GLASS, GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLAS
                        GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog, GlassGroupBox, GlassLineEdit,
                        GlassListRow, GlassListWidget, GlassMediaControls, GlassMenu, GlassModal, GlassNotification,
                        GlassPill, GlassPopover, GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
-                       GlassSegmentedControl, GlassSettingsRow, GlassSheet, GlassSidebar, GlassSlider, GlassSparkline,
+                       GlassSegmentedControl, GlassSettingsGroup, GlassSettingsRow, GlassSheet, GlassSidebar,
+                       GlassSlider, GlassSparkline,
                        GlassSpinner, GlassStatTile, GlassStepper, GlassSwitch, GlassTabBar, GlassTabWidget, GlassToast,
                        GlassToggle, GlassToolBar, GlassToolButton, GlassTooltip, GlassWeatherTile)
 
@@ -42,7 +43,8 @@ __all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', '
            'GlassContextMenu', 'GlassDialog', 'GlassEffect', 'GlassGroupBox', 'GlassLineEdit', 'GlassListRow',
            'GlassListWidget', 'GlassMediaControls', 'GlassMenu', 'GlassModal', 'GlassNotification', 'GlassPane',
            'GlassPill', 'GlassPopover', 'GlassProgressBar', 'GlassPushButton', 'GlassRadioButton',
-           'GlassSearchField', 'GlassSegmentedControl', 'GlassSettingsRow', 'GlassSheet', 'GlassSidebar', 'GlassSlider',
+           'GlassSearchField', 'GlassSegmentedControl', 'GlassSettingsGroup', 'GlassSettingsRow', 'GlassSheet',
+           'GlassSidebar', 'GlassSlider',
            'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStepper', 'GlassStyle', 'GlassSurface', 'GlassSwitch',
            'GlassTabBar', 'GlassTabWidget', 'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip',
            'GlassView', 'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',

@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QFont, QPainterPath
 
 W, H = 1200, 760
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 CARD = QRectF(170, 150, 860, 460)
 ART = QRectF(CARD.x() + 40, CARD.y() + 40, 380, 380)
@@ -76,7 +76,7 @@ def paint(p):
 	c.text(p, 600, 678, 'Up next   Neon Tide  ·  Paper Satellites  ·  Slow Dissolve', 15, alpha=.8, align='c')
 
 
-view = GlassView(use_gpu=False)
+view = pyrex.GlassView(use_gpu=False)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 style = {'style': 'liquid', 'look': 'thin', 'tint': '#1a0b3a', 'tint-amount': 0.22, 'blur': 0.02}

@@ -57,13 +57,15 @@ See [docs/performance.md](https://borosilicate.xyz/docs/performance.html).
 
 ## Quick start
 
+By convention the package is imported as `pyrex`.
+
 ```python
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import QApplication
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 app = QApplication([])
-view = GlassView(merge=True)          # optional: backdrop='photo.png'
+view = pyrex.GlassView(merge=True)          # optional: backdrop='photo.png'
 view.resize(900, 600)
 style = {'style': 'liquid', 'look': 'thin'}
 view.addPane(QRectF(40, 40, 260, 200), style, radius=40)

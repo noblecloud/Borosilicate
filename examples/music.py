@@ -14,8 +14,7 @@ from PySide6.QtWidgets import QLabel, QListWidgetItem, QWidget
 
 W, H = 920, 600
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassSurface
-from borosilicate.controls import GlassBadge, GlassListWidget, GlassPushButton, GlassSlider, GlassSwitch
+import borosilicate as pyrex
 
 TRACKS = [
 	{'title': 'Golden Hour Static', 'artist': 'Violet Harbour', 'album': 'Low Tide Sessions · 2026', 'length': 222,
@@ -118,7 +117,7 @@ class AlbumArt(QWidget):
 		p.end()
 
 
-view = GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
+view = pyrex.GlassSurface(interactive=False, use_gpu='--cpu' not in sys.argv)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 view.addPane(QRectF(18, 18, W - 36, H - 36),
@@ -134,7 +133,7 @@ art = AlbumArt(view)
 art.setGeometry(36, 36, 360, 360)
 
 label(view, 'Playlist', 36, 404, 200, 24, 13, QFont.Weight.DemiBold, alpha=.7)
-playlist = GlassListWidget(view, radius=16)
+playlist = pyrex.GlassListWidget(view, radius=16)
 playlist.setGeometry(36, 432, 360, 140)
 playlist.setSpacing(2)
 playlist.setUniformItemSizes(True)
@@ -150,7 +149,7 @@ title_label = label(view, TRACKS[0]['title'], x, 68, 440, 42, 30, QFont.Weight.B
 artist_label = label(view, TRACKS[0]['artist'], x, 112, 420, 26, 17, alpha=.86)
 album_label = label(view, TRACKS[0]['album'], x, 140, 420, 22, 13, alpha=.58)
 
-progress = GlassSlider(Qt.Orientation.Horizontal, view)
+progress = pyrex.GlassSlider(Qt.Orientation.Horizontal, view)
 progress.setGeometry(x, 184, 440, 36)
 progress.setRange(0, TRACKS[0]['length'])
 progress.setValue(72)
@@ -196,32 +195,32 @@ def transport_icon(kind):
 	return QIcon(pixmap)
 
 
-prev_button = GlassPushButton(view, radius=24)
+prev_button = pyrex.GlassPushButton(view, radius=24)
 prev_button.setIcon(transport_icon('prev'))
 prev_button.setIconSize(QSize(20, 20))
 prev_button.setGeometry(x + 132, 252, 48, 48)
-play_button = GlassPushButton(view, radius=28)
+play_button = pyrex.GlassPushButton(view, radius=28)
 play_button.setIcon(transport_icon('play'))
 play_button.setIconSize(QSize(22, 22))
 play_button.setGeometry(x + 192, 248, 56, 56)
-next_button = GlassPushButton(view, radius=24)
+next_button = pyrex.GlassPushButton(view, radius=24)
 next_button.setIcon(transport_icon('next'))
 next_button.setIconSize(QSize(20, 20))
 next_button.setGeometry(x + 260, 252, 48, 48)
 
-shuffle = GlassSwitch(view, checked=True)
+shuffle = pyrex.GlassSwitch(view, checked=True)
 shuffle.setGeometry(x, 326, 52, 30)
 label(view, 'Shuffle', x + 64, 328, 100, 24, 13, alpha=.82)
-repeat = GlassSwitch(view, checked=False)
+repeat = pyrex.GlassSwitch(view, checked=False)
 repeat.setGeometry(x + 190, 326, 52, 30)
 label(view, 'Repeat', x + 254, 328, 100, 24, 13, alpha=.82)
 
 label(view, 'Volume', x, 396, 80, 24, 13, alpha=.76)
-volume = GlassSlider(Qt.Orientation.Horizontal, view)
+volume = pyrex.GlassSlider(Qt.Orientation.Horizontal, view)
 volume.setGeometry(x + 84, 388, 280, 36)
 volume.setRange(0, 100)
 volume.setValue(68)
-volume_badge = GlassBadge('68%', view)
+volume_badge = pyrex.GlassBadge('68%', view)
 volume_badge.move(x + 382, 394)
 
 state = {'index': 0, 'playing': False, 'syncing': False}

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'src') not in sys.path:
 	sys.path.insert(0, str(ROOT / 'src'))
 
-from borosilicate.checker import main  # noqa: E402
+import borosilicate as pyrex
 
 if __name__ == '__main__':
-	main()
+	pyrex.checker.main()

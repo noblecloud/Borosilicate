@@ -4,11 +4,11 @@ A glass style says how one pane looks: its tint, blur, bevel and light. You give
 or `borosilicate.decode` as a **spec**: a string, a dict, or a ready-made `Glass`.
 
 ```python
-from borosilicate import decode
+import borosilicate as pyrex
 
-decode('liquid')                                    # a string: just the style
-decode({'style': 'liquid', 'look': 'thin'})         # a dict
-decode({'style': 'liquid', 'tint': '#2a8cb0', 'tint-amount': 0.3, 'depth': 0.2})
+pyrex.decode('liquid')                                    # a string: just the style
+pyrex.decode({'style': 'liquid', 'look': 'thin'})         # a dict
+pyrex.decode({'style': 'liquid', 'tint': '#2a8cb0', 'tint-amount': 0.3, 'depth': 0.2})
 ```
 
 `decode` returns a frozen `Glass` dataclass, or `None` for `None`, `False`, `0`, `''`, `'off'`, `'none'` or `'false'`
@@ -21,7 +21,7 @@ style, use `dataclasses.replace`:
 
 ```python
 from dataclasses import replace
-thin = decode({'style': 'liquid', 'look': 'thin'})
+thin = pyrex.decode({'style': 'liquid', 'look': 'thin'})
 wide = replace(thin, depth=0.25)
 ```
 

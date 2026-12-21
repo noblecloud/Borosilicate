@@ -1,7 +1,7 @@
 # Widgets: GlassView and GlassPane
 
 ```python
-from borosilicate import GlassView, GlassPane
+import borosilicate as pyrex   # pyrex.GlassView, pyrex.GlassPane
 ```
 
 ## GlassView
@@ -104,13 +104,12 @@ You do not have to use `GlassView`. The model is Qt-free, so you can build a pan
 yourself:
 
 ```python
-from borosilicate import decode, render
-from borosilicate.widgets import imageToArray, arrayToImage
+import borosilicate as pyrex
 
-glass = decode({'style': 'liquid', 'look': 'thin'})
-ground = imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
-face = render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
-painter.drawImage(x, y, arrayToImage(face))
+glass = pyrex.decode({'style': 'liquid', 'look': 'thin'})
+ground = pyrex.widgets.imageToArray(backdrop_qimage)            # H x W x 3 float32, 0..1
+face = pyrex.render(ground, x, y, w, h, radius, glass, squircle=True)   # H x W x 4 float32, straight RGBA
+painter.drawImage(x, y, pyrex.widgets.arrayToImage(face))
 ```
 
 `render(ground, x, y, w, h, radius, glass, squircle=False)` takes pixel units. The face is `h` by `w` and sits at

@@ -12,7 +12,7 @@ from PySide6.QtGui import QColor, QFont
 
 W, H = 1200, 760
 app = c.app('--shot' in sys.argv)
-from borosilicate import GlassView
+import borosilicate as pyrex
 
 D, GAP, Y = 92, 10, 560            # button diameter, gap (inside the merge distance), top
 TOOLS = ['crop', 'wand', 'text', 'share', 'info']
@@ -46,7 +46,7 @@ def paint(p):
 	c.text(p, W / 2, 142, 'GlassView(merge=True, merge_distance=80)', 17, QFont.Weight.Medium, '#e8fff8', align='c', w=W, alpha=.75)
 
 
-view = GlassView(merge=True, merge_distance=80)
+view = pyrex.GlassView(merge=True, merge_distance=80)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 x0 = (W - (len(TOOLS) * D + (len(TOOLS) - 1) * GAP)) / 2 - 60
