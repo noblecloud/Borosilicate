@@ -38,6 +38,8 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 | `clearPanes()` | Removes all panes. |
 | `refresh()` | Repaints after you changed a pane's attributes directly (`pane.rect = ...`, `pane.style = ...`). The setters on `GlassPane` call it already. |
 | `setBackdrop(source)` | Sets the backdrop from a `QImage` or a path. |
+| `setLight(light, *, smooth=False)` | Sets one light for every pane and hosted control face; see [moving light](#moving-light). Returns the view. |
+| `light()` | The value passed to `setLight`. |
 | `panes` (property) | A copy of the list of panes, bottom first. |
 | `gpu_active` (property) | `True` when a GPU tier is drawing. |
 | `gpu_tier` (property) | The tier in use: `'rhi'`, `'opengl'` or `'cpu'`. |
@@ -46,6 +48,38 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 | `gpuHostAvailable()` | `True` when the view can draw child widgets' glass faces on its GPU layer. |
 | `syncGlassFace(widget, slot, rect, glass, radius=40.0, squircle=True, name='')` | Registers or updates a hosted face for a child widget (`rect` in the widget's coordinates); returns `False` when no GPU tier is active. `GlassStyle` calls this for you. |
 | `removeGlassFace(widget, slot)` / `removeGlassFaces(widget)` | Removes one hosted face, or all of a widget's; the widget falls back to its CPU face. |
+
+### Moving light
+
+`setLight(light, *, smooth=False)` moves the rim light and face shading across every pane and hosted control in the
+view. It never writes the light into `pane.style`; `pane.litStyle()` resolves the current light for a pane without
+changing the style it was given, so `GlassSurface` can keep syncing hosted faces normally.
+
+| `light` | meaning |
+|---|---|
+| `None` | Each pane keeps its own `Glass.light` (the default). |
+| `(x, y)` | One direction toward the light for every pane. |
+| a number | Degrees counter-clockwise from 3 o'clock with y up; `135` is upper left. |
+| `QPointF` (or `QPoint`) | A lamp in view coordinates. Each pane, and each merged group, takes the direction from its centre to the lamp. |
+
+`smooth=True` runs the light through `motion.Spring` so a fast move does not snap the highlight. With reduced motion
+requested, or with `smooth=False`, the light jumps straight to the target. `advanceLight(milliseconds)` advances the
+spring deterministically for tests.
+
+The geometry cache is light-free: each pane shape builds its rim normals and rim mask once, stored as float16, and a
+new light is a dot product over the cached map instead of a geometry rebuild. The default face is within 1/255 of the
+previous float32 geometry (measured maximum difference 0.000532 on a 600 x 400 pane), not byte-identical because of the
+float16 rounding. `GlassStyle` and `_ink.specularRim` use the view's light for CPU-drawn controls, and GPU faces
+resolve the same light when their uniforms are packed; merged groups read one light for the whole group.
+
+```python
+view.setLight(QPointF(400, 80), smooth=True)   # a lamp in view coordinates
+view.setLight(135)                         # upper-left direction
+view.setLight(None)                        # back to each pane's own Glass.light
+```
+
+`examples/moving_light.py` shows panes over a busy backdrop with a Fixed/Scroll picker: in Scroll mode the lamp is
+bound to the scroll area's bars.
 
 ### Qt properties
 

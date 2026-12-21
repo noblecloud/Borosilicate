@@ -55,6 +55,7 @@
 <div class="card"><h3>Faces on the GPU</h3><p>Inside a <code>GlassSurface</code> each control's face is a pane on the GPU layer, and the widget paints only its text and icons. Without a GPU, <code>GlassStyle</code> builds the same faces on the CPU.</p></div>
 <div class="card"><h3>Materials and edges</h3><p><code>regular</code>, <code>clear</code>, <code>field</code> and <code>dark</code>, sized to the control; any glass spec works too, so a button can be tinted glass. Rims, hairlines and focus rings follow the face's squircle exactly, so every edge stays single and clean.</p></div>
 <div class="card"><h3>Light and dark</h3><p>Controls paint with colour roles (label levels, separators, fills, accent, status colours), never raw hex, so the kit reads as one system in either appearance. The window's text colour decides which, and your palette's highlight becomes the accent.</p></div>
+<div class="card"><h3>Moving light</h3><p><code>GlassView.setLight()</code> moves the rim light and face shading across panes and controls: a direction, an angle or a lamp point. Optional spring smoothing; reduced motion jumps. A light-free float16 normal map per shape makes relighting a dot product, not a geometry rebuild.</p></div>
 </div>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtCore</span><span class="w"> </span><span class="kn">import</span> <span class="n">Qt</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span><span class="p">,</span> <span class="n">QPushButton</span>
@@ -72,7 +73,7 @@
 <span class="n">save</span> <span class="o">=</span> <span class="n">QPushButton</span><span class="p">(</span><span class="s1">'Save'</span><span class="p">,</span> <span class="n">surface</span><span class="p">)</span>
 <span class="n">save</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'glass'</span><span class="p">,</span> <span class="s1">'regular'</span><span class="p">)</span>    <span class="c1"># a plain QPushButton, drawn as glass</span>
 </code></pre>
-<p class="note">Every control and its motion is in the <a href="docs/controls.html">controls reference</a>. <code>examples/glass_controls.py</code> lays out the whole kit.</p>
+<p class="note">Every control and its motion is in the <a href="docs/controls.html">controls reference</a>. <code>examples/glass_controls.py</code> lays out the whole kit; <code>examples/moving_light.py</code> shows the light moving with a scroll area.</p>
 </section>
 
 <section id="quickstart" class="wrap">

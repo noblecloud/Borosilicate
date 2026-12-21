@@ -26,19 +26,74 @@ that setup and `interactive=False` by default.
 """
 from __future__ import annotations
 
+import math
 import os
 import sys
 import warnings
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 from PySide6.QtCore import Property, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 
-from . import model
+from . import model, motion
 from .checker import grid as checker_grid
+
+
+#: Default direction toward the light on screen (upper left, y down).
+DEFAULT_LIGHT = (-0.672, -0.740)
+#: Spring stiffness and damping for an optional smoothed moving light.
+LIGHT_SPRING = (900.0, 60.0)
+
+
+def glassViewFor(widget: QWidget | None) -> 'GlassView | None':
+	"""The `GlassView` / `GlassSurface` a widget belongs to, if any (the widget itself or an ancestor)."""
+	w = widget
+	while w is not None:
+		if isinstance(w, GlassView):
+			return w
+		try:
+			w = w.parentWidget()
+		except RuntimeError:
+			return None
+	return None
+
+
+def effectiveGlassForWidget(widget: QWidget | None, glass):
+	"""`glass` with the light of the `GlassView` the widget sits in resolved for the widget's rect."""
+	view = glassViewFor(widget)
+	if view is None or getattr(view, '_lightMode', 'own') == 'own':
+		return glass
+	try:
+		origin = widget.mapTo(view, QPoint(0, 0))
+		rect = QRectF(origin.x(), origin.y(), widget.width(), widget.height())
+	except RuntimeError:
+		return glass
+	return view._litStyle(glass, rect)
+
+
+def effectiveLightAngleForWidget(widget: QWidget | None, default: float = 135.0) -> float:
+	"""The light angle for `_ink.specularRim` from the `GlassView` the widget sits in, or `default`."""
+	view = glassViewFor(widget)
+	if view is None:
+		return float(default)
+	return view.lightAngleForWidget(widget, default)
+
+
+def _lightDirection(angle: float) -> tuple[float, float]:
+	"""Screen direction toward a light given in degrees counter-clockwise from 3 o'clock with y up."""
+	rad = math.radians(float(angle))
+	return (math.cos(rad), -math.sin(rad))
+
+
+def _lightNormalise(x: float, y: float) -> tuple[float, float]:
+	n = math.hypot(x, y)
+	if n < 1e-9:
+		return DEFAULT_LIGHT
+	return (x / n, y / n)
 
 
 def _pointerKey(obj) -> int:
@@ -139,6 +194,16 @@ class GlassPane:
 		self._touch()
 		return self
 
+	def litStyle(self, rect=None):
+		"""The pane's style with the view's current light resolved, without changing `self.style`."""
+		view = self._view
+		if view is None:
+			return self.style
+		try:
+			return view._litStyle(self.style, self.rect if rect is None else rect)
+		except RuntimeError:
+			return self.style
+
 	def __repr__(self):
 		return f'GlassPane({self.rect!r}, style={self.style.style!r}, radius={self.radius!r})'
 
@@ -204,6 +269,15 @@ class GlassView(QWidget):
 		self._gpu_tier = 'cpu'
 		self._gpu_failure = None
 		self._mergeWarned = False
+		self._light = None
+		self._lightMode = 'own'
+		self._lightSmooth = False
+		self._lightTarget = None
+		self._lightSpringX = None
+		self._lightSpringY = None
+		self._lightClock = QTimer(self)
+		self._lightClock.setInterval(16)
+		self._lightClock.timeout.connect(lambda: self.advanceLight(16.0))
 		self.setMinimumSize(64, 64)
 		self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 		if self._use_gpu:
@@ -394,6 +468,133 @@ class GlassView(QWidget):
 
 	def _paneItems(self):
 		return [pane for pane in self._panes if getattr(pane, 'visible', True)]
+
+	# --- moving light -------------------------------------------------------------------------------------------
+
+	def setLight(self, light, *, smooth: bool = False):
+		"""Set the light used by every pane and hosted control face.
+
+		`None` keeps each pane's own `Glass.light` (the default). `(x, y)` is one direction for every pane.
+		A number is degrees counter-clockwise from 3 o'clock with y up (135 is upper left). A `QPointF` is a lamp
+		in view coordinates; each pane and merged group takes the direction from its centre to the lamp.
+		`smooth=True` springs changes (reduced motion jumps). Returns `self`.
+		"""
+		previous_mode = self._lightMode
+		previous_target = self._lightTarget
+		self._light = light
+		self._lightSmooth = bool(smooth)
+		if light is None:
+			mode, target = 'own', None
+		elif isinstance(light, (QPointF, QPoint)):
+			mode, target = 'lamp', (float(light.x()), float(light.y()))
+		elif isinstance(light, (int, float)) and not isinstance(light, bool):
+			mode, target = 'angle', _lightDirection(float(light))
+		elif isinstance(light, (tuple, list, np.ndarray)) and len(light) == 2:
+			mode, target = 'direction', _lightNormalise(float(light[0]), float(light[1]))
+		else:
+			raise ValueError(f"unknown light {light!r}; use None, (x, y), degrees or QPointF")
+		self._lightMode = mode
+		self._lightTarget = target
+		if mode == 'own':
+			self._lightClock.stop()
+			self._lightSpringX = self._lightSpringY = None
+		else:
+			self._start_light_spring(target, previous_mode, previous_target)
+		self._changed()
+		self._refresh_light_children()
+		return self
+
+	def light(self):
+		"""The light set with `setLight` (`None`, `(x, y)`, degrees or `QPointF`)."""
+		return self._light
+
+	def _start_light_spring(self, target, previous_mode=None, previous_target=None):
+		if target is None or not self._lightSmooth or motion.prefers_reduced_motion():
+			self._lightClock.stop()
+			self._lightSpringX = self._lightSpringY = None
+			return
+		if self._lightSpringX is None:
+			self._lightSpringX = motion.Spring(float(target[0]), *LIGHT_SPRING)
+			self._lightSpringY = motion.Spring(float(target[1]), *LIGHT_SPRING)
+			self._lightSpringX.set(float(target[0]), instant=True)
+			self._lightSpringY.set(float(target[1]), instant=True)
+		else:
+			instant = previous_mode is not None and previous_mode != self._lightMode
+			self._lightSpringX.set(float(target[0]), instant=instant)
+			self._lightSpringY.set(float(target[1]), instant=instant)
+		if not (self._lightSpringX.settled and self._lightSpringY.settled):
+			self._lightClock.start()
+
+	def advanceLight(self, milliseconds: float = 16.0) -> bool:
+		"""Advance the optional light spring by `milliseconds`; returns True while it is still moving."""
+		if self._lightSpringX is None or self._lightSpringY is None:
+			return False
+		dt = min(0.1, max(0.0, float(milliseconds) / 1000.0))
+		self._lightSpringX.advance(dt)
+		self._lightSpringY.advance(dt)
+		moving = not (self._lightSpringX.settled and self._lightSpringY.settled)
+		if not moving:
+			self._lightClock.stop()
+		self._changed()
+		self._refresh_light_children()
+		return moving
+
+	def _current_light_vector(self):
+		if self._lightMode in ('direction', 'angle'):
+			if self._lightSpringX is not None and self._lightSpringY is not None:
+				return _lightNormalise(self._lightSpringX.value, self._lightSpringY.value)
+			return self._lightTarget
+		if self._lightMode == 'lamp':
+			if self._lightSpringX is not None and self._lightSpringY is not None:
+				return (self._lightSpringX.value, self._lightSpringY.value)
+			return self._lightTarget
+		return None
+
+	def effectiveLightForRect(self, rect, fallback=None):
+		"""The light direction `(x, y)` for a pane/control rect in view coordinates, or `fallback` when own."""
+		fallback = DEFAULT_LIGHT if fallback is None else fallback
+		if self._lightMode == 'own':
+			return fallback
+		if self._lightMode in ('direction', 'angle'):
+			vector = self._current_light_vector()
+			return _lightNormalise(*vector) if vector is not None else fallback
+		lamp = self._current_light_vector()
+		if lamp is None:
+			return fallback
+		center = QRectF(rect).center()
+		dx, dy = lamp[0] - center.x(), lamp[1] - center.y()
+		if math.hypot(dx, dy) < 1e-6:
+			return fallback
+		return _lightNormalise(dx, dy)
+
+	def _litStyle(self, style, rect=None):
+		if self._lightMode == 'own':
+			return style
+		r = self.rect() if rect is None else rect
+		light = self.effectiveLightForRect(r, style.light)
+		if light == style.light:
+			return style
+		return replace(style, light=light)
+
+	def lightAngleForWidget(self, widget: QWidget, default: float = 135.0) -> float:
+		"""The view's light angle for a child control, in `_ink.specularRim` degrees, or `default` when own."""
+		if self._lightMode == 'own':
+			return float(default)
+		try:
+			origin = widget.mapTo(self, QPoint(0, 0))
+			rect = QRectF(origin.x(), origin.y(), widget.width(), widget.height())
+		except RuntimeError:
+			return float(default)
+		light = self.effectiveLightForRect(rect)
+		return math.degrees(math.atan2(-light[1], light[0])) % 360.0
+
+	def _refresh_light_children(self):
+		try:
+			for widget in self.findChildren(QWidget):
+				if widget.isVisible():
+					widget.update()
+		except RuntimeError:
+			pass
 
 	# --- public API ---------------------------------------------------------------------------------------------
 
@@ -892,15 +1093,26 @@ class GlassView(QWidget):
 			r = QRectF(pane.rect).intersected(viewRect)
 			if r.width() < 0.5 or r.height() < 0.5:
 				continue
-			key = (r.x(), r.y(), r.width(), r.height(), pane.style.key(), pane.radius, pane.squircle, dpr)
+			effective = self._litStyle(pane.style, pane.rect)
+			relight = self._lightMode != 'own' and effective.style == 'liquid'
+			key = (r.x(), r.y(), r.width(), r.height(), effective.key(include_light=not relight), pane.radius,
+				   pane.squircle, dpr)
 			hit = self._cpuCache.get(id(pane))
 			if hit is None or hit[0] != key:
 				x = max(0, min(gw - 1, int(round(r.x() * dpr))))
 				y = max(0, min(gh - 1, int(round(r.y() * dpr))))
 				w = max(1, min(gw - x, int(round(r.width() * dpr))))
 				h = max(1, min(gh - y, int(round(r.height() * dpr))))
-				face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, pane.style, pane.squircle)
-				hit = (key, arrayToImage(face))
+				state = {} if relight else None
+				face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, effective, pane.squircle, collect=state)
+				if state is not None:
+					state = {k: state[k] for k in ('base', 'geometry', 'mask', 'short')}
+					state['w'], state['h'] = w, h
+				hit = (key, arrayToImage(face), state, effective.light)
+				self._cpuCache[id(pane)] = hit
+			elif hit[2] is not None and hit[3] != effective.light:
+				face = model.relight_face(hit[2], effective, hit[2]['w'], hit[2]['h'])
+				hit = (key, arrayToImage(face), hit[2], effective.light)
 				self._cpuCache[id(pane)] = hit
 			painter.drawImage(r, hit[1])
 		painter.end()

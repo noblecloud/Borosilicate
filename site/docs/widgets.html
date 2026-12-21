@@ -106,6 +106,14 @@ the renderer.</p>
 <td>Sets the backdrop from a <code>QImage</code> or a path.</td>
 </tr>
 <tr>
+<td><code>setLight(light, *, smooth=False)</code></td>
+<td>Sets one light for every pane and hosted control face; see <a href="#moving-light">moving light</a>. Returns the view.</td>
+</tr>
+<tr>
+<td><code>light()</code></td>
+<td>The value passed to <code>setLight</code>.</td>
+</tr>
+<tr>
 <td><code>panes</code> (property)</td>
 <td>A copy of the list of panes, bottom first.</td>
 </tr>
@@ -139,6 +147,50 @@ the renderer.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="moving-light">Moving light</h3>
+<p><code>setLight(light, *, smooth=False)</code> moves the rim light and face shading across every pane and hosted control in the
+view. It never writes the light into <code>pane.style</code>; <code>pane.litStyle()</code> resolves the current light for a pane without
+changing the style it was given, so <code>GlassSurface</code> can keep syncing hosted faces normally.</p>
+<table>
+<thead>
+<tr>
+<th><code>light</code></th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>None</code></td>
+<td>Each pane keeps its own <code>Glass.light</code> (the default).</td>
+</tr>
+<tr>
+<td><code>(x, y)</code></td>
+<td>One direction toward the light for every pane.</td>
+</tr>
+<tr>
+<td>a number</td>
+<td>Degrees counter-clockwise from 3 o'clock with y up; <code>135</code> is upper left.</td>
+</tr>
+<tr>
+<td><code>QPointF</code> (or <code>QPoint</code>)</td>
+<td>A lamp in view coordinates. Each pane, and each merged group, takes the direction from its centre to the lamp.</td>
+</tr>
+</tbody>
+</table>
+<p><code>smooth=True</code> runs the light through <code>motion.Spring</code> so a fast move does not snap the highlight. With reduced motion
+requested, or with <code>smooth=False</code>, the light jumps straight to the target. <code>advanceLight(milliseconds)</code> advances the
+spring deterministically for tests.</p>
+<p>The geometry cache is light-free: each pane shape builds its rim normals and rim mask once, stored as float16, and a
+new light is a dot product over the cached map instead of a geometry rebuild. The default face is within 1/255 of the
+previous float32 geometry (measured maximum difference 0.000532 on a 600 x 400 pane), not byte-identical because of the
+float16 rounding. <code>GlassStyle</code> and <code>_ink.specularRim</code> use the view's light for CPU-drawn controls, and GPU faces
+resolve the same light when their uniforms are packed; merged groups read one light for the whole group.</p>
+<pre class="hl"><code><span class="n">view</span><span class="o">.</span><span class="n">setLight</span><span class="p">(</span><span class="n">QPointF</span><span class="p">(</span><span class="mi">400</span><span class="p">,</span> <span class="mi">80</span><span class="p">),</span> <span class="n">smooth</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>   <span class="c1"># a lamp in view coordinates</span>
+<span class="n">view</span><span class="o">.</span><span class="n">setLight</span><span class="p">(</span><span class="mi">135</span><span class="p">)</span>                         <span class="c1"># upper-left direction</span>
+<span class="n">view</span><span class="o">.</span><span class="n">setLight</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>                        <span class="c1"># back to each pane's own Glass.light</span>
+</code></pre>
+<p><code>examples/moving_light.py</code> shows panes over a busy backdrop with a Fixed/Scroll picker: in Scroll mode the lamp is
+bound to the scroll area's bars.</p>
 <h3 id="qt-properties">Qt properties</h3>
 <p>These are declared with <code>Property</code>, so Qt and QSS can set them.</p>
 <table>

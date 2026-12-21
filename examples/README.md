@@ -6,6 +6,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 
 | Example | What it shows |
 | --- | --- |
+| `moving_light.py` | Panes over a busy backdrop with a moving rim light: Fixed or Scroll mode binds the lamp to a scroll area; optional spring smoothing. |
 | `calculator.py` | A simple working calculator: glass display and 4x5 keypad, keyboard input and button press physics. |
 | `todo.py` | A simple to-do app: add tasks, tick them off, filter All/Open/Done and clear finished items. |
 | `music.py` | A small music player: album art, transport buttons, seek and volume sliders, shuffle/repeat and a playlist. |

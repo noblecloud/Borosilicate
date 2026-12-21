@@ -40,6 +40,7 @@
 <div class="card"><h3>Faces on the GPU</h3><p>Inside a <code>GlassSurface</code> each control's face is a pane on the GPU layer, and the widget paints only its text and icons. Without a GPU, <code>GlassStyle</code> builds the same faces on the CPU.</p></div>
 <div class="card"><h3>Materials and edges</h3><p><code>regular</code>, <code>clear</code>, <code>field</code> and <code>dark</code>, sized to the control; any glass spec works too, so a button can be tinted glass. Rims, hairlines and focus rings follow the face's squircle exactly, so every edge stays single and clean.</p></div>
 <div class="card"><h3>Light and dark</h3><p>Controls paint with colour roles (label levels, separators, fills, accent, status colours), never raw hex, so the kit reads as one system in either appearance. The window's text colour decides which, and your palette's highlight becomes the accent.</p></div>
+<div class="card"><h3>Moving light</h3><p><code>GlassView.setLight()</code> moves the rim light and face shading across panes and controls: a direction, an angle or a lamp point. Optional spring smoothing; reduced motion jumps. A light-free float16 normal map per shape makes relighting a dot product, not a geometry rebuild.</p></div>
 </div>
 <pre><code class="language-python">from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton
@@ -56,7 +57,7 @@ quiet = pyrex.GlassSwitch(surface, checked=True)
 level = pyrex.GlassSlider(Qt.Orientation.Horizontal, surface)
 save = QPushButton('Save', surface)
 save.setProperty('glass', 'regular')    # a plain QPushButton, drawn as glass</code></pre>
-<p class="note">Every control and its motion is in the <a href="docs/controls.html">controls reference</a>. <code>examples/glass_controls.py</code> lays out the whole kit.</p>
+<p class="note">Every control and its motion is in the <a href="docs/controls.html">controls reference</a>. <code>examples/glass_controls.py</code> lays out the whole kit; <code>examples/moving_light.py</code> shows the light moving with a scroll area.</p>
 </section>
 
 <section id="quickstart" class="wrap">

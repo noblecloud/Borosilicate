@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Moving light: `GlassView.setLight(light, *, smooth=False)` accepts `None` (each pane's own `Glass.light`), a
+  direction `(x, y)`, degrees counter-clockwise from 3 o'clock (`135` upper left), or a `QPointF` lamp in view
+  coordinates (per-pane and per-merged-group direction from the centre). `smooth=True` runs changes through
+  `motion.Spring`; reduced motion jumps. The view resolves the effective light without writing it into `pane.style`;
+  `GlassPane.litStyle()` returns the resolved style; GPU packing and `GlassStyle`/`_ink.specularRim` use the same light
+  for hosted and CPU controls, and merged groups share one light. CPU geometry is cached without the light and stores
+  a float16 rim normal map and mask; relighting is a dot product (`model.relight_face`). The default face is within
+  1/255 of the previous float32 geometry (measured maximum difference 0.000532 on a 600 x 400 pane), not byte-identical
+  because of float16 rounding. Add `examples/moving_light.py`, `tests/test_moving_light.py`, GPU/CPU parity tests at
+  non-default angles, and docs.
+- Rust kernel dependencies: update `pyo3` 0.25.1 -> 0.29.3 and `numpy` 0.25.0 -> 0.29.0, clearing the two open
+  Dependabot alerts (GHSA-36hh-v3qg-5jq4 out-of-bounds read, GHSA-chgr-c6px-7xpp missing `Sync` bound). Update the two
+  PyO3 calls that moved (`allow_threads` -> `detach`, `downcast_into` -> `cast_into`); `cargo check` and the release
+  wheel build pass.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

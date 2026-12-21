@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QRectF, Signal
 from PySide6.QtGui import QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -867,7 +867,8 @@ class GpuGround(QOpenGLWidget):
 		p = self.glass_group
 		p.bind()
 		loc = p.uniformLocation
-		s = cards[0].style
+		s = (cards[0].litStyle(QRectF(x0 / dpr, y0 / dpr, (x1 - x0) / dpr, (y1 - y0) / dpr))
+		     if hasattr(cards[0], 'litStyle') else cards[0].style)
 		short = float(min(min(r[2], r[3]) for r in rects))
 		depth = max(2.0, s.depth * short)
 		p.setUniformValue1i(loc('uGround'), 0)
@@ -915,7 +916,7 @@ class GpuGround(QOpenGLWidget):
 		p = self.frost
 		p.bind()
 		loc = p.uniformLocation
-		s = card.style
+		s = card.litStyle() if hasattr(card, 'litStyle') else card.style
 		p.setUniformValue1i(loc('uGround'), 0)
 		p.setUniformValue(loc('uView'), float(vw), float(vh))
 		p.setUniformValue1f(loc('uFlip'), 1.0)

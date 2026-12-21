@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QRectF, QSize, Signal
 from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthStencilClearValue,
                            QRhiGraphicsPipeline, QRhiSampler, QRhiScissor, QRhiShaderResourceBinding,
                            QRhiShaderStage, QRhiTexture, QRhiTextureCopyDescription,
@@ -100,7 +100,7 @@ def pack_image(buf, base, x, y, w, h, vw, vh, ydown, flip):
 
 
 def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
-	s = card.style
+	s = card.litStyle() if hasattr(card, 'litStyle') else card.style
 	r = card.geometry()
 	x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
 	_pack_common(buf, base, vw, vh, ydown, flip)
@@ -135,7 +135,8 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	y0 = min(r[1] for r in rects)
 	x1 = max(r[0] + r[2] for r in rects)
 	y1 = max(r[1] + r[3] for r in rects)
-	s = cards[0].style
+	s = (cards[0].litStyle(QRectF(x0 / dpr, y0 / dpr, (x1 - x0) / dpr, (y1 - y0) / dpr))
+		     if hasattr(cards[0], 'litStyle') else cards[0].style)
 	short = float(min(min(r[2], r[3]) for r in rects))
 	depth = max(2.0, s.depth * short)
 	_pack_common(buf, base, vw, vh, ydown, flip)

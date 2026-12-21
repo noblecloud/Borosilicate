@@ -42,6 +42,7 @@ from ._ink import dimmed, focusHalo, raisedKnob, roundedPath, softShadow, specul
 from .palette import accent, isDark, role, withAlpha
 from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
 from .style import GlassStyle
+from .widgets import effectiveGlassForWidget, effectiveLightAngleForWidget
 
 __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLASS_DARK', 'GlassPushButton',
 		   'GlassToolButton', 'GlassLineEdit', 'GlassSearchField', 'GlassComboBox', 'GlassCheckBox',
@@ -96,7 +97,8 @@ def glassBead(widget: QWidget, painter: QPainter, rect: QRectF, radius: float, d
 	painter.drawImage(QRectF(0.0, 0.0, ink.width() / dpr, ink.height() / dpr), ink)
 	x, y = int(round(rect.x() * dpr)), int(round(rect.y() * dpr))
 	w, h = max(2, int(round(rect.width() * dpr))), max(2, int(round(rect.height() * dpr)))
-	bead = model.render(np.ascontiguousarray(ground, np.float32), x, y, w, h, radius * dpr, _beadGlass(dark, lift))
+	bead_glass = effectiveGlassForWidget(widget, _beadGlass(dark, lift))
+	bead = model.render(np.ascontiguousarray(ground, np.float32), x, y, w, h, radius * dpr, bead_glass)
 	rgba = np.ascontiguousarray((np.clip(bead, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8))
 	image = QImage(rgba.tobytes(), w, h, QImage.Format.Format_RGBA8888).copy()
 	softShadow(painter, rect, radius, role('shadow', dark), blur=10.0, dy=3.0, strength=0.9 if dark else 0.6)
@@ -106,7 +108,7 @@ def glassBead(widget: QWidget, painter: QPainter, rect: QRectF, radius: float, d
 	painter.drawImage(QRectF(x / dpr, y / dpr, w / dpr, h / dpr), image)
 	# The liquid face softens what it shows, so the ink under the bead's flat middle is drawn again, sharp, at the
 	# bead's magnification: the rim still bends the track and the sky, the label stays legible.
-	glass = _beadGlass(dark, lift)
+	glass = bead_glass
 	inset = glass.depth * min(rect.width(), rect.height()) * 0.55
 	flat = QRectF(rect).adjusted(inset, inset * 0.6, -inset, -inset * 0.6)
 	if flat.width() > 2.0 and flat.height() > 2.0:
@@ -128,7 +130,7 @@ def glassBead(widget: QWidget, painter: QPainter, rect: QRectF, radius: float, d
 	painter.setPen(QPen(QBrush(glow), 1.4))
 	painter.drawPath(roundedPath(inner, max(0.0, radius - 1.3)))
 	painter.restore()
-	specularRim(painter, rect, radius, 1.0 if dark else 0.85)
+	specularRim(painter, rect, radius, 1.0 if dark else 0.85, light=effectiveLightAngleForWidget(widget))
 	return True
 
 #: Neutral material presets: the measured regular, clear, field and dark tokens (see `model.MATERIALS`).

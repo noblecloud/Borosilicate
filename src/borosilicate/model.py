@@ -21,7 +21,7 @@ import numpy as np
 
 from . import native
 
-__all__ = ('Glass', 'decode', 'render', 'STYLES', 'MATERIALS', 'MATERIAL_NAMES', 'materialTokens')
+__all__ = ('Glass', 'decode', 'render', 'relight_face', 'STYLES', 'MATERIALS', 'MATERIAL_NAMES', 'materialTokens')
 
 STYLES = ('frost', 'liquid')
 
@@ -150,8 +150,9 @@ class Glass:
 	vibrancy: float = 0.0                                     # GPU only: 0..1 luma/chroma split of the backdrop: richer colour, the same brightness (0 off)
 	edgeBleed: float = 0.0                                    # GPU only: 0..1 colour of the backdrop just outside the pane bleeds into the rim (0 off)
 
-	def key(self) -> tuple:
-		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed)
+	def key(self, include_light: bool = True) -> tuple:
+		light = (self.light,) if include_light else ()
+		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, *light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed)
 
 
 SNELL_INDEX = 1.5   # glass
@@ -620,13 +621,11 @@ KEY = np.array((-0.7071, -0.7071), np.float32)
 _GEOMETRY: dict = {}
 
 
-def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
-	"""Everything about a liquid face that depends only on the card's shape, not on the picture behind it: built once
-	per (size, radius, corners, bevel) and kept, so a face rebuilt for a new sky only pays for the sampling."""
-	lx, ly = light
-	norm = math.hypot(lx, ly) or 1.0
-	lx, ly = lx / norm, ly / norm
-	key = (w, h, round(rad, 2), squircle, round(depth, 2), round(lx, 2), round(ly, 2))
+def _geometry(w, h, rad, squircle, depth, short, sdf):
+	"""Everything about a liquid face that depends only on the card's shape, not on the picture behind it or the light:
+	built once per (size, radius, corners, bevel) and kept. The rim normal map and its mask are float16, so relighting
+	is one dot product per pixel and a new light angle does not rebuild the geometry."""
+	key = (w, h, round(rad, 2), squircle, round(depth, 2))
 	hit = _GEOMETRY.get(key)
 	if hit is not None:
 		return hit
@@ -646,18 +645,15 @@ def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
 	into = t * t * (3 - 2 * t)
 	# Specular light: a bright line hugging the rim, fading inward over a few pixels, brightest where the rim faces the
 	# light (`light`, toward the sun on the screen; upper left by default) with a weaker echo opposite, as macOS lights
-	# its glass.
+	# its glass. The unit normal and rim mask depend only on the shape; the light is applied in `_rim_light`.
 	rx, ry = np.abs(fx) - w / 2 + rad, np.abs(fy) - h / 2 + rad
 	inCorner = (rx > 0) & (ry > 0)
 	rl = np.maximum(np.hypot(rx, ry), 1e-4)
-	nx = np.where(inCorner, np.sign(fx) * rx / rl, np.where(rx > ry, np.sign(fx), 0))
-	ny = np.where(inCorner, np.sign(fy) * ry / rl, np.where(rx > ry, 0, np.sign(fy)))
-	band = np.exp(np.minimum(sdf, 0) / max(1.5, .014 * short))
-	towards = nx * lx + ny * ly
-	facing = np.maximum(towards, 0) ** 2 * .9 + np.maximum(-towards, 0) ** 2 * .35 + .12
-	rimLight = (band * facing).astype(np.float32)
+	nx = np.where(inCorner, np.sign(fx) * rx / rl, np.where(rx > ry, np.sign(fx), 0)).astype(np.float16)
+	ny = np.where(inCorner, np.sign(fy) * ry / rl, np.where(rx > ry, 0, np.sign(fy))).astype(np.float16)
+	band = np.exp(np.minimum(sdf, 0) / max(1.5, .014 * short)).astype(np.float16)
 	hairline = (np.clip(1 + sdf / 1.25, 0, 1) * (.08 + .13 * oy**2)).astype(np.float32)
-	hit = (fx, fy, qx, qy, turn, x, ox, oy, into, rimLight, hairline)
+	hit = (fx, fy, qx, qy, turn, x, ox, oy, into, hairline, nx, ny, band)
 	for a in hit:
 		if isinstance(a, np.ndarray):
 			a.setflags(write=False)
@@ -665,6 +661,16 @@ def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
 		_GEOMETRY.clear()
 	_GEOMETRY[key] = hit
 	return hit
+
+
+def _rim_light(nx, ny, band, light) -> np.ndarray:
+	"""Rim light from the cached normal map and mask: `band * facing(dot(normal, light))`."""
+	lx, ly = light
+	norm = math.hypot(lx, ly) or 1.0
+	lx, ly = lx / norm, ly / norm
+	towards = nx.astype(np.float32) * np.float32(lx) + ny.astype(np.float32) * np.float32(ly)
+	facing = np.maximum(towards, 0) ** 2 * .9 + np.maximum(-towards, 0) ** 2 * .35 + .12
+	return (band.astype(np.float32) * facing).astype(np.float32)
 
 
 def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Optional[dict] = None):
@@ -682,7 +688,8 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	# lose their arc once the inset passes the corner radius, and every contour deeper than that is a sharp
 	# rectangle: that corner is the diagonal crease the bend used to fold. With the radius kept at the bevel width
 	# every contour stays an arc, and the slight blur removes the C0 kink where an arc meets a side.
-	fx, fy, qx, qy, turn, x, ox, oy, into, rimLight, hairline = _geometry(w, h, rad, squircle, depth, short, sdf, glass.light)
+	fx, fy, qx, qy, turn, x, ox, oy, into, hairline, nx, ny, band = _geometry(w, h, rad, squircle, depth, short, sdf)
+	rimLight = _rim_light(nx, ny, band, glass.light)
 	soft = boxBlur(big, max(1.0, glass.blur * short * .5))
 	zoom = max(.25, glass.zoom)
 	if collect is None:
@@ -722,7 +729,23 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	# falls off away from it.
 	inner = np.exp(np.minimum(sdf, 0) / (.18 * short))
 	amount = glass.tintAmount * ((1 - x) * 0.85 + x * (0.85 + 0.15 * inner))
-	out = out * (1 - amount[..., None]) + np.array(glass.tint, np.float32) * amount[..., None]
+	base = out * (1 - amount[..., None]) + np.array(glass.tint, np.float32) * amount[..., None]
+	geometry = (fx, fy, qx, qy, turn, x, ox, oy, into, hairline, nx, ny, band)
+	if collect is not None:
+		collect['base'] = base
+		collect['geometry'] = geometry
+		collect['short'] = short
+		collect['mask'] = np.clip(.5 - sdf, 0, 1)[..., None].astype(np.float32)
+	out = _relight_base(base, geometry, glass, w, h)
+	if collect is not None:
+		collect['face'] = out
+	return out
+
+
+def _relight_base(base: np.ndarray, geometry, glass: Glass, w: int, h: int) -> np.ndarray:
+	"""The light-dependent tail of `_liquid`, from a cached base face and normal map: side light, haze, rim and hairline."""
+	fx, fy, qx, qy, turn, x, ox, oy, into, hairline, nx, ny, band = geometry
+	out = base
 	lx, ly = glass.light
 	norm = math.hypot(lx, ly) or 1.0
 	side = (fx * lx + fy * ly) / (norm * .5 * math.hypot(w, h))  # -1 away from the light .. 1 toward it
@@ -740,13 +763,18 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		# Specular light (a bright line hugging the rim, brightest where it faces an upper-left key light) and a
 		# hairline edge with a faint light along the top and bottom: both are geometry only, see `_geometry`.
 		color = np.array(glass.color, np.float32)
+		rimLight = _rim_light(nx, ny, band, glass.light)
 		lit = np.clip(rimLight * glass.shine, 0, 1)[..., None]
 		out = out * (1 - lit) + color * lit
 		lit = (hairline * glass.shine)[..., None]
 		out = out * (1 - lit) + color * lit
-	if collect is not None:
-		collect['face'] = out
 	return out
+
+
+def relight_face(collect: dict, glass: Glass, w: int, h: int) -> np.ndarray:
+	"""Recompose a liquid face from the light-free parts cached in `collect` by `render(..., collect=...)`."""
+	out = _relight_base(collect['base'], collect['geometry'], glass, w, h)
+	return np.concatenate([np.clip(out, 0, 1), collect['mask']], axis=-1).astype(np.float32)
 
 
 _THREADS = max(1, min(4, (os.cpu_count() or 1)))
