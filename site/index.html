@@ -19,8 +19,8 @@
 <div class="wrap">
 <p class="stamp"><span>Oven-safe glass for PySide6</span></p>
 <h1>Refractive glass panes for Qt</h1>
-<p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; without a GL context, Rust, C and numpy kernels build the same face.</p>
-<p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
+<p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; without a GL context, Rust, C and numpy kernels build the same face. On top of the panes sits a glass UI kit: <code>GlassStyle</code> for stock Qt widgets and over thirty controls with spring motion.</p>
+<p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="#controls">Controls</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
 <a class="btn ghost" href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
 <img class="heroimg" src="assets/hero.png" alt="Large type behind three round glass lenses that bend the letters, a dark glass card and a frosted toolbar pill" width="1600" height="900">
 <pre class="install"><code>python3 -m venv .venv
@@ -45,6 +45,37 @@
 <p class="note">The CPU tier ignores a few GPU-only settings and does not merge panes. Borosilicate is licensed GPL-3.0-or-later. See <a href="docs/performance.html">performance</a> for what each tier does.</p>
 </section>
 
+<section id="controls" class="wrap">
+<h2>Glass controls</h2>
+<p>Panes are half of it. <code>GlassStyle</code> is a <code>QProxyStyle</code> that draws stock Qt widgets with glass faces, and the <code>Glass*</code> controls add the pieces Qt does not have. Text, icons, cursors and focus stay native; only the panel behind them turns to glass.</p>
+<img class="kit" src="assets/examples/glass-controls.png" width="2720" height="2680" alt="The glass UI kit over a pastel backdrop: buttons, fields, a combo box, check boxes, a slider, progress bar, segmented control, switches, colour swatches, tabs, sidebar rows, stat tiles, a sparkline card, settings rows, notifications, media controls, a toolbar, a stepper and button sizes" loading="lazy">
+<div class="grid">
+<div class="card"><h3>Stock widgets, glass faces</h3><p>With <code>GlassStyle</code> installed, a <code>QPushButton</code>, <code>QLineEdit</code>, <code>QComboBox</code>, <code>QSlider</code>, <code>QTabWidget</code>, <code>QMenu</code>, <code>QListWidget</code> and more draw glass when they carry a <code>glass</code> property. No subclassing.</p></div>
+<div class="card"><h3>Over thirty controls</h3><p>Switches, segmented controls, tab bars, steppers, search fields, sidebars, sheets, dialogs, popovers, menus, toasts, tooltips, media controls, stat and weather tiles, sparklines.</p></div>
+<div class="card"><h3>Spring motion</h3><p>Presses grow and stretch, switch and slider thumbs lift into lenses, segmented selections drag and spring, menus morph out of their trigger, dialogs swell, sheets snap and fling. Reduced motion snaps instead.</p></div>
+<div class="card"><h3>Faces on the GPU</h3><p>Inside a <code>GlassSurface</code> each control's face is a pane on the GPU layer, and the widget paints only its text and icons. Without a GPU, <code>GlassStyle</code> builds the same faces on the CPU.</p></div>
+<div class="card"><h3>Materials</h3><p><code>regular</code>, <code>clear</code>, <code>field</code> and <code>dark</code>, sized to the control. Any glass spec works too, so a button can be tinted glass.</p></div>
+<div class="card"><h3>Keyboard and focus</h3><p>Arrow, Page, Home and End keys across sliders, segments, tabs, sidebars, toolbars and steppers. Focus rings show for keyboard focus only.</p></div>
+</div>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtCore</span><span class="w"> </span><span class="kn">import</span> <span class="n">Qt</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span><span class="p">,</span> <span class="n">QPushButton</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
+
+<span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
+<span class="n">app</span><span class="o">.</span><span class="n">setStyle</span><span class="p">(</span><span class="n">pyrex</span><span class="o">.</span><span class="n">GlassStyle</span><span class="p">())</span>        <span class="c1"># stock widgets opt in with a `glass` property</span>
+
+<span class="n">surface</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSurface</span><span class="p">()</span>          <span class="c1"># control faces live on the GPU layer when one starts</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSearchField</span><span class="p">(</span><span class="n">surface</span><span class="p">)</span>
+<span class="n">search</span><span class="o">.</span><span class="n">setPlaceholderText</span><span class="p">(</span><span class="s1">'Search'</span><span class="p">)</span>
+<span class="n">mode</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSegmentedControl</span><span class="p">([</span><span class="s1">'Day'</span><span class="p">,</span> <span class="s1">'Week'</span><span class="p">,</span> <span class="s1">'Month'</span><span class="p">],</span> <span class="mi">1</span><span class="p">,</span> <span class="n">surface</span><span class="p">)</span>
+<span class="n">quiet</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSwitch</span><span class="p">(</span><span class="n">surface</span><span class="p">,</span> <span class="n">checked</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">level</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSlider</span><span class="p">(</span><span class="n">Qt</span><span class="o">.</span><span class="n">Orientation</span><span class="o">.</span><span class="n">Horizontal</span><span class="p">,</span> <span class="n">surface</span><span class="p">)</span>
+<span class="n">save</span> <span class="o">=</span> <span class="n">QPushButton</span><span class="p">(</span><span class="s1">'Save'</span><span class="p">,</span> <span class="n">surface</span><span class="p">)</span>
+<span class="n">save</span><span class="o">.</span><span class="n">setProperty</span><span class="p">(</span><span class="s1">'glass'</span><span class="p">,</span> <span class="s1">'regular'</span><span class="p">)</span>    <span class="c1"># a plain QPushButton, drawn as glass</span>
+</code></pre>
+<p class="note">Every control and its motion is in the <a href="docs/controls.html">controls reference</a>. <code>examples/glass_controls.py</code> lays out the whole kit.</p>
+</section>
+
 <section id="quickstart" class="wrap">
 <h2>Quick start</h2>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtCore</span><span class="w"> </span><span class="kn">import</span> <span class="n">QRectF</span>
@@ -65,9 +96,49 @@
 
 <section id="examples" class="wrap">
 <h2>Examples</h2>
-<p>Each is a short runnable script in <code>examples/</code>; add <code>--shot out.png</code> for a 2x screenshot. Everything on the glass (text, icons) is drawn with <code>setOverlay(paint)</code>, and the backdrops are painted in code.</p>
+<p>Each is a short runnable script in <code>examples/</code>; add <code>--shot out.png</code> for a 2x screenshot. The backdrops are painted in code. The first three are small working apps built from the glass controls; the rest draw their text and icons with <code>setOverlay(paint)</code>.</p>
 
 <article class="ex">
+<img src="assets/examples/music.png" width="1840" height="1200" alt="A music player: album art, a seek slider, round transport buttons, shuffle and repeat switches, a volume slider and a playlist" loading="lazy">
+<div><h3>Music</h3><p>A small working player: seek and volume sliders, round transport buttons, shuffle and repeat switches and a playlist, all real controls on one glass card.</p>
+<pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSurface</span><span class="p">(</span><span class="n">interactive</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<span class="n">view</span><span class="o">.</span><span class="n">setBackdrop</span><span class="p">(</span><span class="n">backdrop</span><span class="p">())</span>
+<span class="n">playlist</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassListWidget</span><span class="p">(</span><span class="n">view</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">16</span><span class="p">)</span>
+<span class="n">progress</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSlider</span><span class="p">(</span><span class="n">Qt</span><span class="o">.</span><span class="n">Orientation</span><span class="o">.</span><span class="n">Horizontal</span><span class="p">,</span> <span class="n">view</span><span class="p">)</span>
+<span class="n">play_button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="n">view</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">28</span><span class="p">)</span>
+<span class="n">shuffle</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSwitch</span><span class="p">(</span><span class="n">view</span><span class="p">,</span> <span class="n">checked</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="n">volume_badge</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassBadge</span><span class="p">(</span><span class="s1">'68%'</span><span class="p">,</span> <span class="n">view</span><span class="p">)</span>
+</code></pre></div>
+</article>
+
+<article class="ex flip">
+<img class="tall" src="assets/examples/todo.png" width="960" height="1240" alt="A to-do list: a task field with an Add button, an All/Open/Done picker, a Clear done button and a list of tasks with check boxes" loading="lazy">
+<div><h3>To-do</h3><p>Add tasks, tick them off, filter All, Open or Done and clear the finished ones. A field, a filled button, a segmented control, a destructive button, a badge and a list.</p>
+<pre class="hl"><code><span class="n">entry</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassLineEdit</span><span class="p">(</span><span class="n">view</span><span class="p">)</span>
+<span class="n">add_button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Add'</span><span class="p">,</span> <span class="n">view</span><span class="p">,</span> <span class="n">variant</span><span class="o">=</span><span class="s1">'filled'</span><span class="p">,</span> <span class="n">tint</span><span class="o">=</span><span class="s1">'#2f7cf6'</span><span class="p">)</span>
+<span class="n">filters</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSegmentedControl</span><span class="p">([</span><span class="s1">'All'</span><span class="p">,</span> <span class="s1">'Open'</span><span class="p">,</span> <span class="s1">'Done'</span><span class="p">],</span> <span class="mi">0</span><span class="p">,</span> <span class="n">view</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">18</span><span class="p">)</span>
+<span class="n">clear_button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Clear done'</span><span class="p">,</span> <span class="n">view</span><span class="p">,</span> <span class="n">destructive</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">18</span><span class="p">)</span>
+<span class="n">listing</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassListWidget</span><span class="p">(</span><span class="n">view</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">16</span><span class="p">)</span>
+<span class="n">badge</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassBadge</span><span class="p">(</span><span class="s1">'5 open'</span><span class="p">,</span> <span class="n">view</span><span class="p">)</span>
+</code></pre></div>
+</article>
+
+<article class="ex">
+<img class="tall" src="assets/examples/calculator.png" width="840" height="1280" alt="A calculator: a large display above a four by five keypad of glass keys, with a red clear key and a blue equals key" loading="lazy">
+<div><h3>Calculator</h3><p>A working calculator with keyboard input. Twenty glass keys with press physics: tinted operators, a destructive clear key and a filled equals key.</p>
+<pre class="hl"><code><span class="k">for</span> <span class="n">row</span><span class="p">,</span> <span class="n">keys</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">KEYS</span><span class="p">):</span>
+    <span class="k">for</span> <span class="n">col</span><span class="p">,</span> <span class="n">key</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">keys</span><span class="p">):</span>
+        <span class="n">button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">view</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">18</span><span class="p">,</span>
+                                       <span class="n">destructive</span><span class="o">=</span><span class="p">(</span><span class="n">key</span> <span class="o">==</span> <span class="s1">'AC'</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="ow">in</span> <span class="p">(</span><span class="s1">'÷'</span><span class="p">,</span> <span class="s1">'×'</span><span class="p">,</span> <span class="s1">'−'</span><span class="p">,</span> <span class="s1">'+'</span><span class="p">):</span>
+            <span class="n">button</span><span class="o">.</span><span class="n">setTint</span><span class="p">(</span><span class="s1">'#6db8ff'</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="o">==</span> <span class="s1">'='</span><span class="p">:</span>
+            <span class="n">button</span><span class="o">.</span><span class="n">setVariant</span><span class="p">(</span><span class="s1">'filled'</span><span class="p">)</span>
+            <span class="n">button</span><span class="o">.</span><span class="n">setTint</span><span class="p">(</span><span class="s1">'#3b82f6'</span><span class="p">)</span>
+</code></pre></div>
+</article>
+
+<article class="ex flip">
 <img src="assets/examples/media-player.png" width="2400" height="1520" alt="A now-playing card with album art, progress bar and round transport buttons over a sunset" loading="lazy">
 <div><h3>Media player</h3><p>A now-playing card, round transport buttons and an up-next pill, in liquid and frost glass over generated album art.</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
@@ -84,7 +155,7 @@
 </code></pre></div>
 </article>
 
-<article class="ex flip">
+<article class="ex">
 <img src="assets/examples/weather.png" width="2400" height="1520" alt="A weather widget with a large temperature, an hourly strip and a six-day outlook over an evening sky" loading="lazy">
 <div><h3>Weather</h3><p>Three tinted liquid cards: a big temperature, an hourly strip and a 6-day outlook over an evening sky.</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
@@ -97,7 +168,7 @@
 </code></pre></div>
 </article>
 
-<article class="ex">
+<article class="ex flip">
 <img src="assets/examples/settings.png" width="2400" height="1520" alt="A frosted sidebar beside a liquid-glass preferences sheet with a slider, appearance picker and toggles" loading="lazy">
 <div><h3>Settings</h3><p>A frosted sidebar beside a liquid-glass preferences sheet. Two styles in one view.</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
@@ -109,7 +180,7 @@
 </code></pre></div>
 </article>
 
-<article class="ex flip">
+<article class="ex">
 <img src="assets/examples/toolbar-merge.png" width="2400" height="1520" alt="Round glass buttons ten pixels apart melting into one blob, with two separate lenses above" loading="lazy">
 <div><h3>Toolbar merge <span class="tag">GPU</span></h3><p>Round buttons 10 px apart melt into one blob with <code>merge=True</code>; a pane just outside <code>merge_distance</code> stays separate. This one needs an OpenGL 4.1 context.</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">merge</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mi">80</span><span class="p">)</span>
@@ -122,7 +193,7 @@
 </code></pre></div>
 </article>
 
-<article class="ex">
+<article class="ex flip">
 <img src="assets/examples/photo-viewer.png" width="2400" height="1520" alt="A landscape photo with a glass caption card, round action buttons and a thumbnail strip" loading="lazy">
 <div><h3>Photo viewer</h3><p>A landscape with a glass caption card, round action buttons and a thumbnail strip, all sharing one style.</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">use_gpu</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
@@ -157,6 +228,7 @@
 <li><a href="docs/styles.html">Styles</a> every setting, tint formats</li>
 <li><a href="docs/edges.html">Edges</a> the bevel cross-section</li>
 <li><a href="docs/widgets.html">Widgets</a> <code>GlassView</code> and <code>GlassPane</code></li>
+<li><a href="docs/controls.html">Controls</a> the glass UI kit, <code>GlassSurface</code>, motion and materials</li>
 <li><a href="docs/effects.html">Effects, QML and styles</a> <code>GlassEffect</code>, the QML module, <code>GlassStyle</code></li>
 <li><a href="docs/merging.html">Merging</a> which panes merge and how far</li>
 <li><a href="docs/performance.html">Performance</a> rendering tiers and the Rust kernel</li>

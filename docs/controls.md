@@ -12,7 +12,8 @@ import borosilicate as pyrex
 
 app = QApplication([])
 button = pyrex.GlassPushButton('Open')
-search = pyrex.GlassSearchField(placeholder='Search')
+search = pyrex.GlassSearchField()
+search.setPlaceholderText('Search')
 toggle = pyrex.GlassSwitch(checked=True)
 ```
 

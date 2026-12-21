@@ -39,6 +39,8 @@ h2{font-size:1.8rem;letter-spacing:-.015em;margin:0 0 14px}
 .ex.flip{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}.ex.flip img{order:2}
 .ex>*{min-width:0}
 .ex img{width:100%;max-width:100%;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px -25px rgba(30,20,100,.5)}
+.ex img.tall{width:auto;max-height:600px;justify-self:center}
+.kit{display:block;width:100%;max-width:820px;margin-left:auto!important;margin-right:auto!important;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px -25px rgba(30,20,100,.5);margin:18px 0 26px}
 .ex h3{margin:0 0 4px;font-size:1.3rem}.ex p{margin:0 0 6px;color:var(--mut)}.ex pre{font-size:.8rem}
 .links{padding-left:1.2em}.links li{margin:6px 0}
 .foot{margin-top:40px;border-top:1px solid var(--line);padding:26px 0;color:var(--mut);font-size:.92rem}.foot p{margin:6px 0}.small{font-size:.8rem}
