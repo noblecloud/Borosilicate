@@ -759,8 +759,14 @@ class GlassView(QWidget):
 		return False
 
 	def _scheduleHostPrune(self):
-		if self._hostFaces and not self._hostPruneTimer.isActive():
-			self._hostPruneTimer.start()
+		if self._gl is None or not self._hostFaces or self._hostPruneTimer.isActive():
+			return
+		# Only tuple slots (list rows, tab indices, menu items) can go stale without a paint removing them.
+		for entry in self._hostFaces.values():
+			slot = entry.get('slot')
+			if isinstance(slot, tuple) and slot:
+				self._hostPruneTimer.start()
+				return
 
 	def _pruneHostFaces(self):
 		if self._gl is None or not self._hostFaces:

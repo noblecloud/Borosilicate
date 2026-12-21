@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Idle redraw: hidden spinners, indeterminate progress bars, loading buttons and steppers now stop their timers when
+  hidden (and spinner/loading animation resumes on show), a toast's auto-dismiss timer stops when hidden, and a
+  stepper cancels hold/repeat on hide or focus loss. Hosted control faces only schedule the host prune timer when a
+  row/tab/item face can actually go stale, instead of on every paint. Add per-tier idle tests (CPU, RHI, OpenGL)
+  that assert zero paints and zero timer ticks over 2 s once settled, plus control timer tests.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

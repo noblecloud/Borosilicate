@@ -98,7 +98,8 @@ drop their own face and the group draws one for all of them.
 - `GlassPushButton` and `GlassToolButton` accept `size='sm'|'md'|'lg'` (28/32/40 px, padding 12/14/16, font 13/13/14),
   `variant='glass'|'filled'`, `destructive=`, `tint=`, `size=` and `loading=`, with `setSize`, `setVariant`,
   `setDestructive`, `setTint`, `setLoading`, `loadingProgress`, `pressProgress` and `advancePress`. Loading shows a
-  spinner and blocks clicks and keys while keeping focus.
+  spinner and blocks clicks and keys while keeping focus; a hidden button pauses its loading animation and resumes it
+  when shown again.
 - `GlassSwitch` drags, taps, cancels a quick vertical swipe, suppresses the click after a drag, springs its thumb and
   colour, and toggles with Space/Enter.
 - `GlassSlider` keeps native QSlider behaviour, lifts the thumb into a lens with a magnified, thicker track overlay
@@ -112,8 +113,9 @@ drop their own face and the group draws one for all of them.
 - `GlassCheckBox`, `GlassRadioButton`, `GlassColorSwatch` and `GlassListRow` grow on press; rows and swatches emit
   `clicked` on release and rows also respond to Enter/Space.
 - `GlassProgressBar` determines from `minimum`/`maximum`/`value`; `setRange(0, 0)` or `setIndeterminate(True)` runs a
-  travelling bar, with `progressPhase` and `advanceProgress`.
-- `GlassSpinner` lights eight spokes in turn; `advance` rotates the phase.
+  travelling bar while visible (it pauses when hidden), with `progressPhase` and `advanceProgress`.
+- `GlassSpinner` lights eight spokes in turn; `advance` rotates the phase. A started spinner pauses while hidden and
+  resumes when shown again (`isRunning()` is false while hidden); `stop()` ends it for good.
 - `GlassToolBar` adds `addTitle(title, subtitle='')`, `setTitle`, `titleWidget` and `addSpacer()`, and moves focus
   between its buttons with Left/Right/Home/End.
 - `GlassSidebar` moves selection with Up/Down/Home/End, collapses rows with Left (or `setCollapsed(True)` /

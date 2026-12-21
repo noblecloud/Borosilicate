@@ -418,6 +418,9 @@ class _GlassMixin:
 		_ensureHitTarget(self)
 		super().showEvent(event)
 
+	def hideEvent(self, event):
+		super().hideEvent(event)
+
 	def configureGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None):
 		_configure(self, glass, radius, squircle)
 		return self
@@ -683,7 +686,8 @@ class _ButtonMixin(_PressGlassMixin):
 		self._loadSpring.set(1.0 if loading else 0.0)
 		if self._loadSpring.settled:
 			self._loadStep(0.0)
-		self._loadClock.start()
+		if self.isVisible():
+			self._loadClock.start()
 		self._announceLoading()
 		self._syncButtonColors()
 		self.update()
@@ -713,8 +717,25 @@ class _ButtonMixin(_PressGlassMixin):
 		return True
 
 	def _startLoading(self):
-		self._spinnerTimer.start()
+		if self.isVisible():
+			self._spinnerTimer.start()
 		self.setProperty('loading', True)
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		if not hasattr(self, '_spinnerTimer'):
+			return
+		if self._loading or not self._loadSpring.settled:
+			self._spinnerTimer.start()
+		if not self._loadSpring.settled:
+			self._loadClock.start()
+
+	def hideEvent(self, event):
+		if hasattr(self, '_spinnerTimer'):
+			self._spinnerTimer.stop()
+		if hasattr(self, '_loadClock'):
+			self._loadClock.stop()
+		super().hideEvent(event)
 
 	def _announceLoading(self):
 		"""Loading is a state a screen reader hears: the accessible description says so and the event is posted."""
@@ -1130,7 +1151,8 @@ class GlassProgressBar(_GlassMixin, QProgressBar):
 		"""Switch between a determinate fill and a travelling indeterminate bar."""
 		self.setProperty('indeterminate', bool(indeterminate))
 		if indeterminate:
-			self._progressTimer.start()
+			if self.isVisible():
+				self._progressTimer.start()
 		else:
 			self._progressTimer.stop()
 			self._progressPhase = 0.0
@@ -1160,7 +1182,8 @@ class GlassProgressBar(_GlassMixin, QProgressBar):
 		before = self.isIndeterminate()
 		super().setRange(minimum, maximum)
 		if self.isIndeterminate() and not before:
-			self._progressTimer.start()
+			if self.isVisible():
+				self._progressTimer.start()
 		elif not self.isIndeterminate() and before:
 			self._progressTimer.stop()
 			self._progressPhase = 0.0
@@ -2851,17 +2874,33 @@ class GlassStepper(_GlassMixin, QWidget):
 				return
 		super().mousePressEvent(event)
 
+	def _stopRepeat(self):
+		self._repeatDirection = 0
+		self._holdTimer.stop()
+		self._repeatTimer.stop()
+		if self._dragDirection:
+			self._dragDirection = 0
+			self._press.up()
+			if self.isVisible():
+				self._pressClock.start()
+			else:
+				for spring in self._press.springs:
+					spring.stop()
+
 	def mouseReleaseEvent(self, event):
 		if event.button() == Qt.MouseButton.LeftButton and self._dragDirection:
-			self._dragDirection = 0
-			self._repeatDirection = 0
-			self._holdTimer.stop()
-			self._repeatTimer.stop()
-			self._press.up()
-			self._pressClock.start()
+			self._stopRepeat()
 			event.accept()
 			return
 		super().mouseReleaseEvent(event)
+
+	def hideEvent(self, event):
+		self._stopRepeat()
+		super().hideEvent(event)
+
+	def focusOutEvent(self, event):
+		self._stopRepeat()
+		super().focusOutEvent(event)
 
 	def keyPressEvent(self, event):
 		if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Down):
@@ -2938,6 +2977,7 @@ class GlassSpinner(_GlassMixin, QWidget):
 		self.setFixedSize(size, size)
 		self.setAccessibleName('Loading')
 		self._angle = 0
+		self._wanted = False
 		self._timer = QTimer(self)
 		self._timer.setInterval(90)
 		self._timer.timeout.connect(self.advance)
@@ -2951,12 +2991,24 @@ class GlassSpinner(_GlassMixin, QWidget):
 		return self._timer.isActive()
 
 	def start(self, interval: int | None = None):
+		self._wanted = True
 		if interval is not None:
 			self._timer.setInterval(max(8, int(interval)))
-		self._timer.start()
+		if self.isVisible():
+			self._timer.start()
 
 	def stop(self):
+		self._wanted = False
 		self._timer.stop()
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		if self._wanted and not self._timer.isActive():
+			self._timer.start()
+
+	def hideEvent(self, event):
+		self._timer.stop()
+		super().hideEvent(event)
 
 	def advance(self):
 		self._angle = (self._angle + 45) % 360
@@ -4185,6 +4237,10 @@ class GlassToast(GlassNotification):
 		super().showEvent(event)
 		if self._duration > 0 and not self._timer.isActive():
 			self._timer.start(self._duration)
+
+	def hideEvent(self, event):
+		self._timer.stop()
+		super().hideEvent(event)
 
 	def dismiss(self):
 		self._timer.stop()
