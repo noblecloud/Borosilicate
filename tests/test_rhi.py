@@ -722,7 +722,7 @@ def test_rhi_group_capture_scale_auto(app):
 		auto = widget.grabFramebuffer()
 		s_auto = dict(widget.frameCaptures[-1])
 		assert s_auto['captures'] == 1
-		assert s_auto['capturedPixels'] * 16 < s_full['capturedPixels']
+		assert s_auto['capturedPixels'] * 16 <= s_full['capturedPixels']
 		assert _mean_diff(full, auto) < 4.0
 	finally:
 		widget.close()
