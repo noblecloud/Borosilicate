@@ -38,6 +38,7 @@ from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import model, readability
+from . import telemetry as _telemetry
 from .checker import grid as checker_grid
 
 
@@ -188,8 +189,9 @@ class GlassView(QWidget):
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, merge: bool = False,
 	             merge_distance: float = 80.0, interactive: bool = True, gpu_tier: str | None = None,
-	             adaptive: bool = False):
+	             adaptive: bool = False, telemetry=None):
 		super().__init__(parent)
+		self._telemetry = _telemetry.resolve_telemetry(telemetry)
 		self._panes: list[GlassPane] = []
 		self._adaptive = bool(adaptive)
 		self._adaptStates: dict = {}
@@ -327,6 +329,7 @@ class GlassView(QWidget):
 			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
+			view._telemetry = self._telemetry
 			view.failed.connect(self._glFailed, Qt.ConnectionType.QueuedConnection)
 			view.lower()
 			view.show()
@@ -347,6 +350,7 @@ class GlassView(QWidget):
 			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
+			view._telemetry = self._telemetry
 			view.failed.connect(self._rhiFailed, Qt.ConnectionType.QueuedConnection)
 			view.lower()
 			view.show()
@@ -401,6 +405,22 @@ class GlassView(QWidget):
 	def gpu_tier(self) -> str:
 		"""The GPU tier in use: `'rhi'`, `'opengl'` or `'cpu'`."""
 		return self._gpu_tier
+
+	@property
+	def telemetry(self):
+		"""The opt-in `Telemetry` attached to this view, or `None` when disabled with `telemetry=False`."""
+		return self._telemetry
+
+	@telemetry.setter
+	def telemetry(self, value) -> None:
+		self.setTelemetry(value)
+
+	def setTelemetry(self, value=None) -> None:
+		"""Attach or replace the view's `Telemetry` (`None`/`True` uses the process default, `False` turns it off)."""
+		self._telemetry = _telemetry.resolve_telemetry(value)
+		if self._gl is not None:
+			self._gl._telemetry = self._telemetry
+		self.update()
 
 	def _paneItems(self):
 		return [pane for pane in self._panes if getattr(pane, 'visible', True)]
@@ -986,6 +1006,16 @@ class GlassView(QWidget):
 	def paintEvent(self, event):
 		if self._gl is not None:
 			return
+		tel = self._telemetry
+		if tel is not None and tel.enabled:
+			started = tel.now()
+			with tel.time('cpu.paint'):
+				redrawn = self._paintCpu(tel)
+			tel.frame(started, redrawn or (), ms=(tel.now() - started) * 1000.0)
+		else:
+			self._paintCpu(None)
+
+	def _paintCpu(self, tel=None):
 		if self._backdrop is None or self._cpuGround is None:
 			self._refreshBackdrop()
 		adapted = self._resolvePaneAdaptation() if self._adaptive else None
@@ -994,7 +1024,8 @@ class GlassView(QWidget):
 		dpr = self.devicePixelRatioF()
 		gh, gw = self._cpuGround.shape[:2]
 		viewRect = QRectF(self.rect())
-		for pane in self._panes:
+		redrawn = [] if tel is not None else None
+		for index, pane in enumerate(self._panes):
 			if not getattr(pane, 'visible', True):
 				continue
 			# A pane can hang outside the view (dragged, or a window clamped smaller than its layout): render only
@@ -1012,11 +1043,18 @@ class GlassView(QWidget):
 				y = max(0, min(gh - 1, int(round(r.y() * dpr))))
 				w = max(1, min(gw - x, int(round(r.width() * dpr))))
 				h = max(1, min(gh - y, int(round(r.height() * dpr))))
-				face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, style, pane.squircle)
+				if tel is not None:
+					with tel.time('cpu.face'):
+						face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, style, pane.squircle)
+				else:
+					face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, style, pane.squircle)
 				hit = (key, arrayToImage(face))
 				self._cpuCache[id(pane)] = hit
 			painter.drawImage(r, hit[1])
+			if redrawn is not None:
+				redrawn.append(getattr(pane, 'name', '') or f'pane-{index}')
 		painter.end()
+		return redrawn
 
 	def _paneAt(self, pos: QPointF):
 		for pane in reversed(self._panes):
@@ -1066,6 +1104,6 @@ class GlassSurface(GlassView):
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, gpu_tier: str | None = None,
 	             merge: bool = False, merge_distance: float = 80.0, interactive: bool = False,
-	             adaptive: bool = False):
+	             adaptive: bool = False, telemetry=None):
 		super().__init__(backdrop, parent, use_gpu=use_gpu, merge=merge, merge_distance=merge_distance,
-		                 interactive=interactive, gpu_tier=gpu_tier, adaptive=adaptive)
+		                 interactive=interactive, gpu_tier=gpu_tier, adaptive=adaptive, telemetry=telemetry)

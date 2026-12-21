@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
 from PySide6.QtWidgets import QStyleOptionButton, QStyleOptionToolButton
 
 from . import model, readability
+from . import telemetry as _telemetry
 from ._ink import checkPath, focusHalo, raisedKnob, roundedPath, specularRim
 from .palette import accent, isDark, role, withAlpha
 from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
@@ -661,7 +662,13 @@ class GlassStyle(QProxyStyle):
 		crop = ground[y0c:y1c, x0c:x1c]
 		if (y1c - y0c, x1c - x0c) != (h, w):
 			crop = _fitArray(crop, w, h)
-		face = model.render(crop, 0, 0, w, h, max(0.0, radius) * dpr, glass, squircle)
+		tel = _telemetry.default_telemetry()
+		if tel.enabled:
+			with tel.time('cpu.face'):
+				face = model.render(crop, 0, 0, w, h, max(0.0, radius) * dpr, glass, squircle)
+			tel.tick('cpu.control')
+		else:
+			face = model.render(crop, 0, 0, w, h, max(0.0, radius) * dpr, glass, squircle)
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)

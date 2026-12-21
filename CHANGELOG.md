@@ -9,6 +9,20 @@
   and control `setAdaptive()` so control ink and glass faces adapt over bright or busy backdrops while default
   rendering stays pixel-identical. Static backdrop statistics in v1; no live GPU readback. Add `tests/test_readability.py`,
   `tests/test_adaptive_readability.py` and docs.
+- Add opt-in, Qt-free `borosilicate.telemetry`: named count/ms counters, `time()` context manager,
+  one-off boot marks, recent frame timestamps with redrawn panes, and per-pane redraw counters/timestamps.
+  Off by default with a fast disabled path; expose it module-wide or per `GlassView`/`GlassSurface`
+  (`telemetry=True`, `Telemetry(...)`, `setTelemetry()`), with counters at CPU face/pane draws, widget
+  faces, and the OpenGL/RHI paint, pass, draw, backdrop-copy and merge points. Documented in
+  `docs/performance.md` and covered by `tests/test_telemetry.py`.
+- Add closed-form spring conformance tests (`tests/test_glass_motion_conformance.py`): independent
+  damped-oscillator reference and stored samples at sparse timesteps and 0/60/120/165 Hz, retargeting
+  with velocity, settle thresholds, instant/snap behavior and reduced-motion snapping.
+- Add deterministic pass-count, uniform-packing and CPU pixel/parameter-sweep tests
+  (`tests/render_pass_harness.py`, `tests/test_render_pass_and_pixels.py`): merged-pane draw/pass/copy
+  counts against both merge planners, chunking, single-pass shadow ink draw count, RHI std140 packing
+  across styles/radii/member counts, alpha/parameter sweeps and stored pixel samples. Real-GPU parity
+  cases stay in the existing windowed tests and skip on offscreen.
 - Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
   matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
   `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.
