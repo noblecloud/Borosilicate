@@ -12,7 +12,8 @@ from borosilicate.controls import GlassPushButton, GlassSearchField, GlassSwitch
 
 app = QApplication([])
 button = GlassPushButton('Open')
-search = GlassSearchField(placeholder='Search')
+search = GlassSearchField()
+search.setPlaceholderText('Search')
 toggle = GlassSwitch(checked=True)
 ```
 

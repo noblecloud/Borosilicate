@@ -178,6 +178,9 @@ mouse move, not once at the end.</p>
 <li>When a GPU tier is active, a transparent child widget fills the view and draws everything: a <code>QRhiWidget</code> on the
   <code>'rhi'</code> tier or a <code>QOpenGLWidget</code> on the <code>'opengl'</code> tier. It is transparent to the mouse, so the view receives the
   events.</li>
+<li>A GPU view also hosts <code>GlassStyle</code> child controls: their glass faces are registered as panes on the GPU layer,
+  mapped to the widget and synced on move, resize, show/hide, stacking and destruction. <code>GlassSurface</code> is a
+  <code>GlassView</code> subclass with <code>interactive=False</code> by default for this; see <a href="controls.html">Glass controls</a>.</li>
 </ul>
 <h3 id="using-the-cpu-model-on-your-own-painter">Using the CPU model on your own painter</h3>
 <p>You do not have to use <code>GlassView</code>. The model is Qt-free, so you can build a pane's face as an array and paint it
@@ -243,6 +246,10 @@ you, and you rarely need to build one yourself.</p>
 <tr>
 <td><code>name</code></td>
 <td>A string you can use to tell panes apart.</td>
+</tr>
+<tr>
+<td><code>visible</code></td>
+<td>Default <code>True</code>; set <code>False</code> to skip drawing the pane while keeping its place in the stack.</td>
 </tr>
 </tbody>
 </table>

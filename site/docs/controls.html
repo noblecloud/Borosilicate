@@ -29,21 +29,24 @@
 <h1 id="glass-controls">Glass controls</h1>
 <p><code>borosilicate.controls</code> is a reusable glass UI kit built on <code>GlassStyle</code>. Standard Qt controls keep their native text,
 icons, focus, hover and pressed states and draw a glass face in place of their panel. Custom controls use the same
-<code>PE_Widget</code> face, so they sit over a painted backdrop, a <code>GlassView</code> pane or another glass card.</p>
+<code>PE_Widget</code> face, so they sit over a painted backdrop, a <code>GlassView</code> pane or another glass card. On a GPU surface
+(<code>GlassSurface</code>, or any <code>GlassView</code> with an active GPU tier) the glass faces are hosted as panes on the GPU layer,
+with the CPU tier kept as fallback.</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.controls</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassPushButton</span><span class="p">,</span> <span class="n">GlassSearchField</span><span class="p">,</span> <span class="n">GlassSwitch</span>
 
 <span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
 <span class="n">button</span> <span class="o">=</span> <span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Open'</span><span class="p">)</span>
-<span class="n">search</span> <span class="o">=</span> <span class="n">GlassSearchField</span><span class="p">(</span><span class="n">placeholder</span><span class="o">=</span><span class="s1">'Search'</span><span class="p">)</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">GlassSearchField</span><span class="p">()</span>
+<span class="n">search</span><span class="o">.</span><span class="n">setPlaceholderText</span><span class="p">(</span><span class="s1">'Search'</span><span class="p">)</span>
 <span class="n">toggle</span> <span class="o">=</span> <span class="n">GlassSwitch</span><span class="p">(</span><span class="n">checked</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 </code></pre>
 <p>Every wrapper installs <code>GlassStyle</code> on itself when the application style is not already a <code>GlassStyle</code>. Install
 <code>app.setStyle(GlassStyle())</code> for app-wide styling and style sheet selection; per-widget style under a parent style
 sheet follows Qt's usual proxy style limits.</p>
 <h2 id="shared-api">Shared API</h2>
-<p>Every control accepts <code>glass=</code> (a spec or a <code>Glass</code>, default <code>DEFAULT_GLASS</code> which is <code>{'style': 'liquid', 'look':
-'thin'}</code>), <code>radius=</code> (stored as <code>glassRadius</code>) and <code>squircle=</code> (stored as <code>glassSquircle</code>), and has
+<p>Every control accepts <code>glass=</code> (a spec or a <code>Glass</code>, default <code>DEFAULT_GLASS</code> which is <code>GLASS_REGULAR</code>, the measured
+regular material), <code>radius=</code> (stored as <code>glassRadius</code>) and <code>squircle=</code> (stored as <code>glassSquircle</code>), and has
 <code>setGlass(glass, radius=None, squircle=None)</code>. The dynamic properties <code>glass</code>, <code>glassRadius</code>, <code>glassSquircle</code> and
 <code>glassBackdrop</code> work on any widget the style can see, so plain Qt widgets can opt in without a wrapper.</p>
 <ul>
@@ -53,6 +56,99 @@ sheet follows Qt's usual proxy style limits.</p>
 <li><code>glassSquircle</code>: continuous-curvature corners (default the style's <code>squircle</code>).</li>
 <li><code>glassBackdrop</code>: a <code>QImage</code> or image path to use as the ground instead of capturing what is behind the widget.</li>
 </ul>
+<h2 id="motion-and-materials">Motion and materials</h2>
+<p><code>borosilicate.motion</code> is Qt-free: damped springs use the analytic solution with <code>dt</code> clamped to 0.1 s and settle at
+value error 1e-4 and velocity 1e-3; <code>set(target, instant, velocity)</code> starts toward a target, and reduced motion snaps
+<code>set()</code> values immediately. <code>PressPhysics</code> holds the press feel and pointer light:</p>
+<ul>
+<li>Mouse press grows the longer side by 6 px with press spring <code>[417.6, 29.2]</code> and release <code>[230, 23.7]</code>; touch grows
+  15 px with <code>[515, 27.3]</code> and <code>[250, 11.8]</code>. Dragging stretches along the drag, squashes across, follows up to 8 px
+  and rubber-bands; keyboard Enter/Space presses stay active at least 120 ms; disabled controls do not press.</li>
+<li><code>SwitchPhysics</code>: position and colour springs <code>[1000, 80]</code>, lift <code>[2000, 80]</code>, drag threshold 4 px, vertical swipe
+  (&gt;10 px and past the horizontal movement by 4 px) cancels, thumb scale 0.65 to 0.9, face opacity 1 to 0.15, and
+  overshoot beyond either end is divided by 22.</li>
+<li><code>SliderPhysics</code>: lift <code>[2000, 80]</code>, thumb scale 0.6 to 1 and face opacity 1 to 0.05 while held.</li>
+<li><code>SegmentPhysics</code>: rest selection <code>[1024, 58.9]</code> (position), <code>[676, 47.8]</code> (lift); drag <code>[2500, 94, 576, 44.2]</code>;
+  drag threshold 6 px; selection lifts, grows and bends labels while held. Used by <code>GlassSegmentedControl</code> and
+  <code>GlassTabBar</code>, with Left/Right/Home/End keyboard navigation.</li>
+<li><code>MenuMorph</code>: open <code>[600, 46]</code>, close <code>[121, 15.4]</code>, with the 21-point fall, inset and tilt curves; <code>DialogMotion</code>
+  swells from scale 0.92 to 1 with open <code>[520, 42]</code>, close <code>[900, 60]</code>, opacity ramping over the first 0.6 of the
+  spring and scrim following it; <code>SheetPhysics</code> settles with <code>[380, 39]</code>, throws with <code>[380, 31]</code>, closes past 0.25
+  of the way toward closed or on a flick above 0.4 px/ms, starts drags past 4 px and rubber-bands past either end.</li>
+</ul>
+<p>Widgets run their springs through a small 60 fps timer and expose deterministic stepping helpers for tests:
+<code>advancePress(ms)</code>, <code>advanceSwitch(ms)</code>, <code>advanceSlider(ms)</code>, <code>advanceSegments(ms)</code>, <code>advanceMenu(ms)</code>,
+<code>advanceDialog(ms)</code>, <code>advanceSheet(ms)</code>, <code>advancePopover(ms)</code> and <code>advanceProgress(ms)</code>.</p>
+<p>Neutral material tokens are <code>regular</code>, <code>clear</code>, <code>field</code> and <code>dark</code> (<code>borosilicate.materials</code>, <code>model.MATERIALS</code>,
+<code>GLASS_REGULAR</code>, <code>GLASS_CLEAR</code>, <code>GLASS_FIELD</code>, <code>GLASS_DARK</code>). <code>materials.tokens(name, radius, dark=None)</code> returns the
+size-scaled values: refraction height <code>min(20, radius / 2)</code>, refraction amount <code>-min(60, radius)</code> regular (clear is
+<code>-60</code>), bleed <code>0.7 * radius</code>, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
+alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
+spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
+accepted, including GPU panes; fields use <code>field</code>, while buttons, switches, sliders and surfaces accept any preset.</p>
+<h2 id="control-behaviour">Control behaviour</h2>
+<ul>
+<li><code>GlassPushButton</code> and <code>GlassToolButton</code> accept <code>size='sm'|'md'|'lg'</code> (28/32/40 px, padding 12/14/16, font 13/13/14),
+  <code>variant='glass'|'filled'</code>, <code>destructive=</code>, <code>tint=</code>, <code>size=</code> and <code>loading=</code>, with <code>setSize</code>, <code>setVariant</code>,
+  <code>setDestructive</code>, <code>setTint</code>, <code>setLoading</code>, <code>loadingProgress</code>, <code>pressProgress</code> and <code>advancePress</code>. Loading shows a
+  spinner and blocks clicks and keys while keeping focus.</li>
+<li><code>GlassSwitch</code> drags, taps, cancels a quick vertical swipe, suppresses the click after a drag, springs its thumb and
+  colour, and toggles with Space/Enter.</li>
+<li><code>GlassSlider</code> keeps native QSlider behaviour, lifts the thumb into a lens with a magnified, thicker track overlay
+  and a fainter face while pressed, and supports arrow/Page/Home/End keys.</li>
+<li><code>GlassSegmentedControl</code> and <code>GlassTabBar</code> share the selection engine; both drag with a threshold, spring and lift,
+  and use Left/Right/Home/End. <code>GlassTabBar</code> adds <code>addTab</code>, <code>insertTab</code>, <code>removeTab</code>, <code>tabText</code> and <code>setTabText</code>.</li>
+<li><code>GlassStepper</code> is a two-zone glass capsule with <code>value</code>, <code>setValue</code>, <code>minimum</code>, <code>maximum</code>, <code>singleStep</code>, <code>stepBy</code>,
+  <code>increase</code>, <code>decrease</code>, <code>valueChanged</code>, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.</li>
+<li><code>GlassLineEdit</code> and <code>GlassSearchField</code> draw focus rings for keyboard focus only, support <code>size</code>, <code>clearable</code>, a
+  <code>trailing</code> widget or action via <code>setTrailingWidget</code>, and keep the built-in clear button on search fields.</li>
+<li><code>GlassCheckBox</code>, <code>GlassRadioButton</code>, <code>GlassColorSwatch</code> and <code>GlassListRow</code> grow on press; rows and swatches emit
+  <code>clicked</code> on release and rows also respond to Enter/Space.</li>
+<li><code>GlassProgressBar</code> determines from <code>minimum</code>/<code>maximum</code>/<code>value</code>; <code>setRange(0, 0)</code> or <code>setIndeterminate(True)</code> runs a
+  travelling bar, with <code>progressPhase</code> and <code>advanceProgress</code>.</li>
+<li><code>GlassSpinner</code> lights eight spokes in turn; <code>advance</code> rotates the phase.</li>
+<li><code>GlassToolBar</code> adds <code>addTitle(title, subtitle='')</code>, <code>setTitle</code>, <code>titleWidget</code> and <code>addSpacer()</code>, and moves focus
+  between its buttons with Left/Right/Home/End.</li>
+<li><code>GlassSidebar</code> moves selection with Up/Down/Home/End, collapses rows with Left (or <code>setCollapsed(True)</code> /
+  <code>toggleCollapsed</code>) and expands with Right, exposing <code>isCollapsed</code> and <code>collapsedChanged</code>.</li>
+<li><code>GlassDialog</code> swells from 0.92 to 1, scales and fades the whole dialog (face, children and text) through a
+  graphics effect, shows a scrim widget behind its parent and asks
+  to close on Escape, an outside press or scrim click when <code>dismissible=True</code> (default). <code>dismiss()</code>/<code>reject()</code> use
+  the close spring; <code>close()</code> is immediate. <code>dialogProgress</code>, <code>dialogScale</code>, <code>scrimOpacity</code>, <code>advanceDialog</code> and
+  <code>dialogPaintRect</code> expose the animation. A non-dismissible dialog ignores Escape and outside presses.</li>
+<li><code>GlassMenu</code> morphs from its trigger box to the card on <code>popup()</code> when <code>setTrigger(widget)</code> is used (custom menu
+  attributes <code>glassMenuAlign</code>), focuses the first enabled item, and has <code>closeAnimated()</code> / <code>advanceMenu()</code> for the
+  release spring; Escape runs the close animation. Row highlight plates stay on the style.</li>
+<li><code>GlassSheet</code> opens over its parent with <code>open()</code>, snaps between <code>snap_points</code> (fractions or px), drags with rubber
+  banding, flicks, closes past the threshold, handles Escape/Up/Down and shows a scrim, and exposes <code>sheetPhysics</code>,
+  <code>activeSnapPoint</code>, <code>setActiveSnapPoint</code>, <code>activeIndex</code> and <code>advanceSheet</code>.</li>
+<li><code>GlassPopover</code> keeps immediate <code>show()</code>; <code>showAnimated()</code> / <code>hideAnimated()</code> fade with the dialog timing.</li>
+<li><code>GlassNotification</code> / <code>GlassToast</code> close buttons, <code>GlassMediaControls</code> buttons and sliders reuse the same press and
+  lift controls.</li>
+</ul>
+<h2 id="gpu-surfaces">GPU surfaces</h2>
+<p><code>GlassSurface</code> is a <code>GlassView</code> subclass set up to host controls on the GPU tier. Its <code>gpu_tier</code> defaults to
+<code>'auto'</code>: the RHI tier (native GPU APIs where verified), the OpenGL 4.1 fallback, then the CPU
+tier. Parent controls to it as usual:</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassSurface</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">borosilicate.controls</span><span class="w"> </span><span class="kn">import</span> <span class="n">GlassPushButton</span><span class="p">,</span> <span class="n">GlassSearchField</span>
+
+<span class="n">surface</span> <span class="o">=</span> <span class="n">GlassSurface</span><span class="p">()</span>
+<span class="n">button</span> <span class="o">=</span> <span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Open'</span><span class="p">,</span> <span class="n">surface</span><span class="p">)</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">GlassSearchField</span><span class="p">(</span><span class="n">surface</span><span class="p">)</span>
+</code></pre>
+<p>When a GPU tier is active, <code>GlassStyle</code> detects the surface above a control and registers the control's glass face as
+a <code>GlassPane</code> on the view instead of building it with the CPU model. The control stays transparent and paints only
+its native text, icons, check marks, slider fill, thumb and focus ring over the GPU layer; the pane follows the widget
+on move, resize, show/hide, stacking changes and destruction. Hover, press, checked, focus and disabled states update
+the pane's style. A slider owns separate groove, fill and handle panes, a tab bar one pane per tab, and a list view
+one pill per selected or hovered row. Custom controls that use <code>PE_Widget</code> or call <code>GlassStyle.paintWidgetGlass</code>
+directly are hosted the same way. Any <code>GlassView</code> with an active GPU tier hosts its child controls; <code>GlassSurface</code>
+only sets the defaults (in particular <code>interactive=False</code>, so dragging a pane does not steal control clicks).</p>
+<p>When no GPU tier can start (the offscreen Qt platform, <code>use_gpu=False</code>, <code>gpu_tier='cpu'</code>), the same controls fall
+back to the CPU <code>GlassStyle</code> faces. Top-level windows (<code>GlassMenu</code>, <code>GlassDialog</code>, <code>GlassTooltip</code>) are separate
+windows and keep their CPU faces; over a GPU surface their ground is the view's backdrop under the window. Grabbing
+a single hosted control shows only its foreground over transparency; grab the surface to see the glass.</p>
 <h2 id="standard-controls">Standard controls</h2>
 <p>These wrappers subclass their Qt counterparts and set the glass property on creation.</p>
 <table>
@@ -253,20 +349,51 @@ Editable combo boxes keep their child line edit transparent over the combo face.
 </ul>
 <h2 id="composition-and-limits">Composition and limits</h2>
 <ul>
-<li>The kit uses the CPU glass face from <code>GlassStyle</code>. The ground is captured from the nearest ancestor that paints
-  something, climbing past plain layout pages, and glass ancestors render their own face first. A control inside a
-  <code>GlassPopover</code>, <code>GlassDialog</code> or <code>GlassCard</code> therefore sits on that panel's glass.</li>
-<li>A top-level window such as a <code>GlassMenu</code>, <code>GlassDialog</code> or <code>GlassTooltip</code> captures the owner window behind it. If it
+<li>Without a GPU host the kit uses the CPU glass face from <code>GlassStyle</code>. The ground is captured from the nearest
+  ancestor that paints something, climbing past plain layout pages, and glass ancestors render their own face first.
+  A control inside a <code>GlassPopover</code>, <code>GlassDialog</code> or <code>GlassCard</code> therefore sits on that panel's glass.</li>
+<li>Inside a GPU <code>GlassSurface</code> or <code>GlassView</code>, faces are panes on the GPU layer beneath the controls. They refract the
+  view's backdrop and the panes below them, not the widgets between them; a control's face pane is ordered above its
+  parent's face and user panes.</li>
+<li>A top-level window such as a <code>GlassMenu</code>, <code>GlassDialog</code> or <code>GlassTooltip</code> is a separate window and keeps a CPU
+  face. It uses the owner window behind it; over a GPU view the view's backdrop under the window is the ground. If it
   has no owner window, set <code>glassBackdrop</code>; otherwise it falls back to a flat palette ground.</li>
-<li>The face is rebuilt on every repaint. Use it for panels and controls, not per-frame animation. For animated glass use
-  <code>GlassView</code> or a fixed backdrop through <code>glassBackdrop</code>.</li>
+<li>On the CPU tier the face is rebuilt on every repaint. Use it for panels and controls, not per-frame animation. For
+  animated glass use <code>GlassView</code> or a fixed backdrop through <code>glassBackdrop</code>. On a GPU surface the pane style updates
+  per state change and the GPU layer redraws; the CPU model is not called for hosted controls.</li>
 <li><code>GlassComboBox</code> popup lists stay native; use <code>GlassMenu</code> or a <code>GlassPopover</code> with <code>GlassListWidget</code> for glass lists.</li>
 <li>Not wrapped yet: spin boxes, scroll bars, table and tree headers, dock panels. The underlying <code>GlassStyle</code> hooks
   still cover plain widgets with the <code>glass</code> property.</li>
 </ul>
 <h2 id="example">Example</h2>
-<p><code>examples/glass_controls.py</code> lays out the full kit over a colourful <code>GlassView</code> backdrop, including a popover, menu,
-dialog and tooltip triggers. Run it directly or render a still with <code>--shot out.png</code>.</p>
+<p><code>examples/glass_controls.py</code> lays out the full kit over a colourful <code>GlassSurface</code> backdrop, including a popover,
+menu, dialog and tooltip triggers, faithful button sizes/variants/loading, a stepper, tab bar, indeterminate progress
+and a sheet, and prints the GPU tier in use. Run it directly or render a still with <code>--shot out.png</code> (offscreen, CPU
+tier). To render the still on the GPU tier of a desktop window use <code>QT_QPA_PLATFORM=cocoa python
+examples/glass_controls.py --shot out.png</code>; <code>--cpu</code> and <code>BOROSILICATE_GPU_TIER=cpu</code> force the CPU fallback.</p>
+<h2 id="verification">Verification</h2>
+<ul>
+<li>Offscreen full suite: <code>env -u PYTHONPATH QT_QPA_PLATFORM=offscreen PYTHONPATH=src ~/glass-playground/.venv/bin/python
+  -m pytest -q -rs</code>.</li>
+<li>New tests: <code>tests/test_glass_motion.py</code> (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
+  physics, menu curves, dialog swell, sheet snaps/flick, material tokens) and <code>tests/test_glass_controls_faithful.py</code>
+  (widget interactions, deterministic stepping, pixels, overlays, focus, keyboard, collapse, progress and spinner).</li>
+<li>Real GPU on a desktop window: <code>QT_QPA_PLATFORM=cocoa ... pytest -q -rs tests/test_glass_controls_gpu.py
+  tests/test_gpu_parity.py tests/test_rhi.py</code>; QML GPU parity: <code>QT_QPA_PLATFORM=cocoa QSG_RHI_BACKEND=opengl ...
+  pytest -q tests/test_qml.py -k gpu</code>.</li>
+</ul>
+<h2 id="fidelity-limits">Fidelity limits</h2>
+<ul>
+<li>Menu close animation runs for Escape and <code>closeAnimated()</code>; a mouse click on an action still hides the native popup
+  immediately. Menu geometry is a window geometry approximation of the capsule-to-card morph; card content is clipped
+  by the window rather than transformed per item.</li>
+<li>Spinner width morphing is exposed through <code>loadingProgress</code> but the button keeps its laid-out width.</li>
+<li><code>GlassSheet</code> is an in-window overlay (not a separate native dialog) and reflows on the next <code>open()</code> rather than on
+  every parent resize.</li>
+<li>Checkbox/radio check marks and slider lens refraction use the CPU/GPU glass face plus painted highlights rather than
+  a per-control refraction shader; the lens state, scale, track magnifier and face fade follow the reference constants.</li>
+<li>Editable combo boxes still keep their native popup list; use <code>GlassMenu</code> or <code>GlassPopover</code> with <code>GlassListWidget</code>.</li>
+</ul>
 </main></div>
 <footer class="foot">
 <div class="wrap">

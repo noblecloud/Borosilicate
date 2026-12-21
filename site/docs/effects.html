@@ -29,7 +29,8 @@
 <h1 id="effects-qml-and-styles">Effects, QML and styles</h1>
 <p>Three optional ways to put glass on things that are not a <code>GlassView</code>: <code>GlassEffect</code> (a <code>QGraphicsEffect</code> for any
 widget or graphics item), the QML module (<code>borosilicate.qml</code>), and <code>GlassStyle</code> (an experimental <code>QProxyStyle</code>). They all
-take the same glass specs as <code>GlassView</code> and build their faces with the CPU model, so the Qt-free core is unchanged.</p>
+take the same glass specs as <code>GlassView</code> and use the CPU model, so the Qt-free core is unchanged; <code>GlassStyle</code>
+additionally hosts faces on the GPU layer when its widget sits inside a GPU <code>GlassView</code> or <code>GlassSurface</code>.</p>
 <h2 id="glasseffect-any-widget-or-graphics-item">GlassEffect (any widget or graphics item)</h2>
 <p><code>GlassEffect</code> is a <code>QGraphicsEffect</code> that renders a widget or a <code>QGraphicsItem</code> as a glass pane on the CPU tier.</p>
 <pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QWidget</span>
@@ -269,6 +270,11 @@ spec. Widgets draw their content and children on top as usual.</p>
 painted ancestor behind it, builds a glass face with the CPU tier and draws it in place of the base style's
 background. The style's <code>polish</code> sets <code>WA_StyledBackground</code> on widgets that already have the property; set the
 property before the widget is shown.</p>
+<p>Inside a <code>GlassSurface</code> (a <code>GlassView</code> subclass) or any <code>GlassView</code> with an active GPU tier, <code>GlassStyle</code> instead
+registers each widget's face as a <code>GlassPane</code> on the view and draws only the widget's own content on top. The pane is
+mapped into view coordinates and follows the widget on move, resize, show, hide, stacking and destruction; hover,
+press, checked, focus and disabled states update the pane's style. Separately owned top-level windows (menus,
+dialogs, tooltips) stay on the CPU tier and crop the view's backdrop under the window as their ground.</p>
 <p>The same property on a standard control replaces its panel or indicator with glass: <code>QPushButton</code>, <code>QToolButton</code>,
 <code>QLineEdit</code>, <code>QComboBox</code>, <code>QCheckBox</code>, <code>QRadioButton</code>, <code>QSlider</code>, <code>QProgressBar</code>, <code>QTabBar</code>, <code>QTabWidget</code>, <code>QMenu</code>,
 <code>QListWidget</code>, <code>QListView</code>, <code>QGroupBox</code> and <code>QToolBar</code>. Their labels, icons, focus, hover and pressed states still
@@ -284,12 +290,13 @@ or run a shader.</p>
 <p>Limits (the stage is experimental):</p>
 <ul>
 <li>A top-level widget (a menu, popup, tooltip or dialog) captures the owner window's background when it has one.
-  Otherwise set <code>glassBackdrop</code>.</li>
+  Otherwise set <code>glassBackdrop</code>. Over a GPU <code>GlassView</code> or <code>GlassSurface</code> the owner's backdrop under the window is
+  used, because <code>QWidget.render</code> does not capture the GPU canvas; the window itself keeps a CPU face.</li>
 <li>Install the style on the application when style sheets are in use. Setting the style per widget under a parent
   style sheet is not supported (Qt's style proxy stacking).</li>
-<li>The nearest painted ancestor is rendered and the face rebuilt on every repaint of the widget, so this is for static
-  panels and controls, not per-frame animation. Use <code>GlassView</code> (GPU) or <code>GlassEffect</code> with a fixed backdrop image
-  instead.</li>
+<li>On the CPU tier the nearest painted ancestor is rendered and the face rebuilt on every repaint of the widget, so
+  this is for static panels and controls, not per-frame animation. Use a GPU <code>GlassSurface</code>/<code>GlassView</code>, or
+  <code>GlassEffect</code> with a fixed backdrop image, instead.</li>
 </ul>
 <h2 id="examples">Examples</h2>
 <table>
@@ -310,7 +317,7 @@ or run a shader.</p>
 </tr>
 <tr>
 <td><code>examples/glass_controls.py</code></td>
-<td>The glass controls kit: buttons, inputs, pickers, tabs, sidebar, rows, tiles, cards, sparkline, notifications, popover, menu and dialog over a colourful backdrop.</td>
+<td>The glass controls kit on a <code>GlassSurface</code> (GPU tier when available): buttons, inputs, pickers, tabs, sidebar, rows, tiles, cards, sparkline, notifications, popover, menu and dialog over a colourful backdrop.</td>
 </tr>
 </tbody>
 </table>
