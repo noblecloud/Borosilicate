@@ -68,6 +68,16 @@ maturin develop --release     # installs into the active virtualenv
 - Merging draws a group of panes in one pass, which does less work than one pass per pane when several panes sit close
   together.
 
+## Level 1 compositor backdrop (GlassWindow)
+
+`GlassWindow` is not a rendering tier of `GlassView`: it asks the OS compositor for a blurred backdrop behind the
+window (Windows 11 DWM, Wayland `ext-background-effect-v1` through a small native shim built on first use, KDE
+Plasma X11's blur property) and paints Borosilicate's tint, rim and sheen over it. The app never sees those pixels,
+so level 1 is frost, not refraction; controls inside use flat frosted CPU faces. Where no compositor path applies
+the window paints an opaque fallback image or grid and logs one line. No real-desktop measurements are reported
+here; the compositor paths are mocked in `tests/test_glass_window.py` and still need visual verification on those
+desktops. Level 2 desktop capture is not implemented and has no numbers (see [window.md](window.md)).
+
 ## Numbers from the research notes
 
 [glass-merge.md](glass-merge.md) records frame times for the GPU tier, with their context: a 1180 x 820 playground

@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glass windows: GlassWindow - Borosilicate</title>
+<meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
+<link rel="stylesheet" href="../assets/style.css?v=6872f380">
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="../index.html">Borosilicate</a>
+<nav><a href="../index.html#features">Features</a><a href="../index.html#examples">Examples</a><a href="../docs/getting-started.html">Docs</a>
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></nav>
+</div></header>
+<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>
+<a href="getting-started.html">Getting started</a>
+<a href="styles.html">Styles</a>
+<a href="edges.html">Edges</a>
+<a href="widgets.html">Widgets</a>
+<a href="window.html" class=cur>Glass windows</a>
+<a href="controls.html">Controls</a>
+<a href="effects.html">Effects, QML and styles</a>
+<a href="merging.html">Merging</a>
+<a href="performance.html">Performance</a>
+<a href="tools.html">Tools</a>
+<a href="glass-merge.html">Research: how macOS merges glass</a>
+<a href="acknowledgments.html">Acknowledgments</a></aside>
+<main class="prose">
+<h1 id="glass-windows-glasswindow">Glass windows: <code>GlassWindow</code></h1>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>   <span class="c1"># pyrex.GlassWindow, pyrex.makeGlassWindow</span>
+</code></pre>
+<p><code>GlassWindow(QWidget)</code> is a top-level window whose backdrop is the desktop itself, blurred by the OS compositor. The
+app cannot see the blurred pixels, so this is frost, not refraction: <code>GlassWindow</code> draws Borosilicate's tint wash,
+rim light, sheen and hairline over the compositor's backdrop, and the controls inside draw their own faces as usual.</p>
+<pre class="hl"><code><span class="kn">from</span><span class="w"> </span><span class="nn">PySide6.QtWidgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">QApplication</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
+
+<span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
+<span class="n">app</span><span class="o">.</span><span class="n">setStyle</span><span class="p">(</span><span class="n">pyrex</span><span class="o">.</span><span class="n">GlassStyle</span><span class="p">())</span>
+<span class="n">window</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassWindow</span><span class="p">(</span><span class="n">material</span><span class="o">=</span><span class="s1">'acrylic'</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mi">24</span><span class="p">)</span>
+<span class="n">window</span><span class="o">.</span><span class="n">resize</span><span class="p">(</span><span class="mi">720</span><span class="p">,</span> <span class="mi">440</span><span class="p">)</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSearchField</span><span class="p">(</span><span class="n">window</span><span class="p">)</span>
+<span class="n">button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Continue'</span><span class="p">,</span> <span class="n">window</span><span class="p">,</span> <span class="n">variant</span><span class="o">=</span><span class="s1">'filled'</span><span class="p">)</span>
+<span class="n">window</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+<span class="n">app</span><span class="o">.</span><span class="n">exec</span><span class="p">()</span>
+</code></pre>
+<h2 id="api">API</h2>
+<pre class="hl"><code><span class="n">GlassWindow</span><span class="p">(</span><span class="n">parent</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">material</span><span class="o">=</span><span class="s1">'acrylic'</span><span class="p">,</span> <span class="n">tint</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">rim</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">radius</span><span class="o">=</span><span class="mf">16.0</span><span class="p">,</span> <span class="n">squircle</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="n">frameless</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">backdrop</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">refract</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>argument</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>parent</code></td>
+<td>Optional parent widget; a <code>GlassWindow</code> is normally a top-level window with no parent.</td>
+</tr>
+<tr>
+<td><code>material</code></td>
+<td><code>'acrylic'</code> (default) asks for blurred desktop behind the window: DWM transient acrylic on Windows 11, blur on Wayland and KDE X11. <code>'mica'</code> asks for DWM's main window backdrop on Windows (wallpaper tint, not blur); on Wayland and KDE X11 it uses the same blur path. <code>'none'</code> makes no compositor request and uses the painted fallback.</td>
+</tr>
+<tr>
+<td><code>tint</code></td>
+<td>A <code>QColor</code> or colour string for the wash over the backdrop. If it has full alpha the wash uses 10% in a dark palette and 22% in a light one; an explicit alpha is kept. <code>None</code> picks a white wash of 22/255 in dark appearance and 70/255 in light.</td>
+</tr>
+<tr>
+<td><code>rim</code></td>
+<td>Draw the rim light, sheen and hairline along the rounded window edge (default <code>True</code>).</td>
+</tr>
+<tr>
+<td><code>radius</code></td>
+<td>Corner radius in logical pixels for the painted face and rim (default 16).</td>
+</tr>
+<tr>
+<td><code>squircle</code></td>
+<td>Continuous-curvature corners for the painted face (default <code>True</code>).</td>
+</tr>
+<tr>
+<td><code>frameless</code></td>
+<td>Add <code>Qt.FramelessWindowHint</code> (default <code>False</code>; the native window frame is kept otherwise).</td>
+</tr>
+<tr>
+<td><code>backdrop</code></td>
+<td>A <code>QImage</code>, image path or <code>None</code> for the opaque painted fallback. Ignored while a compositor path is active. A null image or unreadable path raises <code>ValueError</code>; another type raises <code>TypeError</code>.</td>
+</tr>
+<tr>
+<td><code>refract</code></td>
+<td>Level 2 opt-in experiment; not implemented in this change. <code>True</code> raises <code>NotImplementedError</code>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="methods-and-properties">Methods and properties</h3>
+<table>
+<thead>
+<tr>
+<th>member</th>
+<th>what it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>backdropMode</code> (property, Qt <code>str</code> property)</td>
+<td>The active path: <code>'acrylic'</code>, <code>'mica'</code>, <code>'wayland-blur'</code>, <code>'kde-x11-blur'</code> or <code>'painted'</code>.</td>
+</tr>
+<tr>
+<td><code>backdropReason</code> (property, Qt <code>str</code> property)</td>
+<td>One short phrase saying why that path was chosen.</td>
+</tr>
+<tr>
+<td><code>material</code> (property, Qt <code>str</code> property)</td>
+<td>The requested material: <code>'acrylic'</code>, <code>'mica'</code> or <code>'none'</code>. Assigning it calls <code>setMaterial</code>.</td>
+</tr>
+<tr>
+<td><code>setMaterial(material)</code></td>
+<td>Change the material. Reapplies the compositor request while the window is visible; raises <code>ValueError</code> for an unknown name.</td>
+</tr>
+<tr>
+<td><code>setBackdrop(source)</code></td>
+<td>Change the painted fallback image (<code>QImage</code>, path or <code>None</code> for the built-in grid).</td>
+</tr>
+<tr>
+<td><code>grabImage(scale=1.0)</code></td>
+<td>Render the window to a <code>QImage</code> at <code>scale</code> times its logical size; works offscreen.</td>
+</tr>
+<tr>
+<td><code>backdropModeChanged(str)</code> (signal)</td>
+<td>Emitted when the active backdrop path changes, for example when a compositor revokes blur at runtime.</td>
+</tr>
+</tbody>
+</table>
+<p><code>makeGlassWindow(widget=None, *, material='acrylic', tint=None, rim=True, **kwargs)</code> is a convenience factory: it
+creates a <code>GlassWindow</code> and, when <code>widget</code> is given, places it in the window's layout. A <code>GlassSurface</code> nested inside
+a <code>GlassWindow</code> still draws its own opaque backdrop; put controls directly in the <code>GlassWindow</code>, or use a
+<code>GlassSurface</code> over an explicit backdrop when you want refraction.</p>
+<h3 id="window-attributes">Window attributes</h3>
+<ul>
+<li><code>WA_TranslucentBackground</code> is set on the window so a compositor backdrop can show through, with <code>autoFillBackground</code>
+  off. The painted fallback fills the whole window opaquely, so nothing turns see-through when no compositor path is
+  available.</li>
+<li>On Windows 11, <code>DWMWA_WINDOW_CORNER_PREFERENCE</code> asks DWM for rounded corners (<code>DWMWCP_ROUND</code>); the painted rim
+  follows the same <code>radius</code>/<code>squircle</code> outline.</li>
+<li>A window created for a show-without-focus harness (examples, screenshots) should set <code>WA_ShowWithoutActivating</code> and
+  <code>WindowDoesNotAcceptFocus</code> on the widget; the <code>examples/glass_window.py</code> window does.</li>
+</ul>
+<h2 id="compositor-paths-level-1">Compositor paths (level 1)</h2>
+<p><code>GlassWindow</code> chooses a path when it is first shown (or when <code>setMaterial</code> changes while shown). It only calls public,
+documented OS APIs and never private compositor hooks or undocumented DWM attributes.</p>
+<h3 id="windows-11-build-22621">Windows 11 (build 22621+)</h3>
+<ol>
+<li><code>DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE = 38, ...)</code> with <code>DWMSBT_TRANSIENTWINDOW = 3</code> for acrylic
+   or <code>DWMSBT_MAINWINDOW = 2</code> for mica. <code>DWMSBT_AUTO</code> is never used.</li>
+<li>Best effort: <code>DWMWA_USE_IMMERSIVE_DARK_MODE = 20</code> to match the palette's appearance and
+   <code>DWMWA_WINDOW_CORNER_PREFERENCE = 33</code> with <code>DWMWCP_ROUND = 2</code>.</li>
+<li><code>DwmExtendFrameIntoClientArea(hwnd, MARGINS(-1, -1, -1, -1))</code> so the backdrop covers the client area.</li>
+</ol>
+<p>Calls go through <code>ctypes.windll.dwmapi</code> with <code>hwnd = int(window.winId())</code>. On Windows 10 or an earlier Windows 11
+build, or if a call fails, the window uses the painted fallback and records the reason. <code>backdropMode</code> is <code>'acrylic'</code>
+or <code>'mica'</code> on success.</p>
+<h3 id="wayland-linux">Wayland (Linux)</h3>
+<p>The standard protocol is <code>ext-background-effect-v1</code> (wayland-protocols, testing phase), supported by KDE Plasma 6.7,
+GNOME 51 (Mutter) and niri 26.04; a compositor advertises the blur capability and may revoke it at runtime.</p>
+<p>Qt does not expose this protocol, so Borosilicate includes a small native shim in <code>src/borosilicate/native/</code>:</p>
+<ul>
+<li><code>ext-background-effect-v1.xml</code> is the protocol XML (MIT licence, copyright notice included in the file).</li>
+<li><code>wayland_background.c</code> binds <code>wl_compositor</code> and <code>ext_background_effect_manager_v1</code> on Qt's own Wayland display
+  and listens for <code>capabilities</code>. When the blur capability is advertised it creates
+  <code>ext_background_effect_surface_v1</code> for the window's <code>wl_surface</code> and sets the blur region to the whole window rect.
+  It never reads the Wayland socket or blocks: callbacks run from Qt's normal event dispatch.</li>
+<li>On first use the shim is generated with <code>wayland-scanner client-header</code> and <code>wayland-scanner private-code</code>, compiled
+  as a C99 shared library against <code>libwayland-client</code>, cached in the same user cache folder as the native CPU kernels,
+  and loaded with <code>ctypes</code>. <code>BOROSILICATE_NATIVE=0</code> disables it. <code>WAYLAND_SCANNER</code> and <code>CC</code> override the tools found
+  on <code>PATH</code>; <code>pkg-config</code> supplies <code>wayland-client</code> compiler and link flags when present. If <code>wayland-scanner</code>, a C
+  compiler or the wayland-client headers are missing, the build fails and the window falls back to the painted
+  backdrop with that reason.</li>
+<li>The Python side gets the display from <code>QGuiApplication.nativeInterface()</code> (the wayland application interface's
+  <code>display()</code> method) and the window's <code>wl_surface</code> from <code>QWindow.winId()</code>, which is the surface pointer on the
+  Wayland platform plugin.</li>
+<li>The blur region is set to <code>(0, 0, width, height)</code> in logical window coordinates and updated on every resize. The
+  protocol applies the pending region on the next <code>wl_surface.commit</code>; Qt commits while painting.</li>
+<li>A <code>capabilities</code> event without the blur bit falls back to <code>'painted'</code> with a <code>RuntimeWarning</code>; a later event that
+  advertises blur again restores <code>'wayland-blur'</code>. <code>backdropModeChanged</code> reports both transitions.</li>
+</ul>
+<p><code>backdropMode</code> is <code>'wayland-blur'</code> when the compositor advertises and accepts blur.</p>
+<h3 id="kde-plasma-on-x11">KDE Plasma on X11</h3>
+<p>With Qt's <code>xcb</code> platform and KDE Plasma (<code>_NET_WM_NAME</code> on the <code>_NET_SUPPORTING_WM_CHECK</code> window names KWin or KDE;
+if the WM name cannot be read, the desktop environment variables are checked as a fallback), <code>GlassWindow</code> checks that
+a compositing manager owns the <code>_NET_WM_CM_S&lt;n&gt;</code> selection and sets <code>_KDE_NET_WM_BLUR_BEHIND_REGION</code> on the window:</p>
+<ul>
+<li>property type <code>CARDINAL</code>, format 32, zero elements, which KWin treats as "blur the whole window";</li>
+<li>set through <code>ctypes</code> calls into <code>libX11</code> on a short-lived connection, then flushed.</li>
+</ul>
+<p>Other X11 window managers, a missing compositing manager or a failed property set use the painted fallback with the
+reason. <code>backdropMode</code> is <code>'kde-x11-blur'</code>.</p>
+<h3 id="painted-fallback">Painted fallback</h3>
+<p>Where none of the paths applies (other platforms and window managers, offscreen Qt, a missing compiler or XML
+scanner, a DWM failure, a revoked Wayland capability, <code>material='none'</code>), the window is opaque and paints its
+<code>backdrop</code> image or a built-in grid with a soft gradient and concentric guides. Borosilicate draws the same tint,
+rim, sheen and hairline over it. It logs one line as a <code>RuntimeWarning</code> naming the path and the reason; the line is
+not repeated when the window is hidden and shown again.</p>
+<pre class="hl"><code><span class="kn">import</span><span class="w"> </span><span class="nn">borosilicate</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pyrex</span>
+
+<span class="n">window</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassWindow</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="s1">'paper.png'</span><span class="p">)</span>   <span class="c1"># painted fallback backdrop</span>
+<span class="n">window</span><span class="o">.</span><span class="n">resize</span><span class="p">(</span><span class="mi">720</span><span class="p">,</span> <span class="mi">440</span><span class="p">)</span>
+<span class="n">window</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">window</span><span class="o">.</span><span class="n">backdropMode</span><span class="p">,</span> <span class="s1">'//'</span><span class="p">,</span> <span class="n">window</span><span class="o">.</span><span class="n">backdropReason</span><span class="p">)</span>
+</code></pre>
+<h2 id="controls-inside-a-glass-window">Controls inside a glass window</h2>
+<p>Over a compositor backdrop there is no ground image for the glass model to refract. <code>GlassStyle</code> detects a
+<code>GlassWindow</code> ancestor whose <code>backdropMode</code> is not <code>'painted'</code> and gives its controls a flat synthetic ground, so
+their faces are frosted (tint, rim, sheen) without refraction. The faces are built on the CPU <code>GlassStyle</code> path;
+a <code>GlassSurface</code> or <code>GlassView</code> nested in the window still paints its own opaque ground with refraction. For
+refracting controls over a picture, use a <code>GlassSurface</code> / <code>GlassView</code> with a backdrop; for a native desktop glass
+window, put the <code>Glass*</code> controls straight in <code>GlassWindow</code>.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Level 1 is frost, not refraction: the app never sees the pixels behind the window. The compositor chooses the blur
+  shape and amount.</li>
+<li>macOS and other platforms without one of the supported compositor paths use the painted fallback (native desktop
+  glass is out of scope there).</li>
+<li>The compositor may ignore or style the blur differently from a Borosilicate pane; the window's tint, rim and
+  hairline are drawn by Borosilicate, not the OS.</li>
+<li><code>GlassWindow</code> does not host <code>GlassView</code> panes on a GPU layer over the compositor ground.</li>
+</ul>
+<h2 id="verification">Verification</h2>
+<p>Unit tests in <code>tests/test_glass_window.py</code> mock the platform calls and run offscreen on any machine: DWM attribute
+values and failure paths, Wayland pointer/shim/event handling (ready, resize region, capability revocation and
+restore, unavailable), KDE X11 property and compositor checks, platform detection, the painted fallback and its
+single warning, the flat control ground, and <code>examples/glass_window.py --shot</code>.</p>
+<p>The real compositor calls cannot be verified in a unit test: showing the effect needs a Windows 11 machine or VM,
+a Wayland compositor that implements <code>ext-background-effect-v1</code> (for example KDE Plasma 6.7, GNOME 51 or niri), and
+KDE Plasma on X11. The implementation follows the public API documentation, but screenshots and confirmation of the
+visual result on those desktops are still required; until then treat <code>'acrylic'</code>, <code>'mica'</code>, <code>'wayland-blur'</code> and
+<code>'kde-x11-blur'</code> as implemented and mocked-tested, not visually verified.</p>
+<h2 id="level-2-desktop-refraction-opt-in-experiment">Level 2: desktop refraction (opt-in experiment)</h2>
+<p>Status: <strong>not built and not measured</strong>. No Windows, Wayland or X11 desktop was available to test the capture
+assumption, and no results are claimed.</p>
+<ul>
+<li>Windows plan: <code>SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)</code> (Windows 10 2004+) to hide our own window,
+  then Windows Graphics Capture (<code>Windows.Graphics.Capture</code>) of the monitor cropped to the window. The assumption
+  that a monitor capture with our window excluded shows what is underneath is untested; it must be verified first.
+  Borderless capture needs the user's consent (<code>GraphicsCaptureAccess.RequestAccessAsync(Borderless)</code> and the
+  <code>graphicsCaptureWithoutBorder</code> capability); the <code>IGraphicsCaptureSession3</code> cast that skips consent must not be
+  used.</li>
+<li>Linux X11 plan: capture the root window under ours with XComposite/XShm, excluding our window.</li>
+<li>Linux Wayland: only through the xdg-desktop-portal ScreenCast API (PipeWire), with a consent dialog and indicator;
+  the window cannot exclude itself, so a feedback loop is likely. Document as unsupported unless a clean path exists.</li>
+<li>No capture latency, GPU time, CPU time or drag-lag numbers are reported here. <code>GlassWindow(refract=True)</code> raises
+  <code>NotImplementedError</code> rather than falling back silently.</li>
+<li>Recommendation: before building capture, answer the Windows exclusion test on a real Windows 11 machine (does a
+  monitor capture with <code>WDA_EXCLUDEFROMCAPTURE</code> on our own window show what is underneath, without a border?).
+  Until that is answered, do not ship level 2.</li>
+</ul>
+</main></div>
+<footer class="foot">
+<div class="wrap">
+<p>Named after borosilicate, the tough glass of lab beakers and old casserole dishes. Generic for Pyrex — Py included.</p>
+<p>GPL-3.0-or-later licence. <a href="../index.html#features">Features</a> &middot; <a href="../docs/getting-started.html">Docs</a> &middot;
+<a href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
+<p class="small">Copyright (C) 2026 noblecloud. Borosilicate is an independent project and is not affiliated with, endorsed by or sponsored by Apple Inc. or Corning Inc.; all trademarks belong to their owners.</p>
+</div>
+</footer>
+</body>
+</html>

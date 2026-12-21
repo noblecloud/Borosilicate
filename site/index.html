@@ -39,6 +39,7 @@
 <div class="card"><h3>A widget with Qt properties</h3><p><code>GlassView</code> is a normal <code>QWidget</code> whose options are Qt properties, so stylesheets can set them with <code>qproperty-</code>.</p></div>
 <div class="card"><h3>CPU <code>render()</code></h3><p>The model is Qt-free. Build a pane's face as a numpy array and paint it with your own <code>QPainter</code>.</p></div>
 <div class="card"><h3>Effects and QML</h3><p><code>GlassEffect</code> is a <code>QGraphicsEffect</code> for any widget or scene item. A QML module adds a CPU <code>Glass</code> item and a GPU <code>GlassEffect</code> <code>ShaderEffect</code>.</p></div>
+<div class="card"><h3>Native desktop glass window</h3><p><code>GlassWindow</code> asks Windows 11 DWM, Wayland's <code>ext-background-effect-v1</code> or KDE Plasma X11 for a blurred backdrop behind the window and draws its own tint, rim, sheen and hairline over it; elsewhere it paints an opaque fallback and logs why.</p></div>
 <div class="card"><h3>HiDPI</h3><p>Rectangles and radii are logical pixels; faces are built at the widget's device pixel ratio.</p></div>
 </div>
 <p class="note">The CPU tier ignores a few GPU-only settings and does not merge panes. Borosilicate is licensed GPL-3.0-or-later. See <a href="docs/performance.html">performance</a> for what each tier does.</p>
@@ -227,6 +228,7 @@
 <li><a href="docs/styles.html">Styles</a> every setting, tint formats</li>
 <li><a href="docs/edges.html">Edges</a> the bevel cross-section</li>
 <li><a href="docs/widgets.html">Widgets</a> <code>GlassView</code> and <code>GlassPane</code></li>
+<li><a href="docs/window.html">Glass windows</a> <code>GlassWindow</code>, compositor backdrops and fallbacks</li>
 <li><a href="docs/controls.html">Controls</a> the glass UI kit, <code>GlassSurface</code>, motion and materials</li>
 <li><a href="docs/effects.html">Effects, QML and styles</a> <code>GlassEffect</code>, the QML module, <code>GlassStyle</code></li>
 <li><a href="docs/merging.html">Merging</a> which panes merge and how far</li>

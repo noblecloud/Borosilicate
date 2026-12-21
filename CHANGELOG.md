@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `GlassWindow` (level 1): a top-level window with a compositor-blurred backdrop behind it and Borosilicate's tint,
+  rim, sheen and hairline over the top. Windows 11 build 22621+ DWM system backdrop (acrylic transient or mica),
+  Linux Wayland `ext-background-effect-v1` through a native shim generated with `wayland-scanner` and built like the
+  C kernels, KDE Plasma X11 `_KDE_NET_WM_BLUR_BEHIND_REGION`, and an opaque painted fallback (image or built-in
+  grid) with one logged line. `backdropMode` reports the path; `backdropReason` the reason; controls inside use flat
+  frosted CPU faces over a compositor ground. Add `examples/glass_window.py`, `docs/window.md`,
+  `tests/test_glass_window.py` (mocked platform calls and fallback logic; real compositor appearance still needs
+  manual verification on those desktops). Level 2 desktop capture is not implemented and has no measurements.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

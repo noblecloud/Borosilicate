@@ -31,6 +31,9 @@ contains the `GlassView` widget, a Qt-free glass model, a playground and a check
   those controls as transparent widgets over glass faces drawn on the GPU tier (Metal via Qt RHI on macOS, OpenGL
   fallback), with the CPU faces kept as fallback.
 - Four rendering tiers with automatic fallback, plus a playground for tuning every setting live.
+- `GlassWindow`, a top-level window whose backdrop is the desktop blurred by the OS compositor (Windows 11 DWM,
+  Wayland `ext-background-effect-v1`, KDE X11) with Borosilicate's tint, rim and sheen over it, and a painted opaque
+  fallback everywhere else; controls inside use flat frosted faces over a compositor ground.
 
 ## Install
 
@@ -92,6 +95,7 @@ regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index
 - [Glass styles and every setting](https://borosilicate.xyz/docs/styles.html)
 - [Edges: the bevel cross-section](https://borosilicate.xyz/docs/edges.html)
 - [Widgets: `GlassView` and `GlassPane`](https://borosilicate.xyz/docs/widgets.html)
+- [Glass windows: `GlassWindow` and compositor backdrops](https://borosilicate.xyz/docs/window.html)
 - [Glass controls: the UI kit](https://borosilicate.xyz/docs/controls.html)
 - [Effects, QML and styles: `GlassEffect`, the QML module and `GlassStyle`](https://borosilicate.xyz/docs/effects.html)
 - [Merging panes](https://borosilicate.xyz/docs/merging.html), and the research behind it in
@@ -145,6 +149,12 @@ CPU tier in a widget, pass `use_gpu=False` or `gpu_tier='cpu'`. Pick a GPU tier 
 - Merging works on the GPU tier only, for liquid panes of one style, up to 8 per pass (the CPU tier warns once when
   `merge=True`).
 - A corner radius of at least half the pane's short side is always a circle or capsule, whatever `squircle` says.
+- `GlassWindow` draws its level 1 compositor backdrop through public OS APIs: Windows 11 DWM system backdrop,
+  Wayland `ext-background-effect-v1` (via the native shim built on first use) and KDE Plasma X11's blur property.
+  Other platforms and window managers use its opaque painted backdrop and log one warning. Over a compositor
+  backdrop controls use flat frosted CPU faces without refraction, and a nested `GlassSurface` keeps its own
+  backdrop. Level 2 desktop capture is not implemented. Unit tests mock the platform calls; real compositor
+  behaviour still needs verification on Windows 11, a Wayland compositor and KDE X11.
 - Panes refract one backdrop image (the one you give `GlassView`), not other widgets or the desktop behind the window.
 
 ## Licence

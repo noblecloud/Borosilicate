@@ -30,6 +30,7 @@ PAGES = [  # (file, nav title)
 	('styles', 'Styles'),
 	('edges', 'Edges'),
 	('widgets', 'Widgets'),
+	('window', 'Glass windows'),
 	('controls', 'Controls'),
 	('effects', 'Effects, QML and styles'),
 	('merging', 'Merging'),

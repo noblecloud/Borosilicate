@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html" class=cur>Widgets</a>
+<a href="window.html">Glass windows</a>
 <a href="controls.html">Controls</a>
 <a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
@@ -32,6 +33,9 @@
 <h2 id="glassview">GlassView</h2>
 <p><code>GlassView(QWidget)</code> draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
 the renderer.</p>
+<p>For a top-level window whose backdrop is the desktop blurred by the OS compositor, see
+<a href="window.html">Glass windows</a>: <code>GlassWindow</code> covers Windows 11 DWM, Wayland <code>ext-background-effect-v1</code>, KDE Plasma X11
+and the painted fallback.</p>
 <pre class="hl"><code><span class="n">GlassView</span><span class="p">(</span><span class="n">backdrop</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parent</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mf">80.0</span><span class="p">,</span> <span class="n">interactive</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
           <span class="n">gpu_tier</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 </code></pre>

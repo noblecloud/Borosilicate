@@ -378,6 +378,14 @@ class GlassStyle(QProxyStyle):
 		"""The picture behind `widget`'s whole rect (device resolution), capturing ancestors and their glass faces."""
 		w = max(1, int(round(widget.width() * dpr)))
 		h = max(1, int(round(widget.height() * dpr)))
+		# Over a compositor-blurred GlassWindow the app cannot see the desktop pixels. A flat synthetic ground
+		# gives controls frosted faces without refraction, instead of capturing the window's own tint.
+		try:
+			from .window import compositorGround
+			if compositorGround(widget):
+				return self._syntheticGround(widget, w, h)
+		except Exception:  # noqa: BLE001 - fall back to the capturing path
+			pass
 		backdrop = self._backdropImage(widget)
 		if backdrop is not None:
 			image = backdrop

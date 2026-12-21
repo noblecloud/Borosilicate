@@ -17,6 +17,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 | `hero.py` | The website hero: giant type bent by glass lenses (CPU tier). |
 | `effect.py` | `GlassEffect` (a `QGraphicsEffect`) on ordinary widgets: `backdrop="behind"`, a fixed image, and `"self"`. |
 | `qml_glass.py` | The QML module: the CPU `Glass` item and, with `--gpu`, the `GlassEffect` ShaderEffect (`qml_glass.qml`). |
+| `glass_window.py` | `GlassWindow`: a top-level compositor-backdrop glass window with controls, painted fallback offscreen. |
 | `playground.py`, `checker.py` | The developer playground and the checker-grid renderer. |
 
 ```sh

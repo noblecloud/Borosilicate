@@ -44,7 +44,7 @@ borosilicate-checker = "borosilicate.checker:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-borosilicate = ["native/kernels.c", "shaders/*.qsb", "shaders/*.vert", "shaders/*.frag", "qml/*.qml", "qml/shaders/*.frag", "qml/shaders/*.qsb"]
+borosilicate = ["native/kernels.c", "native/wayland_background.c", "native/ext-background-effect-v1.xml", "shaders/*.qsb", "shaders/*.vert", "shaders/*.frag", "qml/*.qml", "qml/shaders/*.frag", "qml/shaders/*.qsb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

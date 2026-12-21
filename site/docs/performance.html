@@ -18,6 +18,7 @@
 <a href="styles.html">Styles</a>
 <a href="edges.html">Edges</a>
 <a href="widgets.html">Widgets</a>
+<a href="window.html">Glass windows</a>
 <a href="controls.html">Controls</a>
 <a href="effects.html">Effects, QML and styles</a>
 <a href="merging.html">Merging</a>
@@ -131,6 +132,14 @@ maturin<span class="w"> </span>develop<span class="w"> </span>--release<span cla
 <li>Merging draws a group of panes in one pass, which does less work than one pass per pane when several panes sit close
   together.</li>
 </ul>
+<h2 id="level-1-compositor-backdrop-glasswindow">Level 1 compositor backdrop (GlassWindow)</h2>
+<p><code>GlassWindow</code> is not a rendering tier of <code>GlassView</code>: it asks the OS compositor for a blurred backdrop behind the
+window (Windows 11 DWM, Wayland <code>ext-background-effect-v1</code> through a small native shim built on first use, KDE
+Plasma X11's blur property) and paints Borosilicate's tint, rim and sheen over it. The app never sees those pixels,
+so level 1 is frost, not refraction; controls inside use flat frosted CPU faces. Where no compositor path applies
+the window paints an opaque fallback image or grid and logs one line. No real-desktop measurements are reported
+here; the compositor paths are mocked in <code>tests/test_glass_window.py</code> and still need visual verification on those
+desktops. Level 2 desktop capture is not implemented and has no numbers (see <a href="window.html">window.md</a>).</p>
 <h2 id="numbers-from-the-research-notes">Numbers from the research notes</h2>
 <p><a href="glass-merge.html">glass-merge.md</a> records frame times for the GPU tier, with their context: a 1180 x 820 playground
 window on an Apple silicon Mac (macOS), 180 x 130 panes in a 5-column grid, gap 20, merge distance 80 px, 60 timed

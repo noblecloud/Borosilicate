@@ -4,6 +4,7 @@ Public API:
     Glass, decode, render      model: glass specs, edges/Snell tables, CPU faces (numpy + optional C/Rust kernels)
     GlassPane, GlassView       widgets: add glass panes to a widget; GPU (Qt RHI, OpenGL 4.1 fallback) with CPU fallback
     GlassSurface               a GlassView that hosts GlassStyle controls' faces on its GPU layer
+    GlassWindow, makeGlassWindow  a top-level window with an OS compositor backdrop (frosted) over its painted fallback
     GlassEffect                effects: a QGraphicsEffect (CPU face) for any widget or QGraphicsItem
     GlassStyle                 style: experimental QProxyStyle painting glass behind widgets and standard controls with `glass` set
     GlassPushButton, ...       controls: drop-in glass controls (buttons, fields, switches, segmented controls, ...)
@@ -21,6 +22,7 @@ from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, MATERIALS, MATERI
 from . import materials
 from .style import GlassStyle
 from .widgets import GlassPane, GlassSurface, GlassView
+from .window import GlassWindow, makeGlassWindow
 from .controls import (DEFAULT_GLASS, GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR,
                        GlassActivityIndicator, GlassBadge, GlassCard, GlassChart, GlassCheckBox,
                        GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog, GlassGroupBox, GlassLineEdit,
@@ -47,6 +49,6 @@ __all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', '
            'GlassSidebar', 'GlassSlider',
            'GlassSparkline', 'GlassSpinner', 'GlassStatTile', 'GlassStepper', 'GlassStyle', 'GlassSurface', 'GlassSwitch',
            'GlassTabBar', 'GlassTabWidget', 'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip',
-           'GlassView', 'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',
-           'decodeEdge', 'edgeHeight', 'edgeTable', 'example_playground', 'materialTokens', 'materials', 'pchip', 'render',
+           'GlassView', 'GlassWeatherTile', 'GlassWindow', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',
+           'decodeEdge', 'edgeHeight', 'edgeTable', 'example_playground', 'makeGlassWindow', 'materialTokens', 'materials', 'pchip', 'render',
            'roundedRectDistance', '__version__']

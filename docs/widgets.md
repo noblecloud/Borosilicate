@@ -9,6 +9,10 @@ import borosilicate as pyrex   # pyrex.GlassView, pyrex.GlassPane
 `GlassView(QWidget)` draws a backdrop and glass panes over it. It is self-contained: it owns the backdrop, the panes and
 the renderer.
 
+For a top-level window whose backdrop is the desktop blurred by the OS compositor, see
+[Glass windows](window.md): `GlassWindow` covers Windows 11 DWM, Wayland `ext-background-effect-v1`, KDE Plasma X11
+and the painted fallback.
+
 ```python
 GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distance=80.0, interactive=True,
           gpu_tier=None)
