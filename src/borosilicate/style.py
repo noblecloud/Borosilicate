@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
 
 from PySide6.QtWidgets import QStyleOptionButton, QStyleOptionToolButton
 
-from . import model
+from . import model, readability
 from ._ink import checkPath, focusHalo, raisedKnob, roundedPath, specularRim
 from .palette import accent, isDark, role, withAlpha
 from .palette import accent as _accent, isDark as _isDark, role as _role, withAlpha as _withAlpha
@@ -115,15 +115,18 @@ class GlassStyle(QProxyStyle):
 		base: optional base style (default: the application style, as `QProxyStyle()` uses).
 		radius: default corner radius in logical pixels for glass panels (default 16).
 		squircle: default corner shape for glass widgets (default True).
+		adaptive: measure each glass widget's backdrop and adapt its ink tone and face (default False). A widget
+			can override this with the `glassAdaptive` property, or opt in under a `GlassView(adaptive=True)`.
 	"""
 
-	def __init__(self, base=None, radius: float = 16.0, squircle: bool = True):
+	def __init__(self, base=None, radius: float = 16.0, squircle: bool = True, adaptive: bool = False):
 		if base is not None:
 			super().__init__(base)
 		else:
 			super().__init__()
 		self.radius = float(radius)
 		self.squircle = bool(squircle)
+		self.adaptive = bool(adaptive)
 		self._warned: set[str] = set()
 		self._active: set[int] = set()
 		self._suppressPanels: set[int] = set()
@@ -374,6 +377,193 @@ class GlassStyle(QProxyStyle):
 		rgb = np.array([color.redF(), color.greenF(), color.blueF()], np.float32)
 		return np.tile(rgb, (max(1, h), max(1, w), 1))
 
+	def _adaptiveEnabled(self, widget: QWidget) -> bool:
+		"""Whether adaptive readability applies to `widget`: property override, style default, or an adaptive view."""
+		if widget is None or not isinstance(widget, QWidget):
+			return False
+		if widget.property('glass') in _GLASS_OFF:
+			return False
+		raw = widget.property('glassAdaptive')
+		if raw not in (None, ''):
+			if isinstance(raw, str):
+				return raw.strip().lower() in ('1', 'true', 'yes', 'on')
+			try:
+				return bool(raw)
+			except Exception:  # noqa: BLE001
+				return False
+		if self.adaptive:
+			return True
+		ancestor = widget.parentWidget()
+		while ancestor is not None:
+			if isinstance(ancestor, GlassView):
+				return bool(getattr(ancestor, 'adaptive', False))
+			if ancestor.isWindow():
+				break
+			ancestor = ancestor.parentWidget()
+		return False
+
+	@staticmethod
+	def _adaptiveKind(widget: QWidget) -> str:
+		kind = str(widget.property('glassAdaptiveKind') or 'regular').strip().casefold()
+		return kind if kind in ('regular', 'clear') else 'regular'
+
+	def _adaptiveGround(self, widget: QWidget, dpr: float):
+		"""The backdrop behind `widget` for adaptive statistics: explicit image, ancestor view backdrop, else capture."""
+		w = max(1, int(round(widget.width() * dpr)))
+		h = max(1, int(round(widget.height() * dpr)))
+		backdrop = self._backdropImage(widget)
+		if backdrop is not None:
+			image = backdrop
+			if image.width() != w or image.height() != h:
+				image = image.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+			return _fitArray(imageToArray(image), w, h)
+		ancestor = widget.parentWidget()
+		while ancestor is not None:
+			if isinstance(ancestor, GlassView):
+				view_image = getattr(ancestor, '_backdrop', None)
+				if view_image is not None and not view_image.isNull():
+					try:
+						origin = widget.mapTo(ancestor, QPoint(0, 0))
+					except Exception:  # noqa: BLE001
+						origin = widget.pos()
+					view_dpr = ancestor.devicePixelRatioF() or 1.0
+					x = int(round(origin.x() * view_dpr))
+					y = int(round(origin.y() * view_dpr))
+					rect = QRect(x, y, max(1, int(round(widget.width() * view_dpr))),
+					             max(1, int(round(widget.height() * view_dpr))))
+					clamped = rect.intersected(view_image.rect())
+					if clamped.width() >= 1 and clamped.height() >= 1:
+						piece = view_image.copy(clamped)
+						if not piece.isNull():
+							array = imageToArray(piece)
+							if clamped != rect:
+								filled = np.empty((rect.height(), rect.width(), 3), np.float32)
+								filled[:] = array.reshape(-1, 3).mean(axis=0)
+								ox = clamped.x() - rect.x()
+								oy = clamped.y() - rect.y()
+								filled[oy:oy + clamped.height(), ox:ox + clamped.width()] = _fitArray(array, clamped.width(), clamped.height())
+								array = filled
+							return _fitArray(array, w, h)
+				break
+			if ancestor.isWindow():
+				break
+			ancestor = ancestor.parentWidget()
+		return self._ground(widget, dpr)
+
+	def _applyAdaptiveInk(self, widget: QWidget, tone: str) -> None:
+		"""Update the widget's ink palette for the resolved tone (once per tone change)."""
+		if getattr(widget, '_adaptiveToneApplied', None) == tone:
+			return
+		if not hasattr(widget, '_adaptiveBasePalette'):
+			try:
+				widget._adaptiveBasePalette = QPalette(widget.palette())
+			except Exception:  # noqa: BLE001
+				pass
+		widget._adaptiveToneApplied = tone
+		dark = tone == 'dark'
+		synced = False
+		for name in ('_syncButtonColors', '_syncFieldColors'):
+			hook = getattr(widget, name, None)
+			if callable(hook):
+				try:
+					hook()
+					synced = True
+				except Exception:  # noqa: BLE001
+					pass
+		if not synced:
+			try:
+				palette = QPalette(widget.palette())
+				color = _role('label', dark)
+				for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+					for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+						palette.setColor(group, part, color)
+				for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+					palette.setColor(QPalette.ColorGroup.Disabled, part, _withAlpha(color, 0.55))
+				widget.setPalette(palette)
+			except Exception:  # noqa: BLE001
+				pass
+		try:
+			widget.update()
+		except Exception:  # noqa: BLE001
+			pass
+
+	def _clearAdaptive(self, widget: QWidget) -> None:
+		"""Drop adaptive state and restore the widget's base palette."""
+		for name in ('_adaptiveTone', '_adaptiveLook', '_adaptiveState', '_adaptiveInput', '_adaptiveActive'):
+			try:
+				delattr(widget, name)
+			except AttributeError:
+				pass
+		base = getattr(widget, '_adaptiveBasePalette', None)
+		try:
+			delattr(widget, '_adaptiveToneApplied')
+		except AttributeError:
+			pass
+		if base is not None:
+			try:
+				delattr(widget, '_adaptiveBasePalette')
+				widget.setPalette(base)
+			except Exception:  # noqa: BLE001
+				pass
+			for name in ('_syncButtonColors', '_syncFieldColors'):
+				hook = getattr(widget, name, None)
+				if callable(hook):
+					try:
+						hook()
+					except Exception:  # noqa: BLE001
+						pass
+
+	def _ensureAdaptive(self, widget: QWidget, ground=None, dpr: float | None = None):
+		"""Resolve the adaptive tone and look for `widget` from its backdrop; returns the look or None."""
+		if not self._adaptiveEnabled(widget):
+			if getattr(widget, '_adaptiveActive', False):
+				self._clearAdaptive(widget)
+			return None
+		glass = self._glassSpec(widget)
+		if glass is None:
+			return None
+		dpr = dpr or float(widget.devicePixelRatioF() or 1.0)
+		if ground is None:
+			try:
+				ground = self._adaptiveGround(widget, dpr)
+			except Exception:  # noqa: BLE001 - no readable backdrop: keep the base look
+				ground = None
+		if ground is None:
+			return None
+		array = np.asarray(ground, dtype=np.float32)
+		if array.ndim != 3 or array.shape[2] < 3 or array.size == 0:
+			return None
+		levels = readability.measure_levels(array[..., :3], detail_px=max(1.0, 1.5 * dpr))
+		kind = self._adaptiveKind(widget)
+		base_dark = _isDark(widget, adaptive=False)
+		appearance = 'dark' if base_dark else 'light'
+		glass_prop = widget.property('glass')
+		explicit_dark = isinstance(glass_prop, str) and glass_prop.strip().casefold() == 'dark'
+		raw_flip = widget.property('glassAdaptiveFlip')
+		if raw_flip not in (None, ''):
+			if isinstance(raw_flip, str):
+				flips = raw_flip.strip().lower() in ('1', 'true', 'yes', 'on')
+			else:
+				flips = bool(raw_flip)
+		else:
+			flips = readability.is_small(widget.width(), widget.height(), bool(widget.isWindow())) and not explicit_dark
+		tint_tone = None
+		if glass.tintAmount >= readability.STRONG_TINT:
+			tint_tone = readability.tint_tone(glass.tint, glass.tintAmount)
+		inp = readability.AdaptInput(kind=kind, appearance=appearance, flips=flips, tint_tone=tint_tone)
+		state = getattr(widget, '_adaptiveState', None)
+		if state is None or getattr(widget, '_adaptiveInput', None) != inp:
+			state = readability.initial_adapt(appearance)
+		state = readability.resolve_levels(state, inp, levels)
+		look = readability.look_from_state(state, state.shown or levels, inp)
+		widget._adaptiveActive = True
+		widget._adaptiveTone = state.tone
+		widget._adaptiveLook = look
+		widget._adaptiveState = state
+		widget._adaptiveInput = inp
+		self._applyAdaptiveInk(widget, state.tone)
+		return look
+
 	def _ground(self, widget: QWidget, dpr: float) -> np.ndarray:
 		"""The picture behind `widget`'s whole rect (device resolution), capturing ancestors and their glass faces."""
 		w = max(1, int(round(widget.width() * dpr)))
@@ -498,26 +688,39 @@ class GlassStyle(QProxyStyle):
 		press = getattr(widget, '_pressRect', None)
 		if callable(press):
 			rect = press(rect)
-		pill = min(widget.width(), widget.height()) <= 56
-		if pill:
-			glass = self._appearanceGlass(widget, glass, 'pill')
-		if radius is None:
-			radius = self._radius(widget, rect, 'pill' if pill else 'panel')
-		if squircle is None:
-			squircle = self._squircle(widget, default=False if pill else None)
 		host = self._gpuHost(widget)
-		if host is not None:
-			if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
-				if getattr(widget, '_rim', False):
-					self._drawRim(widget, painter, rect, radius, squircle=squircle)
-				return True
-		self._active.add(id(widget))
+		dpr = self._dpr(painter, widget)
+		look = None
+		ground = None
+		guard = host is None
+		if guard:
+			self._active.add(id(widget))
 		try:
-			dpr = self._dpr(painter, widget)
-			ground = self._ground(widget, dpr)
+			if host is None:
+				ground = self._ground(widget, dpr)
+				look = self._ensureAdaptive(widget, ground=ground, dpr=dpr)
+			else:
+				look = self._ensureAdaptive(widget, dpr=dpr)
+			pill = min(widget.width(), widget.height()) <= 56
+			if pill:
+				glass = self._appearanceGlass(widget, glass, 'pill')
+			if look is not None:
+				glass = readability.adapt_glass(glass, look, self._adaptiveKind(widget))
+			if radius is None:
+				radius = self._radius(widget, rect, 'pill' if pill else 'panel')
+			if squircle is None:
+				squircle = self._squircle(widget, default=False if pill else None)
+			if host is not None:
+				if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
+					if getattr(widget, '_rim', False):
+						self._drawRim(widget, painter, rect, radius, squircle=squircle)
+					return True
+				self._active.add(id(widget))
+				guard = True
 			drawn = self._drawFace(widget, painter, rect, glass, radius, squircle, ground, dpr)
 		finally:
-			self._active.discard(id(widget))
+			if guard:
+				self._active.discard(id(widget))
 		if drawn and getattr(widget, '_rim', False):
 			self._drawRim(widget, painter, rect, radius, squircle=squircle)
 		return drawn
@@ -692,12 +895,16 @@ class GlassStyle(QProxyStyle):
 			rect = press(rect)
 		radius = self._radius(widget, rect, kind)
 		isSquircle = self._squircle(widget) if squircle is None else squircle
+		dpr = dpr or self._dpr(painter, widget)
+		look = self._ensureAdaptive(widget, ground=ground, dpr=dpr)
 		glass = self._buttonGlass(widget, self._appearanceGlass(widget, glass, kind))
 		if getattr(widget, '_loading', False) and slot == 'panel':
 			# loading is not pressable and shows no hover; its face is a little flatter than an idle button
 			state = state & ~(QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Sunken)
 			glass = replace(glass, shine=glass.shine * 0.72)
 		modulated = self._stateGlass(glass, state)
+		if look is not None:
+			modulated = readability.adapt_glass(modulated, look, self._adaptiveKind(widget))
 		decorated = slot == 'panel' and kind in ('pill', 'panel', 'field')
 		enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)
 		if not enabled:
@@ -708,7 +915,6 @@ class GlassStyle(QProxyStyle):
 			if host is not None and host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind):
 				drawn = True
 			else:
-				dpr = dpr or self._dpr(painter, widget)
 				drawn = self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr)
 			if drawn and decorated:
 				if kind == 'field':
@@ -746,6 +952,7 @@ class GlassStyle(QProxyStyle):
 			return True
 		if element == pe.PE_FrameTabBarBase and isinstance(widget, QTabBar) and widget.count():
 			# the capsule track a segmented tab bar sits in
+			self._ensureAdaptive(widget)
 			bounds = QRectF(widget.tabRect(0))
 			for i in range(1, widget.count()):
 				bounds = bounds.united(QRectF(widget.tabRect(i)))
@@ -797,6 +1004,7 @@ class GlassStyle(QProxyStyle):
 		host = self._gpuHost(widget)
 		if host is not None:
 			host.removeGlassFace(widget, 'indicator')
+		self._ensureAdaptive(widget)
 		dark = isDark(widget)
 		enabled = bool(state & QStyle.StateFlag.State_Enabled)
 		checked = bool(state & QStyle.StateFlag.State_On)
@@ -864,6 +1072,7 @@ class GlassStyle(QProxyStyle):
 	def _paintItemRow(self, widget, option, painter, glass, state):
 		selected = bool(state & QStyle.StateFlag.State_Selected)
 		hover = bool(state & QStyle.StateFlag.State_MouseOver)
+		self._ensureAdaptive(widget)
 		slot = ('row', str(getattr(option, 'text', '')))
 		try:
 			if isinstance(widget, QAbstractItemView):
@@ -906,6 +1115,7 @@ class GlassStyle(QProxyStyle):
 			rect = QRectF(option.rect)
 			selected = bool(state & QStyle.StateFlag.State_Selected)
 			hover = bool(state & QStyle.StateFlag.State_MouseOver) and bool(state & QStyle.StateFlag.State_Enabled)
+			self._ensureAdaptive(widget)
 			dark = isDark(widget)
 			host = self._gpuHost(widget)
 			if host is not None:
@@ -941,6 +1151,7 @@ class GlassStyle(QProxyStyle):
 			host = self._gpuHost(widget)
 			if host is not None:
 				host.removeGlassFace(widget, 'track')
+			self._ensureAdaptive(widget)
 			track = self._progressTrack(widget, state)
 			painter.save()
 			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -1092,6 +1303,7 @@ class GlassStyle(QProxyStyle):
 		if selected and action is not None and callable(blinkOff) and blinkOff(action):
 			selected = False
 		enabled = bool(state & QStyle.StateFlag.State_Enabled)
+		self._ensureAdaptive(widget)
 		dark = _isDark(widget)
 		full = QRectF(option.rect)
 		try:
@@ -1204,6 +1416,8 @@ class GlassStyle(QProxyStyle):
 		if glass is None:
 			return False
 		state = getattr(option, 'state', QStyle.StateFlag.State_Enabled)
+		if control in (cc.CC_GroupBox, cc.CC_ComboBox, cc.CC_Slider):
+			self._ensureAdaptive(widget)
 		if control == cc.CC_ToolButton:
 			rect = QRectF(widget.rect())
 			self._paintControlFace(widget, painter, rect, glass, state, 'pill', focus=True, slot='panel')

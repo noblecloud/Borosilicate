@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Adaptive readability (opt-in, off by default): add Qt-free `borosilicate.readability` (numpy only) with backdrop
+  statistics on a deterministic 16 x 16 grid (mean luma, contrast, bright share, detail), a tone state machine with
+  hysteresis bands, 0.35 s tone hold and 0.5 s cross-fade, quantised adapted looks and 24 px area-weighted pane
+  grouping. Wire it into `GlassView`/`GlassSurface(adaptive=True)`, `GlassStyle(adaptive=True)`, `glassAdaptive`
+  and control `setAdaptive()` so control ink and glass faces adapt over bright or busy backdrops while default
+  rendering stays pixel-identical. Static backdrop statistics in v1; no live GPU readback. Add `tests/test_readability.py`,
+  `tests/test_adaptive_readability.py` and docs.
 - Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
   matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
   `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.

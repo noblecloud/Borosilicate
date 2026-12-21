@@ -88,6 +88,47 @@ the window colour. `palette.accent(widget)` is the palette's `Highlight` when th
 Rims, hairlines and focus rings are drawn along the same continuous-curvature outline as the glass face, so a squircle
 face never shows a second, circular edge at its corners.
 
+## Adaptive readability
+
+Adaptive readability is opt-in and off by default, so existing dashboards and controls render unchanged. Turn it on
+with `GlassView(adaptive=True)` / `GlassSurface(adaptive=True)`, `view.setAdaptive(True)`, `GlassStyle(adaptive=True)`,
+a control's `setAdaptive(True)`, or the dynamic property `glassAdaptive` on any widget with a `glass` property.
+
+```python
+from PySide6.QtWidgets import QApplication
+from borosilicate import GlassPushButton, GlassSurface
+
+app = QApplication([])
+surface = GlassSurface('backdrop.png', adaptive=True)
+button = GlassPushButton('Open', surface)       # inherits the surface's adaptive flag
+button.setGeometry(24, 24, 120, 36)
+surface.resize(480, 240)
+surface.show()
+```
+
+What it measures: `borosilicate.readability` samples a backdrop region on a deterministic jittered 16 x 16 grid and
+reports mean luma, contrast (twice the standard deviation, clamped to 1), the share of bright samples (luma 0.6 or
+more) and fine detail (luma steps 1.5 px apart, doubled and clamped to 1). The core is Qt-free (numpy only). Panes of
+one view within 24 logical px adapt as a group, using an area-weighted mean of their readings.
+
+How the tone is chosen: light glass carries dark labels and dark glass carries light labels. A surface that flips has
+a hysteresis band on mean luma, `0.34..0.48` for a light surface and `0.46..0.63` for a dark one; inside the band it
+keeps its previous tone. Small surfaces (shorter side at most 88 px) flip with the backdrop; larger panes keep their
+appearance but still take the veil and shadow adaptation. The state machine eases readings with a 0.29 s time
+constant (0.55 s for clear glass), holds a requested tone for 0.35 s before taking it, and cross-fades over 0.5 s.
+The adapted look is quantised: dim and shadow in 1/128 steps, the veil in 1/64 steps, clear frost in 1.5 px steps.
+In this first version the view and control faces use static backdrop statistics (the backdrop image or the captured
+parent stack) and resolve the look on paint; the temporal hold and fade are available in `readability.step_adapt`
+for callers that drive a live clock.
+
+What it changes: a resolved tone updates the widget's ink palette and `palette.isDark(widget)` follows it (an explicit
+`dark` material still wins). The glass face follows the tone by cross-fading its tint toward the dark tone, veiling
+toward the opposite pole of the labels over busy detail, and, for `glassAdaptiveKind='clear'`, adding a black dim
+layer over bright content. Panes expose `pane.tone`, `pane.levels` and `pane.look`; `view.adaptiveTone(rect)` and
+`view.adaptiveLevels(rect)` resolve a rectangle over the static backdrop. On GPU tiers the same static-backdrop
+statistics drive pane tones and hosted control ink, but the pane shader does not consume the tone yet and there is
+no live GPU readback in v1; pass a fixed backdrop or call `setAdaptive` on the controls for live content.
+
 ## Control behaviour
 
 Aliases: `GlassToggle` is `GlassSwitch`, `GlassPill` is `GlassBadge` (`isCount()` is true for a numeric badge, drawn

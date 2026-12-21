@@ -418,12 +418,24 @@ class _GlassMixin:
 		_ensureHitTarget(self)
 		super().showEvent(event)
 
-	def configureGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None):
+	def configureGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None, adaptive=None):
 		_configure(self, glass, radius, squircle)
+		if adaptive is not None:
+			self.setProperty('glassAdaptive', bool(adaptive))
 		return self
 
 	def setGlass(self, glass=DEFAULT_GLASS, radius=None, squircle=None):
 		_reapply(self, glass, radius, squircle)
+		return self
+
+	def setAdaptive(self, adaptive: bool = True):
+		"""Turn adaptive readability on or off for this control (resolves ink tone from its backdrop)."""
+		self.setProperty('glassAdaptive', bool(adaptive))
+		style = self.style()
+		if isinstance(style, GlassStyle):
+			style.unpolish(self)
+			style.polish(self)
+		self.update()
 		return self
 
 	def _keyboardFocusEvent(self, event):

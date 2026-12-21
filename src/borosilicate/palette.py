@@ -42,11 +42,19 @@ def _parse(text: str) -> QColor:
 	return QColor(int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16), int(text[6:8], 16))
 
 
-def isDark(widget=None, glass=None) -> bool:
-	"""True for a `dark` material, or for a widget whose window colour is dark."""
+def isDark(widget=None, glass=None, *, adaptive: bool = True) -> bool:
+	"""True for a `dark` material, or for a widget whose window colour is dark.
+
+	When `adaptive` is on and the widget has a resolved adaptive tone (`GlassStyle` sets `_adaptiveActive` and
+	`_adaptiveTone`), that tone decides instead of the window palette; an explicit `dark` material still wins.
+	"""
 	name = glass if isinstance(glass, str) else getattr(widget, 'glass', None) if widget is not None else None
 	if isinstance(name, str) and name.casefold() == 'dark':
 		return True
+	if adaptive and widget is not None and getattr(widget, '_adaptiveActive', False):
+		tone = getattr(widget, '_adaptiveTone', None)
+		if tone in ('light', 'dark'):
+			return tone == 'dark'
 	if widget is not None:
 		try:
 			palette = widget.palette()
