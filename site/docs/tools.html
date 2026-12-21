@@ -150,6 +150,14 @@ python<span class="w"> </span>tools/export_lightmap.py<span class="w"> </span>to
 <td><code>--name NAME</code></td>
 <td>Output name; default is the script's stem.</td>
 </tr>
+<tr>
+<td><code>--mask</code></td>
+<td>Also write <code>NAME-mask.png</code>, an 8-bit coverage mask of every pane (merged bridges and frost panes included).</td>
+</tr>
+<tr>
+<td><code>--backdrop</code></td>
+<td>Also write <code>NAME-backdrop.webp</code> (quality 90; PNG if WebP is unavailable) from the view's <code>exportBackdrop</code> callable or backdrop image.</td>
+</tr>
 </tbody>
 </table>
 <p>The script is run in-process through <code>examples/_common.py</code>'s <code>run(view, ...)</code> hook, so both files come from the same
@@ -157,7 +165,8 @@ scene. <code>NAME.png</code> keeps the tint, bend, dispersion, hairline and GPU 
 <code>model.RIM_GAIN</code>. <code>NAME-light.png</code> is RGBA: RG is the screen-space unit normal of the bevel (x and y mapped from -1..1
 to 0..255), B is the rim strength at full facing, and A is the rim mask (zero outside the rims). Lone panes take their
 normal from <code>model.rimNormalMap</code> (the geometry <code>model._geometry</code> uses); with a GPU tier and merging on, merged groups
-take the group field's own normal, the one <code>group.frag</code> uses for its rim.</p>
+take the group field's own normal, the one <code>group.frag</code> uses for its rim. The optional mask and backdrop layers let a
+page composite the glass over a separate backdrop for scroll parallax; the website hero uses them.</p>
 <p>The tool prints both file sizes. When the rim mask's bounding box is smaller than 92% of the picture, it crops the map
 to that box and writes <code>NAME-light.json</code> with the offset and size beside it. The scene scripts draw their text with the
 Inter font; if it is not installed, set <code>BOROSILICATE_FONT</code> to one or more font paths separated by the platform path

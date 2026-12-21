@@ -1,11 +1,16 @@
 """Export a website picture with its key rim light removed, plus the rim's normal map for live relighting.
 
-    python tools/export_lightmap.py SCRIPT.py OUT_DIR [--scale 2] [--name NAME]
+    python tools/export_lightmap.py SCRIPT.py OUT_DIR [--scale 2] [--name NAME] [--mask] [--backdrop]
 
 The script is run in-process through `examples/_common.py`'s `run(view, ...)` hook, so the picture and the normal map
 come from the same scene. `NAME.png` is the picture with the moving key rim off (tint, bend, dispersion, hairline and
 the GPU fill rim are kept). `NAME-light.png` is RGBA: RG is the screen-space unit normal of the rim bevel (y down), B
 is the rim strength at full facing, A is the rim mask. `--name` defaults to the script stem.
+
+`--mask` also writes `NAME-mask.png`, an 8-bit coverage mask of every pane (including merged bridges and frost panes)
+for compositing a glass layer over a separate backdrop. `--backdrop` writes `NAME-backdrop.webp` (quality 90; PNG if
+WebP is unavailable) from the view's `exportBackdrop` callable (or its backdrop image when it has none), for a
+backdrop layer with parallax margins.
 
 The normal map uses `borosilicate.model.rimNormalMap` (the same geometry `model._geometry` builds) for lone panes, and
 the merged group field's own normal (the one `group.frag` uses) when a GPU tier is active with merging. Set
@@ -37,6 +42,8 @@ def _parse():
 	ap.add_argument('out_dir', type=Path)
 	ap.add_argument('--scale', type=float, default=2.0)
 	ap.add_argument('--name', default=None)
+	ap.add_argument('--mask', action='store_true', help='also write NAME-mask.png (pane coverage mask)')
+	ap.add_argument('--backdrop', action='store_true', help='also write NAME-backdrop.webp (backdrop layer)')
 	return ap.parse_args()
 
 
@@ -216,6 +223,89 @@ def _lightmap(info, image_w, image_h):
 	return out
 
 
+def _pane_cover(pane, dpr):
+	r = pane['rect']
+	x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
+	iw, ih = max(1, int(round(w))), max(1, int(round(h)))
+	ix, iy = int(round(x)), int(round(y))
+	sdf = model.roundedRectDistance(iw, ih, pane['radius'] * dpr, pane['squircle'])
+	cover = np.clip(0.5 - sdf, 0.0, 1.0).astype(np.float32)
+	return cover, ix, iy
+
+
+def _group_cover(members, pairs, image_w, image_h):
+	if not members:
+		return None
+	x0 = min(m['rect'][0] for m in members)
+	y0 = min(m['rect'][1] for m in members)
+	x1 = max(m['rect'][0] + m['rect'][2] for m in members)
+	y1 = max(m['rect'][1] + m['rect'][3] for m in members)
+	k = max(pairs.values(), default=0.0)
+	margin = int(np.ceil(k * 0.25)) + 4
+	ix0, iy0 = max(0, int(np.floor(x0)) - margin), max(0, int(np.floor(y0)) - margin)
+	ix1, iy1 = min(image_w, int(np.ceil(x1)) + margin), min(image_h, int(np.ceil(y1)) + margin)
+	if ix1 <= ix0 or iy1 <= iy0:
+		return None
+	xs = np.arange(ix0, ix1, dtype=np.float32)
+	ys = np.arange(iy0, iy1, dtype=np.float32)
+	px, py = np.meshgrid(xs + 0.5, ys + 0.5)
+	sdf = _group_field(px, py, members, pairs, 0)
+	cover = np.clip(0.5 - sdf, 0.0, 1.0).astype(np.float32)
+	return cover, ix0, iy0
+
+
+def _blit_max(dst, local, ix, iy):
+	if local is None:
+		return
+	h, w = local.shape[:2]
+	x0, y0 = max(0, ix), max(0, iy)
+	x1, y1 = min(dst.shape[1], ix + w), min(dst.shape[0], iy + h)
+	if x1 <= x0 or y1 <= y0:
+		return
+	region = dst[y0:y1, x0:x1]
+	np.maximum(region, local[y0 - iy:y1 - iy, x0 - ix:x1 - ix], out=region)
+
+
+def _coverage(info, image_w, image_h):
+	out = np.zeros((image_h, image_w), np.float32)
+	dpr = info['dpr']
+	seen = set()
+	for unit in _units(info, dpr):
+		if unit[0] == 'pane':
+			pane = unit[1]
+			_blit_max(out, *_pane_cover(pane, dpr))
+			seen.add(id(pane))
+		else:
+			_, members, pairs = unit
+			style = members[0]['style']
+			dev = []
+			for m in members:
+				x, y, w, h = m['rect'].x() * dpr, m['rect'].y() * dpr, m['rect'].width() * dpr, m['rect'].height() * dpr
+				side = min(w, h)
+				rad = min(m['radius'] * dpr, side * 0.5)
+				sq = bool(m['squircle'])
+				sharp = min(rad * 1.25, side * 0.5) if sq else rad
+				depth = max(2.0, float(style.depth) * side)
+				turn = min(max(rad, depth), side * 0.5)
+				dev.append({'rect': (x, y, w, h), 'sharp': sharp, 'turn': turn, 'squircle': sq})
+				seen.add(id(m))
+			_blit_max(out, *_group_cover(dev, pairs, image_w, image_h))
+	# Frost (and any other non-liquid) panes are not part of the light-map units.
+	for pane in info['panes']:
+		if id(pane) in seen:
+			continue
+		_blit_max(out, *_pane_cover(pane, dpr))
+	return out
+
+
+def _save_gray(path, arr):
+	gray = np.clip(arr * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+	h, w = gray.shape
+	image = QImage(gray.tobytes(), w, h, w, QImage.Format.Format_Grayscale8).copy()
+	if not image.save(str(path), 'PNG'):
+		raise RuntimeError(f'could not write {path}')
+
+
 def _crop_if_needed(out, light_path):
 	alpha = out[..., 3] > 0.0
 	if not alpha.any():
@@ -272,11 +362,26 @@ def _capture_run(state):
 		if meta is not None:
 			import json
 			(state['out_dir'] / f"{state['name']}-light.json").write_text(json.dumps(meta) + '\n', encoding='utf-8')
+		extra = {}
+		if state.get('mask'):
+			mask_path = state['out_dir'] / f"{state['name']}-mask.png"
+			_save_gray(mask_path, _coverage(info, image.width(), image.height()))
+			extra['mask'] = mask_path
+		if state.get('backdrop'):
+			make_backdrop = getattr(view, 'exportBackdrop', None)
+			backdrop = make_backdrop() if callable(make_backdrop) else getattr(view, '_source', None)
+			if backdrop is not None:
+				backdrop_path = state['out_dir'] / f"{state['name']}-backdrop.webp"
+				if not backdrop.save(str(backdrop_path), 'WEBP', 90):
+					backdrop_path = state['out_dir'] / f"{state['name']}-backdrop.png"
+					if not backdrop.save(str(backdrop_path), 'PNG'):
+						raise RuntimeError(f'could not write {backdrop_path}')
+				extra['backdrop'] = backdrop_path
 		units = _units(info, dpr)
 		state['result'] = {'base': base_path, 'light': light_path, 'meta': meta, 'tier': info['tier'],
 						   'failure': info['failure'], 'image_size': (image.width(), image.height()),
 						   'alpha_pixels': int((light[..., 3] > 0).sum()), 'gl_merge': info['gl_merge'],
-						   'units': [(u[0], len(u[1]) if u[0] == 'group' else 1) for u in units]}
+						   'units': [(u[0], len(u[1]) if u[0] == 'group' else 1) for u in units], 'extra': extra}
 		try:
 			view.close()
 		except Exception:
@@ -313,7 +418,8 @@ def main(argv=None):
 				families = QFontDatabase.applicationFontFamilies(ids)
 				if families:
 					QFont.insertSubstitution('Inter', families[0])
-	state = {'scale': float(args.scale), 'out_dir': out_dir, 'name': name, 'result': None}
+	state = {'scale': float(args.scale), 'out_dir': out_dir, 'name': name, 'result': None,
+			 'mask': bool(args.mask), 'backdrop': bool(args.backdrop)}
 	_common.run = _capture_run(state)
 	code = 0
 	try:
@@ -329,6 +435,8 @@ def main(argv=None):
 	print(f"tier: {result['tier']}" + (f" (fallback: {result['failure']})" if result['failure'] else '') + f" gl_merge={result['gl_merge']} units={result['units']}")
 	print(f"wrote {base} ({base.stat().st_size} bytes)")
 	print(f"wrote {light} ({light.stat().st_size} bytes)")
+	for label, path in (result.get('extra') or {}).items():
+		print(f"wrote {path} ({path.stat().st_size} bytes)")
 	if result['meta']:
 		print(f"cropped light map: {result['meta']}")
 	print(f"image {result['image_size'][0]} x {result['image_size'][1]}, rim pixels {result['alpha_pixels']}")

@@ -5,14 +5,23 @@
  * picture); on touch screens the picture's scroll position sweeps the lamp from upper left to upper right. The light
  * eases toward its target in about 150 ms. No WebGL, or prefers-reduced-motion, draws the old fixed upper-left light.
  * Nothing runs at rest: frames are requested only while a target is changing or an image comes into view.
+ *
+ * Optional parallax layers: data-parallax-backdrop="hero-backdrop.webp" data-parallax-mask="hero-mask.png" splits the
+ * picture into a backdrop and a masked glass/refraction layer. The canvas then draws both layers and the rim, shifting
+ * the backdrop and glass by different amounts as the picture scrolls through the viewport; the rim stays on the glass.
+ * The plain <img> stays underneath as the no-JS, no-WebGL and reduced-motion picture, and reduced motion skips loading
+ * the extra layers altogether.
  */
 (() => {
   'use strict';
-  const stats = window.__rimLight = {draws: 0, frames: 0, images: 0, webgl: 0, fallback: 0, reduced: false};
+  const stats = window.__rimLight = {draws: 0, frames: 0, images: 0, webgl: 0, fallback: 0, reduced: false,
+    parallax: 0, hero: null};
   const FIXED = (() => {
     const x = -0.672, y = -0.740, l = Math.hypot(x, y);
     return [x / l, y / l];
   })();
+  // Parallax travel in the hero's 1600 x 900 logical coordinates; at most one backdrop amplitude must fit the margin.
+  const PARALLAX = {backdrop: 32, glass: -10, height: 900};
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fine = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
   stats.reduced = !!reduced;
@@ -63,6 +72,57 @@
       gl_FragColor = vec4(uColor, rim);
     }`;
 
+  const PARALLAX_FRAG = `
+    precision mediump float;
+    uniform sampler2D uLight;
+    uniform sampler2D uScene;
+    uniform sampler2D uBackdrop;
+    uniform sampler2D uMask;
+    uniform vec2 uImageSize;
+    uniform vec2 uBackdropSize;
+    uniform float uBackdropMargin;
+    uniform vec2 uGlassOffset;
+    uniform vec2 uBackdropOffset;
+    uniform vec2 uLightOffset;
+    uniform vec2 uLightSize;
+    uniform vec3 uLightPos; // xy lamp point or direction; z > 0.5 means a point
+    uniform vec3 uColor;
+    varying vec2 vUv;
+    void main() {
+      vec2 P = vUv * uImageSize;
+      vec2 bP = vec2(P.x, P.y - uBackdropOffset.y + uBackdropMargin);
+      vec3 color = texture2D(uBackdrop, bP / uBackdropSize).rgb;
+      vec2 G = P - uGlassOffset;
+      vec2 gUv = G / uImageSize;
+      if (gUv.x >= 0.0 && gUv.x <= 1.0 && gUv.y >= 0.0 && gUv.y <= 1.0) {
+        float m = texture2D(uMask, gUv).r;
+        if (m > 0.0) color = mix(color, texture2D(uScene, gUv).rgb, m);
+      }
+      vec2 luv = (G - uLightOffset) / max(uLightSize, vec2(1.0));
+      if (luv.x >= 0.0 && luv.x <= 1.0 && luv.y >= 0.0 && luv.y <= 1.0) {
+        vec4 lm = texture2D(uLight, luv);
+        if (lm.a >= 0.002) {
+          vec2 n = lm.rg * 2.0 - 1.0;
+          float nl = length(n);
+          if (nl >= 0.001) {
+            n /= nl;
+            vec2 L;
+            if (uLightPos.z > 0.5) {
+              vec2 d = uLightPos.xy - G;
+              L = d / max(length(d), 1.0);
+            } else {
+              L = normalize(uLightPos.xy);
+            }
+            float d = dot(n, L);
+            float facing = 0.9 * pow(max(d, 0.0), 2.0) + 0.35 * pow(max(-d, 0.0), 2.0) + 0.12;
+            float rim = clamp(lm.b * facing, 0.0, 1.0) * smoothstep(0.0, 0.01, lm.a);
+            color = mix(color, uColor, rim);
+          }
+        }
+      }
+      gl_FragColor = vec4(color, 1.0);
+    }`;
+
   function compile(gl, type, source) {
     const s = gl.createShader(type);
     gl.shaderSource(s, source);
@@ -77,6 +137,15 @@
   function normalize(x, y) {
     const l = Math.hypot(x, y) || 1;
     return [x / l, y / l];
+  }
+
+  function webglAvailable() {
+    try {
+      const c = document.createElement('canvas');
+      return !!(c.getContext('webgl') || c.getContext('experimental-webgl'));
+    } catch (_) {
+      return false;
+    }
   }
 
   function loadImage(url) {
@@ -122,6 +191,15 @@
   function layoutCanvas(st) {
     if (!st.canvas || !st.img) return;
     const img = st.img, c = st.canvas;
+    if (st.parallax && !st.is2d) {
+      const iw = img.clientWidth, ih = img.clientHeight;
+      if (!iw || !ih) return;
+      c.style.left = (img.offsetLeft + img.clientLeft) + 'px';
+      c.style.top = (img.offsetTop + img.clientTop) + 'px';
+      c.style.width = iw + 'px';
+      c.style.height = ih + 'px';
+      return;
+    }
     const iw = img.offsetWidth, ih = img.offsetHeight;
     if (!iw || !ih) return;
     if (st.is2d && st.crop) {
@@ -138,9 +216,27 @@
     }
   }
 
+  function updateParallax(st) {
+    if (!st.parallax || reduced) return;
+    const r = st.img.getBoundingClientRect();
+    const vh = window.innerHeight || document.documentElement.clientHeight || 1;
+    const p = Math.min(1, Math.max(0, (vh - r.top) / Math.max(1, vh + r.height)));
+    const t = p * 2 - 1;
+    const scale = st.parallax.scale;
+    const bg = PARALLAX.backdrop * t * scale;
+    const glass = PARALLAX.glass * t * scale;
+    const pa = st.parallax;
+    if (Math.abs(bg - pa.bg) < 0.01 && Math.abs(glass - pa.glass) < 0.01) return;
+    pa.bg = bg;
+    pa.glass = glass;
+    pa.p = p;
+    st.dirty = true;
+  }
+
   function updateTargets() {
     for (const st of states) {
       if (!st.ready || !st.active) continue;
+      updateParallax(st);
       let target = null;
       if (reduced) target = {x: FIXED[0], y: FIXED[1], isPoint: false};
       else if (fine && pointer) target = lampForEvent(st.img, pointer);
@@ -284,14 +380,111 @@
     return true;
   }
 
+  function setupParallaxWebGL(st, lightImg, meta) {
+    const gl = st.canvas.getContext('webgl', {alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false});
+    if (!gl) return false;
+    const vs = compile(gl, gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl, gl.FRAGMENT_SHADER, PARALLAX_FRAG);
+    if (!vs || !fs) return false;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, 'aPos');
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    const upload = (unit, image) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    };
+    try {
+      upload(0, lightImg);
+      upload(1, st.img);
+      upload(2, st.parallax.backdrop);
+      upload(3, st.parallax.mask);
+    } catch (_) {
+      return false;
+    }
+    const u = {};
+    for (const n of ['uLight', 'uScene', 'uBackdrop', 'uMask', 'uImageSize', 'uBackdropSize', 'uBackdropMargin',
+      'uGlassOffset', 'uBackdropOffset', 'uLightOffset', 'uLightSize', 'uLightPos', 'uColor']) u[n] = gl.getUniformLocation(prog, n);
+    const fullW = st.img.naturalWidth, fullH = st.img.naturalHeight;
+    const crop = meta || {offset: [0, 0], width: lightImg.width, height: lightImg.height};
+    st.is2d = false;
+    st.crop = crop;
+    layoutCanvas(st);
+    st.canvas.width = fullW; st.canvas.height = fullH;
+    gl.viewport(0, 0, fullW, fullH);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.uniform1i(u.uLight, 0);
+    gl.uniform1i(u.uScene, 1);
+    gl.uniform1i(u.uBackdrop, 2);
+    gl.uniform1i(u.uMask, 3);
+    gl.uniform2f(u.uImageSize, fullW, fullH);
+    gl.uniform2f(u.uBackdropSize, st.parallax.backdrop.naturalWidth, st.parallax.backdrop.naturalHeight);
+    gl.uniform1f(u.uBackdropMargin, st.parallax.margin);
+    gl.uniform2f(u.uLightOffset, crop.offset[0], crop.offset[1]);
+    gl.uniform2f(u.uLightSize, crop.width, crop.height);
+    gl.uniform3f(u.uColor, 1, 1, 1);
+    st.draw = () => {
+      const pa = st.parallax;
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(u.uGlassOffset, 0, pa.glass);
+      gl.uniform2f(u.uBackdropOffset, 0, pa.bg);
+      if (st.current.isPoint) gl.uniform3f(u.uLightPos, st.current.x, st.current.y - pa.glass, 1);
+      else {
+        const d = normalize(st.current.x, st.current.y);
+        gl.uniform3f(u.uLightPos, d[0], d[1], 0);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      stats.draws++;
+      stats.hero = {progress: pa.p, bg: pa.bg / pa.scale, glass: pa.glass / pa.scale};
+    };
+    stats.webgl++;
+    stats.parallax++;
+    st.ready = true;
+    return true;
+  }
+
   async function init(st) {
     const img = st.img;
     if (!img.naturalWidth || !img.naturalHeight) return;
     const lightUrl = new URL(img.dataset.rimLight, location.href).href;
-    let lightImg, meta;
+    const parallaxWanted = !!(img.dataset.parallaxBackdrop && img.dataset.parallaxMask) && !reduced && webglAvailable();
+    let lightImg, meta, backdropImg = null, maskImg = null;
     try {
-      [lightImg, meta] = await Promise.all([loadImage(lightUrl), loadMeta(lightUrl)]);
+      const jobs = [loadImage(lightUrl), loadMeta(lightUrl)];
+      if (parallaxWanted) {
+        const backdropUrl = new URL(img.dataset.parallaxBackdrop, location.href).href;
+        const maskUrl = new URL(img.dataset.parallaxMask, location.href).href;
+        jobs.push(loadImage(backdropUrl).catch(() => null), loadImage(maskUrl).catch(() => null));
+      }
+      const loaded = await Promise.all(jobs);
+      lightImg = loaded[0]; meta = loaded[1];
+      if (parallaxWanted) { backdropImg = loaded[2]; maskImg = loaded[3]; }
     } catch (_) { return; }
+    if (parallaxWanted && backdropImg && maskImg &&
+        backdropImg.naturalWidth === img.naturalWidth && backdropImg.naturalHeight >= img.naturalHeight &&
+        maskImg.naturalWidth === img.naturalWidth && maskImg.naturalHeight === img.naturalHeight) {
+      st.parallax = {
+        backdrop: backdropImg,
+        mask: maskImg,
+        margin: (backdropImg.naturalHeight - img.naturalHeight) / 2,
+        scale: img.naturalHeight / PARALLAX.height,
+        bg: 0, glass: 0, p: 0.5,
+      };
+    }
     st.current = {x: FIXED[0], y: FIXED[1], isPoint: false};
     st.target = {x: FIXED[0], y: FIXED[1], isPoint: false};
     st.dirty = true;
@@ -301,9 +494,27 @@
     wrap.appendChild(img);
     st.canvas = document.createElement('canvas');
     st.canvas.className = 'rim-canvas';
-    st.canvas.style.borderRadius = getComputedStyle(img).borderRadius;
+    st.canvas.setAttribute('aria-hidden', 'true');
+    const style = getComputedStyle(img);
+    st.canvas.style.borderRadius = style.borderRadius;
+    if (st.parallax) {
+      const radius = parseFloat(style.borderTopLeftRadius) || 0;
+      const border = parseFloat(style.borderLeftWidth) || 0;
+      st.canvas.style.borderRadius = Math.max(0, radius - border) + 'px';
+    }
     wrap.appendChild(st.canvas);
-    if (!setupWebGL(st, lightImg, meta)) {
+    let ok = false;
+    if (st.parallax) {
+      ok = setupParallaxWebGL(st, lightImg, meta);
+      if (!ok) {
+        st.parallax = null;
+        st.canvas.style.borderRadius = style.borderRadius;
+      }
+    }
+    if (!ok) ok = setupWebGL(st, lightImg, meta);
+    if (!ok) {
+      st.parallax = null;
+      st.canvas.style.borderRadius = style.borderRadius;
       setup2D(st, lightImg, meta);
       return;
     }
@@ -319,6 +530,7 @@
         for (const e of entries) {
           st.active = e.isIntersecting;
           if (st.active) {
+            updateParallax(st);
             if (fine && pointer) st.target = lampForEvent(st.img, pointer);
             else if (!fine) st.target = scrollDirection(st.img);
             st.dirty = true;
@@ -329,6 +541,7 @@
       st.observer.observe(img);
     } else {
       st.active = true;
+      updateParallax(st);
       st.dirty = true;
       schedule();
     }

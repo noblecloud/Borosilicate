@@ -95,13 +95,16 @@ python tools/export_lightmap.py tools/site_controls.py site/assets/examples --sc
 |---|---|
 | `--scale N` | Pixel ratio; default 2. |
 | `--name NAME` | Output name; default is the script's stem. |
+| `--mask` | Also write `NAME-mask.png`, an 8-bit coverage mask of every pane (merged bridges and frost panes included). |
+| `--backdrop` | Also write `NAME-backdrop.webp` (quality 90; PNG if WebP is unavailable) from the view's `exportBackdrop` callable or backdrop image. |
 
 The script is run in-process through `examples/_common.py`'s `run(view, ...)` hook, so both files come from the same
 scene. `NAME.png` keeps the tint, bend, dispersion, hairline and GPU fill rim; the moving key rim is zeroed with
 `model.RIM_GAIN`. `NAME-light.png` is RGBA: RG is the screen-space unit normal of the bevel (x and y mapped from -1..1
 to 0..255), B is the rim strength at full facing, and A is the rim mask (zero outside the rims). Lone panes take their
 normal from `model.rimNormalMap` (the geometry `model._geometry` uses); with a GPU tier and merging on, merged groups
-take the group field's own normal, the one `group.frag` uses for its rim.
+take the group field's own normal, the one `group.frag` uses for its rim. The optional mask and backdrop layers let a
+page composite the glass over a separate backdrop for scroll parallax; the website hero uses them.
 
 The tool prints both file sizes. When the rim mask's bounding box is smaller than 92% of the picture, it crops the map
 to that box and writes `NAME-light.json` with the offset and size beside it. The scene scripts draw their text with the
