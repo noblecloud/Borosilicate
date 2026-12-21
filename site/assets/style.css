@@ -40,7 +40,7 @@ h2{font-size:1.8rem;letter-spacing:-.015em;margin:0 0 14px}
 .ex>*{min-width:0}
 .ex img{width:100%;max-width:100%;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px -25px rgba(30,20,100,.5)}
 .ex img.tall{width:auto;max-height:600px;justify-self:center}
-.kit{display:block;width:100%;margin-left:auto!important;margin-right:auto!important;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px -25px rgba(30,20,100,.5);margin:18px 0 26px}
+.kit{display:block;width:100%;max-width:760px;margin-left:auto!important;margin-right:auto!important;height:auto;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px -25px rgba(30,20,100,.5);margin:18px 0 26px}
 .ex h3{margin:0 0 4px;font-size:1.3rem}.ex p{margin:0 0 6px;color:var(--mut)}.ex pre{font-size:.8rem}
 .links{padding-left:1.2em}.links li{margin:6px 0}
 .foot{margin-top:40px;border-top:1px solid var(--line);padding:26px 0;color:var(--mut);font-size:.92rem}.foot p{margin:6px 0}.small{font-size:.8rem}
@@ -62,3 +62,4 @@ h2{font-size:1.8rem;letter-spacing:-.015em;margin:0 0 14px}
 .stamp{margin:0 0 18px}
 .stamp span{display:inline-block;padding:6px 16px;border-radius:999px;font:600 .74rem/1.2 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:color-mix(in srgb,var(--fg) 55%,transparent);background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.12));border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),inset 0 -1px 0 rgba(20,23,42,.06),0 6px 18px -10px rgba(60,40,160,.35);text-shadow:0 1px 0 rgba(255,255,255,.8),0 -1px 0 rgba(20,23,42,.12);backdrop-filter:blur(8px) saturate(1.3);-webkit-backdrop-filter:blur(8px) saturate(1.3)}
 @media(prefers-color-scheme:dark){.stamp span{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(0,0,0,.3),0 6px 18px -10px rgba(0,0,0,.6);text-shadow:0 -1px 0 rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.08)}}
+img{max-width:100%;height:auto}

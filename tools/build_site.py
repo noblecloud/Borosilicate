@@ -6,6 +6,7 @@
 The docs stay in one source (docs/*.md). The generated HTML is checked in because GitHub Pages serves site/ as-is.
 All links are relative, so the site works from file:// and from a sub-path.
 """
+import hashlib
 import html
 import re
 import sys
@@ -18,6 +19,8 @@ from pygments.lexers import get_lexer_by_name, guess_lexer
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS, SITE = ROOT / 'docs', ROOT / 'site'
+#: Changes with the stylesheet, so browsers never pair a new page with a cached old style.css.
+CSSV = hashlib.sha1((SITE / 'assets' / 'style.css').read_bytes()).hexdigest()[:8]
 
 # Replace this in ONE place once the repository exists.
 REPO = 'https://github.com/noblecloud/Borosilicate'
@@ -52,7 +55,7 @@ HEAD = '''<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
-<link rel="stylesheet" href="{up}assets/style.css">
+<link rel="stylesheet" href="{up}assets/style.css?v={cssv}">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -98,7 +101,7 @@ def doc_page(stem: str, title: str) -> str:
 	side = '\n'.join(f'<a href="{s}.html"{" class=cur" if s == stem else ""}>{t}</a>' for s, t in PAGES)
 	h1 = re.search(r'<h1[^>]*>(.*?)</h1>', body, re.S)
 	page_title = html.unescape(re.sub('<[^>]+>', '', h1.group(1))) if h1 else title
-	out = HEAD.format(title=f'{page_title} - Borosilicate', up='../', repo=REPO)
+	out = HEAD.format(title=f'{page_title} - Borosilicate', up='../', repo=REPO, cssv=CSSV)
 	out += f'<div class="wrap docs"><aside class="side"><p class="side-h">Documentation</p>\n{side}</aside>\n<main class="prose">\n{body}\n</main></div>\n'
 	out += FOOTER.format(up='../', repo=REPO) + '\n</body>\n</html>\n'
 	return out
@@ -107,7 +110,7 @@ def doc_page(stem: str, title: str) -> str:
 def index_page() -> str:
 	src = (ROOT / 'tools' / 'index.src.html').read_text(encoding='utf-8')
 	src = re.sub(r'<pre><code class="language-(\w+)">(.*?)</code></pre>', codeblock, src, flags=re.S)
-	src = src.replace('{{HEAD}}', HEAD.format(title='Borosilicate: refractive glass panes for Qt', up='', repo=REPO))
+	src = src.replace('{{HEAD}}', HEAD.format(title='Borosilicate: refractive glass panes for Qt', up='', repo=REPO, cssv=CSSV))
 	src = src.replace('{{FOOTER}}', FOOTER.format(up='', repo=REPO)).replace('{{REPO}}', REPO)
 	return src
 
