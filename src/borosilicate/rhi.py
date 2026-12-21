@@ -39,12 +39,13 @@ SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
 #: std140 layout of GlassUniforms, as compiled into the shaders (see the qsb reflection).
 #: Scalars occupy one 16-byte slot each in arrays (std140 array stride rule).
-UNIFORM_BLOCK_SIZE = 5568
+UNIFORM_BLOCK_SIZE = 5632
 UNIFORM_OFFSETS = {
 	'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
-	'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFlip': 160,
-	'uShort': 164, 'uCount': 168, 'uSquircle': 172, 'uSnell': 176, 'uK': 4288,
-	'uRects': 5312, 'uRadii': 5440,
+	'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
+	'uBlurFill': 192, 'uHighlight': 208, 'uFlip': 224,
+	'uShort': 228, 'uCount': 232, 'uSquircle': 236, 'uSnell': 240, 'uK': 4352,
+	'uRects': 5376, 'uRadii': 5504,
 }
 SCALAR_ARRAY_STRIDE = 16
 
@@ -107,7 +108,7 @@ def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_common(buf, base, vw, vh, ydown, flip)
 	_pack_vec4(buf, base, 'uCard', (x, y, w, h))
 	_pack_vec4(buf, base, 'uShape', (card.radius * dpr, 1.0 if card.squircle else 0.0, 0.0, 0.0))
-	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, 0.0))
+	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, s.highlightBias))
 	_pack_vec4(buf, base, 'uSplit', (s.dispersion, s.middleDispersion, s.saturate, s.blur))
 	_pack_vec4(buf, base, 'uTint', (*s.tint, s.tintAmount))
 	lx, ly = s.light
@@ -115,6 +116,10 @@ def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, s.edgeBleed))
 	_pack_vec4(buf, base, 'uFill', (*s.color, s.fill))
 	_pack_vec4(buf, base, 'uFrost', (0.0, 0.0, float(model.RIM_GAIN), 0.0))
+	_pack_vec4(buf, base, 'uFace', (s.faceWhite, s.faceBlack, s.faceSaturation, s.faceFillAlpha))
+	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
+	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
+	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 
 
@@ -128,6 +133,8 @@ def pack_frost(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uTint', (*s.tint, s.tintAmount))
 	_pack_vec4(buf, base, 'uFrost', (s.blur, s.shine, float(model.RIM_GAIN), 0.0))
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, 0.0))
+	_pack_vec4(buf, base, 'uFace', (s.faceWhite, s.faceBlack, s.faceSaturation, s.faceFillAlpha))
+	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
 
 
 def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
@@ -143,7 +150,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	_pack_common(buf, base, vw, vh, ydown, flip)
 	_pack_vec4(buf, base, 'uCard', (x0, y0, x1 - x0, y1 - y0))
 	_pack_float(buf, base, 'uShort', short)
-	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, 0.0))
+	_pack_vec4(buf, base, 'uLens', (s.depth, s.bend, s.zoom, s.highlightBias))
 	_pack_vec4(buf, base, 'uSplit', (s.dispersion, s.middleDispersion, s.saturate, s.blur))
 	_pack_vec4(buf, base, 'uTint', (*s.tint, s.tintAmount))
 	lx, ly = s.light
@@ -151,6 +158,10 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, s.edgeBleed))
 	_pack_vec4(buf, base, 'uFill', (*s.color, s.fill))
 	_pack_vec4(buf, base, 'uFrost', (0.0, 0.0, float(model.RIM_GAIN), 0.0))
+	_pack_vec4(buf, base, 'uFace', (s.faceWhite, s.faceBlack, s.faceSaturation, s.faceFillAlpha))
+	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
+	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
+	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 	_pack_int(buf, base, 'uCount', len(cards))
 	k_arr = np.zeros(64, dtype=np.float32)

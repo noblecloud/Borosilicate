@@ -98,12 +98,16 @@ uniform sampler2D uGround;
 uniform vec2 uView;        // framebuffer size, device px (the ground fills it)
 uniform vec4 uCard;        // left, top, width, height, device px
 uniform vec2 uShape;       // corner radius (device px), squircle 0/1
-uniform vec4 uLens;        // depth share, bend, zoom, unused
+uniform vec4 uLens;        // depth share, bend, zoom, highlight colour bias
 uniform vec4 uSplit;       // dispersion, middle dispersion, saturate, blur share
 uniform vec4 uTint;        // rgb, amount
 uniform vec4 uLook;        // haze, shine, light x, light y
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, edge-bleed
 uniform vec4 uFill;        // fill rim colour rgb, amount
+uniform vec4 uFace;        // face transfer: white, black, saturation, fill alpha
+uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
+uniform vec4 uBlurFill;    // blur fill radius share, lighten, darken, normal
+uniform vec4 uHighlight;   // directional rim amount, spread (radians), height, offset
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 uniform float uSnell[257]; // the card's edge table
@@ -190,8 +194,30 @@ void main() {
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * uSplit.z, 0.0, 1.0);
+    if (uBlurFill.x > 0.0 && (uBlurFill.y + uBlurFill.z + uBlurFill.w) > 0.0) {
+        float fillR = max(1.0, floor(uBlurFill.x * shortSide * 0.5));
+        float fillW = 2.0 * 1.4142 * sqrt(fillR * (fillR + 1.0));
+        float fillLod = max(0.0, log2(0.5 * fillW) - 1.0);
+        vec3 fill = blur13(px, 0.5 * fillW, fillLod);
+        float lighten = clamp(uBlurFill.y, 0.0, 1.0);
+        float darken = clamp(uBlurFill.z, 0.0, 1.0);
+        float normal = clamp(uBlurFill.w, 0.0, 1.0);
+        float sharedW = lighten + darken;
+        if (sharedW > 1.0) { lighten /= sharedW; darken /= sharedW; }
+        vec3 blended = lighten * max(shown, fill) + darken * min(shown, fill) + (1.0 - lighten - darken) * shown;
+        shown = mix(blended, fill, normal);
+    }
+    if (uFace.x != 1.0 || uFace.y != 0.0 || uFace.z != 1.0 || uFace.w > 0.0) {
+        float y = dot(shown, LUMA);
+        shown = clamp(vec3((uFace.x - uFace.y) * y + uFace.y) + uFace.z * (shown - vec3(y)), 0.0, 1.0);
+        if (uFace.w > 0.0) shown = mix(shown, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
+    }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
     shown = mix(shown, uTint.rgb, uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    if (uFaceFill.a > 0.0) {
+        float y = dot(shown, LUMA);
+        if (y > 0.0) shown *= min(1.0, uFaceFill.a / y);
+    }
     vec2 light = normalize(uLook.zw);
     float side = dot(f, light) / (0.5 * length(uCard.zw));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
@@ -223,6 +249,21 @@ void main() {
         }
         float hair = clamp(1.0 + sdfN / 1.25, 0.0, 1.0) * (0.08 + 0.13 * o.y * o.y);
         shown = mix(shown, vec3(1.0), hair * uLook.y);
+        if (uHighlight.x > 0.0) {
+            float bandW = max(1.0, 0.03 * uHighlight.z * shortSide);
+            float d = sdfN - uHighlight.w * bandW;
+            float band = exp(min(d, 0.0) / bandW);
+            float align = dot(o, light);
+            float spread = cos(uHighlight.y);
+            float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
+            float amountFactor = 1.0 / max(uHighlight.x, 1e-6) - 2.0;
+            float response = lobe / max(amountFactor * (1.0 - lobe) + 1.0, 1e-6);
+            float hl = clamp(band * response * uLook.y, 0.0, 1.0);
+            shown = mix(shown, vec3(1.0), hl);
+            if (uLens.w != 0.0) {
+                shown = clamp((vec3(1.0) + uLens.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
+            }
+        }
     }
     color = vec4(shown, cover);
 }
@@ -237,6 +278,8 @@ uniform vec2 uShape;       // corner radius (device px), squircle 0/1
 uniform vec4 uTint;        // rgb, amount
 uniform vec4 uFrost;       // blur share of the short side, shine, rim gain, unused
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, unused
+uniform vec4 uFace;        // face transfer: white, black, saturation, fill alpha
+uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 out vec4 color;
 
@@ -277,6 +320,15 @@ void main() {
     vec3 blurred = vibrant(blur13(px, width * 0.35, lod), uExtra.z);
     vec3 outc = mix(blurred, uTint.rgb, uTint.a);
     outc = 1.12 * (outc - 0.5) + 0.53;
+    if (uFace.x != 1.0 || uFace.y != 0.0 || uFace.z != 1.0 || uFace.w > 0.0) {
+        float y = dot(outc, LUMA);
+        outc = clamp(vec3((uFace.x - uFace.y) * y + uFace.y) + uFace.z * (outc - vec3(y)), 0.0, 1.0);
+        if (uFace.w > 0.0) outc = mix(outc, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
+    }
+    if (uFaceFill.a > 0.0) {
+        float y = dot(outc, LUMA);
+        if (y > 0.0) outc *= min(1.0, uFaceFill.a / y);
+    }
     float inside = -min(sdf, 0.0);
     float rim = exp(-inside / (0.008 * shortSide));
     float top = clamp(0.5 - f.y / uCard.w, 0.0, 1.0);
@@ -307,12 +359,16 @@ uniform sampler2D uGround;
 uniform vec2 uView;        // framebuffer size, device px
 uniform vec4 uCard;        // group bounding box: left, top, width, height, device px
 uniform float uShort;      // shortest side of the smallest member, device px
-uniform vec4 uLens;        // depth share, bend, zoom, unused
+uniform vec4 uLens;        // depth share, bend, zoom, highlight colour bias
 uniform vec4 uSplit;       // dispersion, middle dispersion, saturate, blur share
 uniform vec4 uTint;        // rgb, amount
 uniform vec4 uLook;        // haze, shine, light x, light y
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, edge-bleed
 uniform vec4 uFill;        // fill rim colour rgb, amount
+uniform vec4 uFace;        // face transfer: white, black, saturation, fill alpha
+uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
+uniform vec4 uBlurFill;    // blur fill radius share, lighten, darken, normal
+uniform vec4 uHighlight;   // directional rim amount, spread (radians), height, offset
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;
 uniform float uSnell[257];
@@ -460,8 +516,30 @@ void main() {
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * uSplit.z, 0.0, 1.0);
+    if (uBlurFill.x > 0.0 && (uBlurFill.y + uBlurFill.z + uBlurFill.w) > 0.0) {
+        float fillR = max(1.0, floor(uBlurFill.x * shortSide * 0.5));
+        float fillW = 2.0 * 1.4142 * sqrt(fillR * (fillR + 1.0));
+        float fillLod = max(0.0, log2(0.5 * fillW) - 1.0);
+        vec3 fill = blur13(px, 0.5 * fillW, fillLod);
+        float lighten = clamp(uBlurFill.y, 0.0, 1.0);
+        float darken = clamp(uBlurFill.z, 0.0, 1.0);
+        float normal = clamp(uBlurFill.w, 0.0, 1.0);
+        float sharedW = lighten + darken;
+        if (sharedW > 1.0) { lighten /= sharedW; darken /= sharedW; }
+        vec3 blended = lighten * max(shown, fill) + darken * min(shown, fill) + (1.0 - lighten - darken) * shown;
+        shown = mix(blended, fill, normal);
+    }
+    if (uFace.x != 1.0 || uFace.y != 0.0 || uFace.z != 1.0 || uFace.w > 0.0) {
+        float y = dot(shown, LUMA);
+        shown = clamp(vec3((uFace.x - uFace.y) * y + uFace.y) + uFace.z * (shown - vec3(y)), 0.0, 1.0);
+        if (uFace.w > 0.0) shown = mix(shown, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
+    }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
     shown = mix(shown, uTint.rgb, uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    if (uFaceFill.a > 0.0) {
+        float y = dot(shown, LUMA);
+        if (y > 0.0) shown *= min(1.0, uFaceFill.a / y);
+    }
     vec2 light = normalize(uLook.zw);
     float side = dot(f, light) / (0.5 * length(size));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
@@ -488,6 +566,21 @@ void main() {
         }
         float hair = clamp(1.0 + sdfN / 1.25, 0.0, 1.0) * (0.08 + 0.13 * o.y * o.y);
         shown = mix(shown, vec3(1.0), hair * uLook.y);
+        if (uHighlight.x > 0.0) {
+            float bandW = max(1.0, 0.03 * uHighlight.z * shortSide);
+            float d = sdfN - uHighlight.w * bandW;
+            float band2 = exp(min(d, 0.0) / bandW);
+            float align = dot(o, light);
+            float spread = cos(uHighlight.y);
+            float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
+            float amountFactor = 1.0 / max(uHighlight.x, 1e-6) - 2.0;
+            float response = lobe / max(amountFactor * (1.0 - lobe) + 1.0, 1e-6);
+            float hl = clamp(band2 * response * uLook.y, 0.0, 1.0);
+            shown = mix(shown, vec3(1.0), hl);
+            if (uLens.w != 0.0) {
+                shown = clamp((vec3(1.0) + uLens.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
+            }
+        }
     }
     color = vec4(shown, cover);
 }
@@ -912,13 +1005,17 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue1f(loc('uFlip'), 1.0)
 		p.setUniformValue(loc('uCard'), float(x0), float(y0), float(x1 - x0), float(y1 - y0))
 		p.setUniformValue1f(loc('uShort'), short)
-		p.setUniformValue(loc('uLens'), float(s.depth), float(s.bend), float(s.zoom), 0.0)
+		p.setUniformValue(loc('uLens'), float(s.depth), float(s.bend), float(s.zoom), float(s.highlightBias))
 		p.setUniformValue(loc('uSplit'), float(s.dispersion), float(s.middleDispersion), float(s.saturate), float(s.blur))
 		p.setUniformValue(loc('uTint'), *(float(c) for c in s.tint), float(s.tintAmount))
 		lx, ly = s.light
 		p.setUniformValue(loc('uLook'), float(s.haze), float(s.shine), float(lx), float(ly))
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), float(s.edgeBleed))
 		p.setUniformValue(loc('uFill'), *(float(c) for c in s.color), float(s.fill))
+		p.setUniformValue(loc('uFace'), float(s.faceWhite), float(s.faceBlack), float(s.faceSaturation), float(s.faceFillAlpha))
+		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
+		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
+		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
@@ -962,6 +1059,8 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uTint'), *(float(c) for c in s.tint), float(s.tintAmount))
 		p.setUniformValue(loc('uFrost'), float(s.blur), float(s.shine), float(model.RIM_GAIN), 0.0)
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), 0.0)
+		p.setUniformValue(loc('uFace'), float(s.faceWhite), float(s.faceBlack), float(s.faceSaturation), float(s.faceFillAlpha))
+		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
 		f.glEnable(GL_BLEND)
 		f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
@@ -979,13 +1078,17 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue1f(loc('uFlip'), 1.0)
 		p.setUniformValue(loc('uCard'), float(x), float(y), float(w), float(h))
 		p.setUniformValue(loc('uShape'), float(card.radius * dpr), 1.0 if card.squircle else 0.0)
-		p.setUniformValue(loc('uLens'), float(s.depth), float(s.bend), float(s.zoom), 0.0)
+		p.setUniformValue(loc('uLens'), float(s.depth), float(s.bend), float(s.zoom), float(s.highlightBias))
 		p.setUniformValue(loc('uSplit'), float(s.dispersion), float(s.middleDispersion), float(s.saturate), float(s.blur))
 		p.setUniformValue(loc('uTint'), *(float(c) for c in s.tint), float(s.tintAmount))
 		lx, ly = s.light
 		p.setUniformValue(loc('uLook'), float(s.haze), float(s.shine), float(lx), float(ly))
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), float(s.edgeBleed))
 		p.setUniformValue(loc('uFill'), *(float(c) for c in s.color), float(s.fill))
+		p.setUniformValue(loc('uFace'), float(s.faceWhite), float(s.faceBlack), float(s.faceSaturation), float(s.faceFillAlpha))
+		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
+		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
+		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)

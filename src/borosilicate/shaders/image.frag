@@ -3,13 +3,17 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uView;       // xy: framebuffer size (device px), z: 1 when NDC y points down
     vec4 uCard;       // left, top, width, height (device px)
     vec4 uShape;      // corner radius (device px), squircle 0/1, unused, unused
-    vec4 uLens;       // depth share, bend, zoom, unused
+    vec4 uLens;       // depth share, bend, zoom, highlight colour bias
     vec4 uSplit;      // dispersion, middle dispersion, saturate, blur share
     vec4 uTint;       // rgb, amount
     vec4 uLook;       // haze, shine, light x, light y
     vec4 uExtra;      // blur-rim, blur-falloff, vibrancy, edge-bleed
     vec4 uFill;       // fill rim colour rgb, amount
-    vec4 uFrost;      // blur share of the short side, shine, unused, unused
+    vec4 uFrost;      // blur share of the short side, shine, rim gain, unused
+    vec4 uFace;       // face transfer: white, black, saturation, fill alpha
+    vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
+    vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal
+    vec4 uHighlight;  // directional rim amount, spread (radians), height, offset
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
     int uCount;       // members in a merged group (1..8)

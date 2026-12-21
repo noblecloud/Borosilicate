@@ -175,5 +175,6 @@ For glass on ordinary widgets and scene items, QML and style sheets, see [Effect
 - `roundedRectDistance(w, h, radius, squircle=False)` returns the signed distance field of a pane shape as a numpy
   array (cached per shape; read-only), the same outline the faces, rims and hairlines follow.
 - `materialTokens(name='regular', radius=32.0, dark=None)` returns the size-scaled material values (see
-  [Glass controls](controls.md)).
+  [Glass controls](controls.md) and [Glass styles](styles.md)); `materials.glass(name, radius, dark=None)` builds the
+  opt-in `Glass` preset that uses the face, blur-fill and highlight layers.
 - `example_playground(argv=None)` runs the interactive playground, like `borosilicate-playground`.

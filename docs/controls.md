@@ -68,9 +68,13 @@ Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicat
 `GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` (also exported as `materialTokens`) returns the
 size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)` regular (clear is
 `-60`), bleed `0.7 * radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
-alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
+alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), the face luminance cap
+(`faceMaxLuminance`: 0.94 light regular/field, 0 clear, and 0.6 down to 0.35 for dark across 64..160 px corners), and the highlight height, angle,
 spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
 accepted, including GPU panes; fields use `field`, while buttons, switches, sliders and surfaces accept any preset.
+`materials.glass(name, radius=32.0, dark=None)` returns an opt-in `Glass` preset seeded from those tokens, turning on
+the face transfer/fill/luminance cap, blur-fill and directional highlight layers (see
+[Glass styles](styles.md#spec-keys-and-glass-fields)); the plain material presets keep their existing look.
 
 ## Colour and appearance
 
