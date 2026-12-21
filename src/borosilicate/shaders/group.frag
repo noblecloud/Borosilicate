@@ -84,6 +84,12 @@ float smin(float a, float b, float k) {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
+float smax(float a, float b, float k) {
+    if (k <= 0.0) return max(a, b);
+    float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+    return mix(b, a, h) + k * h * (1.0 - h);
+}
+
 float memberField(vec2 px, int i, int bevel) {
     vec4 rc = gu.uRects[i];
     vec4 rr = gu.uRadii[i];
@@ -161,18 +167,19 @@ void main() {
     float d0 = groupField(px, 1);
     vec2 grad = vec2(groupField(px + vec2(1.0, 0.0), 1) - groupField(px - vec2(1.0, 0.0), 1),
                      groupField(px + vec2(0.0, 1.0), 1) - groupField(px - vec2(0.0, 1.0), 1));
-    vec2 o = grad / max(length(grad), 1e-6);
+    vec2 o = grad / max(length(grad), 0.2);
     float x = bevelHeight(d0, depth);
-    float into = 0.0;
-    for (int i = 0; i < 8; i++) {
-        if (i >= gu.uCount) break;
-        vec4 rc = gu.uRects[i];
-        vec4 rr = gu.uRadii[i];
-        vec2 hf = rc.zw * 0.5;
-        vec2 ff = px - rc.xy - hf;
-        vec2 qq = abs(ff) - hf + rr.y;
-        into = max(into, smoothstep(0.0, 0.5 * rr.y, min(qq.x, qq.y)));
+    if (d0 < 0.0 && d0 > -depth) {
+        // A member-boundary seam (a flat facing edge, or a shallow overlap) leaves the smooth-min field shallow
+        // along the medial ridge; if a ball of `depth` around the pixel is still inside the merged shape, the
+        // bevel is flat there (as it would be inside a single pane), which removes the interior seam.
+        float probe = smax(smax(groupField(px + vec2(depth, 0.0), 1), groupField(px - vec2(depth, 0.0), 1), 2.0),
+                           smax(groupField(px + vec2(0.0, depth), 1), groupField(px - vec2(0.0, depth), 1), 2.0), 2.0);
+        x = mix(x, 1.0, smoothstep(0.0, 0.35 * depth, -probe));
     }
+    // Corner damping follows the merged outline's own normal: zero along straight edges and full diagonally into a
+    // corner. Derived from `o` it stays continuous across member boundaries, where per-member edge distances meet.
+    float into = smoothstep(0.0, 0.5, min(abs(o.x), abs(o.y)));
 
     float bend = min(gu.uLens.y, 1.0);
     float u = 1.0 - x;

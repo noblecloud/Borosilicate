@@ -248,28 +248,39 @@ launch.
 
 - **Grouping (CPU, `mergeGroups`)**: only consecutive liquid GPU cards with the same whole style (`Glass.key()`:
   style, tint, lens, bevel, edge, …) group; a frost card, a CPU-face card or a differently-styled card breaks the
-  run, keeping z-order safe. Two rects are linked when `dx < M` and `dy < M` for the axis gaps; connected components
-  (union-find) are the groups. This matches the measured Chebyshev window; note Apple also merges differing tints
-  (and our shader does not blend them yet, so we group only matching looks). A group larger than 8 is chunked with a
-  `RuntimeWarning` (chunks may show a seam; see limits).
-- **Kernel (`mergeK`, `mergePairs`)**: for each linked pair with `g = max(dx, dy)`,
+  run, keeping z-order safe. Two panes are linked when their real shape gap is below `M` (`shapeGap`: Euclidean
+  distance between the rounded-rect / squircle SDFs; bounding-box axis gaps are only a cheap reject, since the
+  shapes sit inside their rects). That bridges diagonal round panes at their true gap; of the measured
+  axis-aligned window only the shape distance is used. The reference also merges differing tints (and our shader
+  does not blend them yet, so we group only matching looks). A group larger than 8 is chunked with a `RuntimeWarning`
+  (chunks may show a seam; see limits).
+- **Kernel (`mergeK`, `mergePairs`)**: for each linked pair with shape gap `g`,
   `k = min(M, M² / (2·(M − g)))`. The shader evaluates `min_{i<j} smin(d_i, d_j, k_ij)` with a per-pair 8×8 kernel
   matrix (`uK[64]`), order-independent, matches the pair fits, and never dips more than `k_max/4` below the nearest
   member, so the bbox margin stays `ceil(k_max/4) + 4`. A bridge exists for `g < M/2`, matching Apple's threshold;
-  `k` is capped at `M` for `g ≥ M/2` and jumps to 0 at `g = M` (no fade yet, so the outline can pop crossing that
-  threshold); `k = 0` pairs are a plain `min`.
+  `k` is capped at `M` for `g ≥ M/2` and falls to 0 at `g = M`. `k = 0` pairs are a plain `min`.
+- **Neck motion (`MergeState`, `motion.MergeNeck`)**: both GPU tiers share one pair-keyed state. A bridged pair's
+  margin above tangency (`k - 2g`, normalized to 0..1 by `M/2`) is the spring target; the spring value scales that
+  margin and the shader uses `k = 2g + (M/2) * neck` while bridged or closing, so a neck grows from nothing as panes
+  enter the bridge range and thins over the spring (`motion.MERGE_NECK = (700, 52)`) as they leave it. The pair stays
+  in one pass (within the 8-member cap) until the neck reaches 0, then splits; within `mergeDistance` but beyond the
+  bridge range the settled width is the nominal capped `k = M`. Reduced motion snaps
+  (`motion.set_reduced_motion(True)`). First paint primes existing links at their target; a widget repaints on a
+  16 ms timer while any neck is moving. This removes the old outline pop crossing `M`.
 - **One pass per group (`_group`, `GLASS_GROUP`)**: the group's union bbox is scissored (grown by
   `ceil(k_max/4) + 4`). One framebuffer copy + one mip chain for the whole group, then one full-screen quad whose
   fragment shader evaluates the pairwise smooth-min over up to eight member rounded-rect SDFs (uniform
   `uRects[8]`, `uRadii[8]`, `uK[64]`, `uCount`). Silhouette, bevel field (`turn` radius per member), gradient,
-  `into` corner damping and rim normal all read the merged field; the Snell table, lens, tint, rims, vibrancy and
-  edge bleed come from the group's first member. Singleton groups and `merge == False` take the original per-card
-  path unchanged; verified byte-identical output for far-apart cards with merge on vs off.
-- **Panning apart**: with `M = 80`, a pair at gap 38 merges, at 42 does not; the neck narrows continuously to the
-  parity limit and then the `k` cap leaves a lean that holds until just inside `g = M`, where `k` jumps from `M` to 0
-  (no fade yet, so the outline can pop). Dragging a card in the playground updates the group on every frame (pure CPU
-  grouping, no cached state). There is no join/leave hysteresis; we have not recorded whether Apple's outline steps
-  or fades crossing `spacing`.
+  corner damping and rim normal read the merged field; the Snell table, lens, tint, rims, vibrancy and edge bleed
+  come from the group's first member. The merged normal has a soft floor (`grad / max(|grad|, 0.2)`) and corner
+  damping `into` comes from that merged normal, so member boundaries stay continuous. When the smooth-min field is
+  shallow inside the union along a flat seam (touching or overlapping panes), a ball of `depth` probe around the
+  pixel that is still all inside the shape flattens the bevel there, as if inside a single pane; this removes the
+  faint interior member-boundary seam. Singleton groups and `merge == False` take the original per-card path
+  unchanged; far-apart cards stay byte-identical with merge on vs off.
+- **Panning apart**: with `M = 80`, a pair at gap 38 merges, at 42 does not; the neck narrows continuously to that
+  parity limit, then the `k` cap holds a lean until `g` crosses `M`, where the spring now thins it away instead of
+  popping. Dragging a card updates the group every frame (pure CPU grouping, one shared `MergeState`).
 - **Limits**: 8 members per pass (larger groups chunk in stacking order and warn); frost cards and CPU faces never
   merge; a group uses the first member's lens/tint/Snell and the smallest member's short side for depth (a large
   card's bevel thins when a small card joins); the rim normal uses the merged field gradient rather than the

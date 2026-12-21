@@ -12,7 +12,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 | `media_player.py` | Now-playing card, round transport buttons and an up-next pill in liquid and frost glass over generated album art. |
 | `weather.py` | A weather widget: big temperature, hourly strip and a 6-day outlook over an evening sky. |
 | `settings.py` | A frosted sidebar beside a liquid-glass preferences sheet (slider, appearance picker, toggles). |
-| `toolbar_merge.py` | Round liquid buttons 10 px apart that melt into one blob with `merge=True` (GPU tier; drag them apart). |
+| `toolbar_merge.py` | Round liquid buttons 10 px apart and two larger drops that melt into one blob with `merge=True` (GPU tier; drag drops together and apart, neck spring grows/thins). |
 | `photo_viewer.py` | A landscape with a glass caption card, round action buttons and a thumbnail strip. |
 | `hero.py` | The website hero: giant type bent by glass lenses (CPU tier). |
 | `effect.py` | `GlassEffect` (a `QGraphicsEffect`) on ordinary widgets: `backdrop="behind"`, a fixed image, and `"self"`. |

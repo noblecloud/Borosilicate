@@ -54,6 +54,9 @@ value error 1e-4 and velocity 1e-3; `set(target, instant, velocity)` starts towa
   swells from scale 0.92 to 1 with open `[520, 42]`, close `[900, 60]`, opacity ramping over the first 0.6 of the
   spring and scrim following it; `SheetPhysics` settles with `[380, 39]`, throws with `[380, 31]`, closes past 0.25
   of the way toward closed or on a flick above 0.4 px/ms, starts drags past 4 px and rubber-bands past either end.
+- `MergeNeck`: a merged-neck share (0 broken .. up to 1 at the widest bridge) with spring `[700, 52]`
+  (`MERGE_NECK`); the GPU merge drives it with the bridge margin, grows the neck when panes meet and thins it over
+  the spring before breaking the pair when they part, and reduced motion snaps it. See [merging](merging.md).
 
 Widgets run their springs through a small 60 fps timer and expose deterministic stepping helpers for tests:
 `advancePress(ms)`, `advanceSwitch(ms)`, `advanceSlider(ms)`, `advanceSegments(ms)`, `advanceMenu(ms)`,

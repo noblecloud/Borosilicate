@@ -20,7 +20,7 @@ GlassView(backdrop=None, parent=None, *, use_gpu=True, merge=False, merge_distan
 | `parent` | The parent widget. |
 | `use_gpu` | Try a GPU tier. The QRhiWidget tier (`'rhi'`) is preferred on macOS, then the OpenGL 4.1 core tier (`'opengl'`); on Windows/Linux `auto` uses the OpenGL fallback until RHI is verified there. If neither can start, the CPU tier is used. `False` forces CPU. |
 | `merge` | Merge nearby liquid panes (GPU tiers only). See [merging](merging.md). |
-| `merge_distance` | The merge distance in logical pixels. |
+| `merge_distance` | The merge distance in logical pixels, measured between the pane shapes (not their bounding rectangles). |
 | `interactive` | Allow dragging panes with the left mouse button. |
 | `gpu_tier` | `'auto'` (default), `'rhi'` (QRhiWidget only), `'opengl'` (QOpenGLWidget only) or `'cpu'`. `None` reads `BOROSILICATE_GPU_TIER`. `BOROSILICATE_RHI_API` selects `metal`, `vulkan`, `opengl`, `d3d11`, `d3d12` or `null` for the RHI backend; an explicit value also opts `auto` into RHI. `'auto'` uses RHI on macOS; `gpu_tier='rhi'` forces it on any platform. |
 

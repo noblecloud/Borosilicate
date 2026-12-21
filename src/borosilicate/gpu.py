@@ -10,13 +10,17 @@ close to the CPU face, not identical.
 OpenGL 4.1 core (macOS's newest; on a Mac Qt runs it on Metal underneath), through QOpenGLWidget.
 """
 import math
+import time
+import warnings
 
 import numpy as np
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
+
+from . import motion
 
 GL_TRIANGLES = 0x0004
 GL_BLEND = 0x0BE2
@@ -341,6 +345,12 @@ float smin(float a, float b, float k) {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
+float smax(float a, float b, float k) {
+    if (k <= 0.0) return max(a, b);
+    float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);
+    return mix(b, a, h) + k * h * (1.0 - h);
+}
+
 float memberField(vec2 px, int i, int bevel) {
     vec4 rc = uRects[i];
     vec4 rr = uRadii[i];
@@ -418,18 +428,19 @@ void main() {
     float d0 = groupField(px, 1);
     vec2 grad = vec2(groupField(px + vec2(1.0, 0.0), 1) - groupField(px - vec2(1.0, 0.0), 1),
                      groupField(px + vec2(0.0, 1.0), 1) - groupField(px - vec2(0.0, 1.0), 1));
-    vec2 o = grad / max(length(grad), 1e-6);
+    vec2 o = grad / max(length(grad), 0.2);
     float x = bevelHeight(d0, depth);
-    float into = 0.0;
-    for (int i = 0; i < 8; i++) {
-        if (i >= uCount) break;
-        vec4 rc = uRects[i];
-        vec4 rr = uRadii[i];
-        vec2 hf = rc.zw * 0.5;
-        vec2 ff = px - rc.xy - hf;
-        vec2 qq = abs(ff) - hf + rr.y;
-        into = max(into, smoothstep(0.0, 0.5 * rr.y, min(qq.x, qq.y)));
+    if (d0 < 0.0 && d0 > -depth) {
+        // A member-boundary seam (a flat facing edge, or a shallow overlap) leaves the smooth-min field shallow
+        // along the medial ridge; if a ball of `depth` around the pixel is still inside the merged shape, the
+        // bevel is flat there (as it would be inside a single pane), which removes the interior seam.
+        float probe = smax(smax(groupField(px + vec2(depth, 0.0), 1), groupField(px - vec2(depth, 0.0), 1), 2.0),
+                           smax(groupField(px + vec2(0.0, depth), 1), groupField(px - vec2(0.0, depth), 1), 2.0), 2.0);
+        x = mix(x, 1.0, smoothstep(0.0, 0.35 * depth, -probe));
     }
+    // Corner damping follows the merged outline's own normal: zero along straight edges and full diagonally into a
+    // corner. Derived from `o` it stays continuous across member boundaries, where per-member edge distances meet.
+    float into = smoothstep(0.0, 0.5, min(abs(o.x), abs(o.y)));
 
     float bend = min(uLens.y, 1.0);
     float u = 1.0 - x;
@@ -496,6 +507,46 @@ def _rectGap(a, b):
 	return dx, dy
 
 
+def _shapeTerms(rect, radius, squircle):
+	"""(cx, cy, inner half x, inner half y, sharp radius, p4 corners) matching the shader's boxDistance."""
+	x, y, w, h = (float(v) for v in rect)
+	hx, hy = w * 0.5, h * 0.5
+	short = min(w, h)
+	rad = min(float(radius), short * 0.5)
+	sharp = min(rad * 1.25, short * 0.5) if squircle else rad
+	p4 = bool(squircle) and sharp < min(hx, hy) - 1e-9
+	return x + hx, y + hy, max(0.0, hx - sharp), max(0.0, hy - sharp), sharp, p4
+
+
+#: 128 unit directions for the support-function shape gap (max error well under 0.1 px); dual norms for p=4 corners.
+_GAP_DIRS = [(math.cos(2.0 * math.pi * i / 128.0), math.sin(2.0 * math.pi * i / 128.0)) for i in range(128)]
+_GAP_DUAL = [(abs(c) ** (4.0 / 3.0) + abs(s) ** (4.0 / 3.0)) ** 0.75 for c, s in _GAP_DIRS]
+
+
+def shapeGap(a, ra, sqa, b, rb, sqb):
+	"""Euclidean distance between two pane shapes (SDF to SDF), in the rects' units; 0 when they touch or overlap.
+
+	Each shape is its inner rectangle offset by the sharp corner radius (p=2 circles, p=4 for squircle corners). The
+	distance of two convex shapes is the largest separating margin over unit directions: d·u - h_a(u) - h_b(u), where
+	the support is the inner half extents plus radius times the dual norm (1 for circles, ||u||_(4/3) for p=4).
+	Rects alone overestimate the gap of diagonal round panes, so this is the distance merging uses.
+	"""
+	ax, ay, ahx, ahy, ar, ap4 = _shapeTerms(a, ra, sqa)
+	bx, by, bhx, bhy, br, bp4 = _shapeTerms(b, rb, sqb)
+	dx, dy = ax - bx, ay - by
+	hx, hy = ahx + bhx, ahy + bhy
+	best = 0.0
+	for i, (ux, uy) in enumerate(_GAP_DIRS):
+		v = dx * ux + dy * uy - hx * abs(ux) - hy * abs(uy)
+		if ar > 0.0:
+			v -= ar * (_GAP_DUAL[i] if ap4 else 1.0)
+		if br > 0.0:
+			v -= br * (_GAP_DUAL[i] if bp4 else 1.0)
+		if v > best:
+			best = v
+	return best
+
+
 def mergeK(mergeDistance, gap):
 	"""Smooth-min width for a pair `gap` apart (px), from the NSGlassEffectContainerView measurements:
 	M when gap >= M/2 (the bridge threshold), M^2 / (2 (M - gap)) below that, 0 at or beyond M."""
@@ -504,9 +555,25 @@ def mergeK(mergeDistance, gap):
 	return min(mergeDistance, 0.5 * mergeDistance * mergeDistance / max(mergeDistance - gap, 1e-3))
 
 
-def mergeGroups(rects, mergeDistance):
-	"""Connected components under a proximity rule measured from macOS's glass containers: both axis gaps below `mergeDistance` (Chebyshev).
-	`rects` are (x, y, w, h) in the same units as `mergeDistance`. Returns lists of member indexes."""
+def _linked(ia, ib, rects, shapes, mergeDistance):
+	"""Pair gap and k for two members; None when the pair is not linked. Shapes are (radius, squircle) or None."""
+	dx, dy = _rectGap(rects[ia], rects[ib])
+	if dx >= mergeDistance or dy >= mergeDistance:
+		return None
+	if shapes is None:
+		gap = max(dx, dy)
+	else:
+		pa, pb = shapes[ia], shapes[ib]
+		gap = shapeGap(rects[ia], pa[0], pa[1], rects[ib], pb[0], pb[1])
+	if gap >= mergeDistance:
+		return None
+	return gap
+
+
+def mergeGroups(rects, mergeDistance, shapes=None):
+	"""Connected components of panes within `mergeDistance` of each other (shape SDF distance; rect gaps without
+	shapes). `rects` are (x, y, w, h) and `shapes` optional (radius, squircle) per rect, same units. Returns lists of
+	member indexes."""
 	n = len(rects)
 	parent = list(range(n))
 
@@ -518,8 +585,7 @@ def mergeGroups(rects, mergeDistance):
 
 	for i in range(n):
 		for j in range(i + 1, n):
-			dx, dy = _rectGap(rects[i], rects[j])
-			if dx < mergeDistance and dy < mergeDistance:
+			if _linked(i, j, rects, shapes, mergeDistance) is not None:
 				ri, rj = find(i), find(j)
 				if ri != rj:
 					parent[rj] = ri
@@ -529,15 +595,209 @@ def mergeGroups(rects, mergeDistance):
 	return list(groups.values())
 
 
-def mergePairs(rects, members, mergeDistance):
+def mergePairs(rects, members, mergeDistance, shapes=None):
 	"""Per-pair kernel for a group: {(a, b): k} for pairs inside the proximity window (0 = plain union)."""
 	pairs = {}
 	for a in range(len(members)):
 		for b in range(a + 1, len(members)):
-			dx, dy = _rectGap(rects[members[a]], rects[members[b]])
-			if dx < mergeDistance and dy < mergeDistance:
-				pairs[(a, b)] = mergeK(mergeDistance, max(dx, dy))
+			gap = _linked(members[a], members[b], rects, shapes, mergeDistance)
+			if gap is not None:
+				pairs[(a, b)] = mergeK(mergeDistance, gap)
 	return pairs
+
+
+class MergeState:
+	"""Spring-driven neck widths for merged pairs, shared by both GPU tiers across paints.
+
+	Pair keys are ordered card-id pairs. A pair is tracked from when its panes come within `mergeDistance`; its neck
+	grows from 0 to 1 on a `motion.MergeNeck` (`motion.Spring`, reduced motion snaps), and when the panes move apart
+	the last kernel width thins with the neck to 0 before the pair is dropped and the group can split.
+	"""
+
+	def __init__(self):
+		self.necks = {}
+		self.primed = False
+
+	def reset(self):
+		self.necks.clear()
+		self.primed = False
+
+	@property
+	def animating(self) -> bool:
+		return any(not rec['neck'].settled for rec in self.necks.values())
+
+	def step(self, candidates, dt, instant=False, mergeDistance=80.0):
+		"""Advance every neck; `candidates` maps pair key -> (near, gap, target): `near` is gap < mergeDistance,
+		`target` is the normalized neck margin (0 outside the bridge range). Returns {pair key: effective k} for
+		every pair still linked or closing this frame."""
+		dt = max(0.0, float(dt))
+		half = 0.5 * float(mergeDistance)
+		for key, (near, _gap, target) in candidates.items():
+			rec = self.necks.get(key)
+			if rec is None:
+				if not near:
+					continue
+				rec = {'neck': motion.MergeNeck(target if instant else 0.0)}
+				self.necks[key] = rec
+			rec['neck'].set(target if near else 0.0, instant=instant)
+		for key in list(self.necks):
+			if key not in candidates:
+				del self.necks[key]
+		active = {}
+		for key, rec in list(self.necks.items()):
+			near, gap, target = candidates[key]
+			neck = rec['neck']
+			neck.advance(dt)
+			if not near and neck.settled and neck.value <= 1e-4:
+				del self.necks[key]
+				continue
+			margin = half * neck.value
+			if near:
+				if target <= 0.0 and neck.value <= 1e-4:
+					k = mergeK(mergeDistance, gap)
+				else:
+					k = 2.0 * gap + margin
+			else:
+				k = 2.0 * min(gap, 1.25 * mergeDistance) + margin
+			active[key] = k
+		self.primed = True
+		return active
+
+
+def _neckTarget(mergeDistance, gap):
+	"""Normalized neck margin for a pair inside the bridge range (gap < M/2): 1 at gap 0, 0 at M/2.
+
+	k_nominal - 2*gap is the smoothing width by which the pair exceeds plain tangency; normalizing by M/2 gives a
+	0..1 share for the spring. A bridge exists while this margin is positive.
+	"""
+	if mergeDistance <= 0.0 or gap >= 0.5 * mergeDistance:
+		return 0.0
+	t = (mergeDistance - 2.0 * gap) ** 2 / (mergeDistance * (mergeDistance - gap))
+	return max(0.0, min(1.0, t))
+
+
+def _pairKey(ia, ib):
+	return (ia, ib) if ia < ib else (ib, ia)
+
+
+def mergeOps(cards, dpr, mergeDistance, state, mergeKey, dt=0.0):
+	"""Draw ops in stacking order, bottom first: (None, card) or (group, None) with animated neck widths.
+
+	Only consecutive liquid GPU cards with the same style group (`mergeKey(card)`); a frost, CPU-face or other card
+	breaks the run. Pairs are linked by `shapeGap` (SDF to SDF) under `mergeDistance`; `state` carries the neck
+	springs between calls.
+	"""
+	segments = []
+	run = []
+	run_key = None
+
+	def flush_run():
+		nonlocal run_key
+		if run:
+			segments.append(('run', run[:]))
+			run.clear()
+		run_key = None
+
+	for c in cards:
+		key = mergeKey(c)
+		if key is not None:
+			if run and key != run_key:
+				flush_run()
+			if not run:
+				run_key = key
+			run.append(c)
+		else:
+			flush_run()
+			segments.append(('card', c))
+	flush_run()
+
+	instant = not state.primed
+	candidates = {}
+	run_data = []
+	for kind, payload in segments:
+		if kind != 'run':
+			continue
+		group_cards = payload
+		rects = []
+		shapes = []
+		ids = []
+		for c in group_cards:
+			r = c.geometry()
+			rects.append((r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
+			shapes.append((float(c.radius) * dpr, bool(getattr(c, 'squircle', False))))
+			ids.append(id(c))
+		pairs = {}
+		for i in range(len(group_cards)):
+			for j in range(i + 1, len(group_cards)):
+				key = _pairKey(ids[i], ids[j])
+				sa, sb = shapes[i], shapes[j]
+				if key in state.necks:
+					gap = shapeGap(rects[i], sa[0], sa[1], rects[j], sb[0], sb[1])
+					near = mergeDistance > 0.0 and gap < mergeDistance
+					target = _neckTarget(mergeDistance, gap) if near else 0.0
+					pairs[(i, j)] = key
+					candidates[key] = (near, gap, target)
+				else:
+					dx, dy = _rectGap(rects[i], rects[j])
+					if mergeDistance <= 0.0 or dx >= mergeDistance or dy >= mergeDistance:
+						continue
+					gap = shapeGap(rects[i], sa[0], sa[1], rects[j], sb[0], sb[1])
+					if gap < mergeDistance:
+						pairs[(i, j)] = key
+						candidates[key] = (True, gap, _neckTarget(mergeDistance, gap))
+		run_data.append({'cards': group_cards, 'rects': rects, 'shapes': shapes, 'ids': ids, 'pairs': pairs})
+
+	active = state.step(candidates, dt, instant=instant, mergeDistance=mergeDistance) if run_data or state.necks else {}
+
+	ops = []
+	run_index = 0
+	for kind, payload in segments:
+		if kind == 'card':
+			ops.append((None, payload))
+			continue
+		data = run_data[run_index]
+		run_index += 1
+		n = len(data['cards'])
+		parent = list(range(n))
+
+		def find(i):
+			while parent[i] != i:
+				parent[i] = parent[parent[i]]
+				i = parent[i]
+			return i
+
+		for (i, j), key in data['pairs'].items():
+			if key in active:
+				ri, rj = find(i), find(j)
+				if ri != rj:
+					parent[rj] = ri
+		components = {}
+		for i in range(n):
+			components.setdefault(find(i), []).append(i)
+		for comp in components.values():
+			comp.sort()
+			if len(comp) > 8:  # GLASS_GROUP holds up to eight members
+				warnings.warn(f'glass merge: group of {len(comp)} cards chunked into 8s; chunks may show a seam',
+				              RuntimeWarning)
+			for start in range(0, len(comp), 8):
+				chunk = comp[start:start + 8]
+				if len(chunk) == 1:
+					ops.append((None, data['cards'][chunk[0]]))
+					continue
+				pairs = {}
+				kmax = 0.0
+				for a in range(len(chunk)):
+					for b in range(a + 1, len(chunk)):
+						key = _pairKey(data['ids'][chunk[a]], data['ids'][chunk[b]])
+						if key in active:
+							k = active[key]
+							pairs[(a, b)] = k
+							if k > kmax:
+								kmax = k
+				ops.append(({'members': [data['cards'][i] for i in chunk],
+				             'rects': [data['rects'][i] for i in chunk],
+				             'k': kmax, 'pairs': pairs}, None))
+	return ops
 
 
 def useCoreProfile():
@@ -587,9 +847,21 @@ class GpuGround(QOpenGLWidget):
 		self.faces = {}  # card -> (QImage key, QOpenGLTexture)
 		self.merge = False            # merge nearby liquid cards into one smooth-min pass per group (off by default)
 		self.mergeDistance = 80.0     # proximity / smooth-min distance, logical px (scaled by the device pixel ratio)
-		import collections, time
+		import collections
 		self._clock = time.perf_counter
 		self.frames = collections.deque(maxlen=240)  # (start, paint ms, gpu cards)
+		self._mergeState = MergeState()
+		self._mergeLast = None
+		self._mergeTimer = QTimer(self)
+		self._mergeTimer.setInterval(16)
+		self._mergeTimer.timeout.connect(self.update)
+
+	def _syncMergeTimer(self):
+		if self.merge and self._mergeState.animating:
+			if not self._mergeTimer.isActive():
+				self._mergeTimer.start()
+		elif self._mergeTimer.isActive():
+			self._mergeTimer.stop()
 
 	def setImage(self, image: QImage):
 		"""Replace the ground image (in device pixels); its GL texture is rebuilt on the next paint."""
@@ -737,7 +1009,16 @@ class GpuGround(QOpenGLWidget):
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
 		f.glEnable(GL_SCISSOR_TEST)
 		cards = list(self.items())
-		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
+		if self.merge:
+			now = self._clock()
+			dt = 0.0 if self._mergeLast is None else max(0.0, now - self._mergeLast)
+			self._mergeLast = now
+			ops = self._ops(cards, dpr, dt)
+		else:
+			self._mergeState.reset()
+			self._mergeLast = None
+			ops = [(None, c) for c in cards]
+		self._syncMergeTimer()
 		for group, card in ops:
 			if group is not None:
 				self._group(f, group, dpr, vw, vh, whole)
@@ -796,52 +1077,10 @@ class GpuGround(QOpenGLWidget):
 			return card.style.key()
 		return None
 
-	def _ops(self, cards, dpr):
+	def _ops(self, cards, dpr, dt=0.0):
 		"""Draw ops in stacking order, bottom first: (None, card) for a normal card, or (group, None) for a merged
-		group of nearby liquid cards. Only consecutive liquid GPU cards group, so an intervening card keeps order."""
-		import warnings
-		merge_distance = self.mergeDistance * dpr
-		ops = []
-		run = []
-		run_key = None
-
-		def flush():
-			nonlocal run_key
-			if not run:
-				return
-			rects = []
-			for c in run:
-				r = c.geometry()
-				rects.append((r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
-			groups = mergeGroups(rects, merge_distance) if len(run) > 1 else [[0]]
-			for g in groups:
-				g.sort()
-				if len(g) > 8:  # GLASS_GROUP holds up to eight members
-					warnings.warn(f'glass merge: group of {len(g)} cards chunked into 8s; chunks may show a seam', RuntimeWarning)
-				for start in range(0, len(g), 8):
-					chunk = g[start:start + 8]
-					if len(chunk) == 1:
-						ops.append((None, run[chunk[0]]))
-					else:
-						pairs = mergePairs(rects, chunk, merge_distance)
-						ops.append(({'members': [run[i] for i in chunk], 'rects': [rects[i] for i in chunk],
-						             'k': max(pairs.values(), default=0.0), 'pairs': pairs}, None))
-			run.clear()
-			run_key = None
-
-		for c in cards:
-			key = self._mergeKey(c)
-			if key is not None and run and key != run_key:
-				flush()
-			if key is not None:
-				if not run:
-					run_key = key
-				run.append(c)
-			else:
-				flush()
-				ops.append((None, c))
-		flush()
-		return ops
+		group of nearby liquid cards (shape-SDF distance, spring-driven neck widths shared across paints)."""
+		return mergeOps(cards, dpr, self.mergeDistance * dpr, self._mergeState, self._mergeKey, dt)
 
 	def _group(self, f, group, dpr, vw, vh, whole):
 		"""One pass over a merged group: one backdrop capture + mip chain, one scissored quad, smooth-min over members."""

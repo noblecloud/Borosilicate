@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Merge motion: join panes on the real shape SDF distance (`shapeGap`) instead of bounding-box rect gaps, so
+  diagonal round/capsule panes bridge at their true gap. Add `motion.MergeNeck`/`MERGE_NECK` with shared
+  `MergeState` and `mergeOps` in both GPU tiers: a spring grows the neck when panes meet and thins it to a break when
+  they separate (reduced motion snaps), with a 16 ms repaint timer while moving. Fix member-boundary seams in the
+  group shader: soften the normalized merged normal, derive corner damping `into` from the merged normal, and flatten
+  the bevel where a `depth` probe shows the pixel is deep inside the merged shape despite a shallow smooth-min seam.
+  `examples/toolbar_merge.py` now drags drops together and apart, and `tests/test_merge.py` covers shape gaps, spring
+  growth/thinning and reduced motion, plus GPU diagonal-bridge and member-boundary seam checks.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

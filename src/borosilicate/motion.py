@@ -14,6 +14,7 @@ __all__ = (
 	'MenuMorph', 'DialogMotion', 'SheetPhysics', 'DEFAULT_FEEL', 'SWITCH_TRAVEL', 'spring_curve', 'band',
 	'REDUCED_MOTION', 'set_reduced_motion', 'prefers_reduced_motion', 'MENU_FALL', 'MENU_INSET', 'MENU_TILT',
 	'SIZES', 'sizeTokens', 'POINTER_PRESS', 'TOUCH_PRESS', 'KEY_HELD', 'HOLD', 'DRAG_THRESHOLD', 'SWITCH_DRAG',
+	'MergeNeck', 'MERGE_NECK',
 )
 
 #: Press feel: how much longer side growth in pixels, and [stiffness, damping] for press and release.
@@ -52,6 +53,9 @@ SHEET_CLOSE = 0.25
 SHEET_FLICK = 0.4
 SHEET_SLOP = 4.0
 SHEET_SCROLL_LOCK = 100.0
+#: Merge neck spring (stiffness, damping): short and nearly critically damped; the neck grows as panes meet and thins
+#: to nothing as they separate.
+MERGE_NECK = (700.0, 52.0)
 
 #: Sizes shared by controls (sm 28, md 32, lg 40): height, horizontal padding, font pixels.
 SIZES = {
@@ -169,6 +173,44 @@ class Spring:
 		return self.value
 
 	step = advance
+
+
+class MergeNeck:
+	"""Spring-driven neck share between two merging panes: 0 broken, up to 1 (the widest bridge).
+
+	`set(target)` drives the spring toward a 0..1 target (or `True`/`False` for 1/0); `advance(dt)` returns the
+	share, which the GPU tiers turn into the bridge's smooth-min margin. Reduced motion snaps to the target, like
+	`Spring`.
+	"""
+
+	__slots__ = ('spring',)
+
+	def __init__(self, value: float = 0.0):
+		self.spring = Spring(max(0.0, min(1.0, float(value))), *MERGE_NECK)
+
+	def set(self, target: float | bool, instant: bool = False) -> None:
+		if isinstance(target, bool):
+			value = 1.0 if target else 0.0
+		else:
+			value = max(0.0, min(1.0, float(target)))
+		self.spring.set(value, instant)
+
+	def advance(self, dt: float) -> float:
+		return self.spring.advance(dt)
+
+	step = advance
+
+	@property
+	def value(self) -> float:
+		return self.spring.value
+
+	@property
+	def target(self) -> float:
+		return self.spring.target
+
+	@property
+	def settled(self) -> bool:
+		return self.spring.settled
 
 
 def clamp01(value: float) -> float:

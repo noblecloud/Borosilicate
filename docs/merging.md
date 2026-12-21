@@ -22,12 +22,15 @@ Panes merge when all of these hold:
   Radius and `squircle` can differ between panes.
 - They are next to each other in stacking order. A pane of another style between them breaks the run, so the
   stacking order is kept.
-- Both gaps between their rectangles, horizontal and vertical, are under `mergeDistance` (in logical pixels). Panes
-  that touch or overlap count as a gap of 0.
+- The real distance between their shapes (the corner-rounded rectangles, so circles and capsules are round) is under
+  `mergeDistance` (in logical pixels). Panes that touch or overlap count as a gap of 0; diagonal round panes bridge
+  by their true gap, not by their bounding boxes.
 
 Panes linked this way, directly or through others, form a group. A group is drawn in one pass: the shape is a smooth
-union of the member rounded rectangles, and the bevel, refraction, dispersion and rim light follow the merged outline.
-A pane with no neighbour is drawn as before and is unchanged by turning merging on.
+union of the member shapes, and the bevel, refraction, dispersion and rim light follow the merged outline. A pane with
+no neighbour is drawn as before and is unchanged by turning merging on. Member boundaries inside the union are
+continuous: the bevel seam is kept flat where a flat facing edge (or a shallow overlap) leaves the smooth-min field
+shallow inside the merged shape.
 
 A group has up to **8 panes per pass**. A larger group is split into chunks of eight in stacking order, with a
 `RuntimeWarning`, and the join between chunks can show a seam.
@@ -38,9 +41,17 @@ A group has up to **8 panes per pass**. A larger group is split into chunks of e
 smoothed. The default is 80. Larger values merge from further away and make a thicker neck. 0 turns merging off in
 effect (no gap is under 0).
 
-A pair with gap `g` is joined with a smoothing width `k = min(M, M^2 / (2 (M - g)))`, where `M` is `mergeDistance`.
-Panes with a gap under `M / 2` always have a bridge. Between `M / 2` and `M` the width is capped, and at `M` it drops
-to 0, so the outline can pop as a pane crosses that distance. There is no fade or hysteresis yet.
+A pair with shape gap `g` is joined with a smoothing width `k = min(M, M^2 / (2 (M - g)))`, where `M` is
+`mergeDistance`. Panes with a gap under `M / 2` always have a bridge. Between `M / 2` and `M` the width is capped,
+and at `M` it drops to 0.
+
+The neck is driven by `motion.Spring` (`motion.MERGE_NECK`, stiffness 700, damping 52, `motion.MergeNeck`).
+A bridged pair has a margin above plain tangency, `k - 2 g` (1 at zero gap, 0 at `M / 2`). The spring tracks that
+margin: when panes come into the bridge range the neck grows from nothing to the full kernel width, and when they
+leave the bridge range the neck then thins over the spring while the pair stays in one pass; the group splits once
+the neck has reached 0 (the pair remains grouped while inside `mergeDistance`). With reduced motion on
+(`motion.set_reduced_motion(True)`) the neck snaps instead. This replaces the outline pop at the threshold; it does
+not change the silhouette once settled.
 
 ## Limits
 
@@ -48,6 +59,8 @@ to 0, so the outline can pop as a pane crosses that distance. There is no fade o
   smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.
 - Frost panes and CPU faces never merge.
 - Each group still copies the whole viewport once to refract it.
+- A neck that is still closing keeps its pair in one pass (up to the 8-member cap) until it breaks; a card removed
+  while closing drops the pair.
 
 ## More
 

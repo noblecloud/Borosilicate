@@ -18,12 +18,11 @@ import math
 import os
 import struct
 import time
-import warnings
 from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QSize, QTimer, Signal
 from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthStencilClearValue,
                            QRhiGraphicsPipeline, QRhiSampler, QRhiScissor, QRhiShaderResourceBinding,
                            QRhiShaderStage, QRhiTexture, QRhiTextureCopyDescription,
@@ -32,7 +31,7 @@ from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthS
 from PySide6.QtWidgets import QRhiWidget
 
 from . import model
-from .gpu import mergeGroups, mergePairs
+from .gpu import MergeState, mergeOps
 
 SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
@@ -246,6 +245,18 @@ class RhiGround(QRhiWidget):
 		self._ground_dirty = True
 		self._failed_sent = False
 		self._pass_open = False
+		self._mergeState = MergeState()
+		self._mergeLast = None
+		self._mergeTimer = QTimer(self)
+		self._mergeTimer.setInterval(16)
+		self._mergeTimer.timeout.connect(self.update)
+
+	def _syncMergeTimer(self):
+		if self.merge and self._mergeState.animating:
+			if not self._mergeTimer.isActive():
+				self._mergeTimer.start()
+		elif self._mergeTimer.isActive():
+			self._mergeTimer.stop()
 
 	@staticmethod
 	def available() -> bool:
@@ -516,6 +527,7 @@ class RhiGround(QRhiWidget):
 			if not self.ok:
 				return
 			gpu_cards = self._render(cb)
+			self._syncMergeTimer()
 			self.frames.append((start, (self._clock() - start) * 1000.0, gpu_cards))
 			if self.continuous:
 				self.update()
@@ -548,7 +560,15 @@ class RhiGround(QRhiWidget):
 		flip_img = 0.0
 		flip_rt = 1.0 if rhi.isYUpInFramebuffer() else 0.0
 		cards = list(self.items())
-		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
+		if self.merge:
+			now = self._clock()
+			dt = 0.0 if self._mergeLast is None else max(0.0, now - self._mergeLast)
+			self._mergeLast = now
+			ops = self._ops(cards, dpr, dt)
+		else:
+			self._mergeState.reset()
+			self._mergeLast = None
+			ops = [(None, c) for c in cards]
 
 		# Textures: ground upload and per-card faces.
 		uploads = []
@@ -686,47 +706,6 @@ class RhiGround(QRhiWidget):
 			return card.style.key()
 		return None
 
-	def _ops(self, cards, dpr):
-		merge_distance = self.mergeDistance * dpr
-		ops = []
-		run = []
-		run_key = None
-
-		def flush():
-			nonlocal run_key
-			if not run:
-				return
-			rects = []
-			for c in run:
-				r = c.geometry()
-				rects.append((r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
-			groups = mergeGroups(rects, merge_distance) if len(run) > 1 else [[0]]
-			for g in groups:
-				g.sort()
-				if len(g) > 8:  # group shader holds up to eight members
-					warnings.warn(f'glass merge: group of {len(g)} cards chunked into 8s; chunks may show a seam',
-					              RuntimeWarning)
-				for start in range(0, len(g), 8):
-					chunk = g[start:start + 8]
-					if len(chunk) == 1:
-						ops.append((None, run[chunk[0]]))
-					else:
-						pairs = mergePairs(rects, chunk, merge_distance)
-						ops.append(({'members': [run[i] for i in chunk], 'rects': [rects[i] for i in chunk],
-						             'k': max(pairs.values(), default=0.0), 'pairs': pairs}, None))
-			run.clear()
-			run_key = None
-
-		for c in cards:
-			key = self._mergeKey(c)
-			if key is not None and run and key != run_key:
-				flush()
-			if key is not None:
-				if not run:
-					run_key = key
-				run.append(c)
-			else:
-				flush()
-				ops.append((None, c))
-		flush()
-		return ops
+	def _ops(self, cards, dpr, dt=0.0):
+		"""Draw ops in stacking order, bottom first: (None, card) or a merged group with spring-driven neck widths."""
+		return mergeOps(cards, dpr, self.mergeDistance * dpr, self._mergeState, self._mergeKey, dt)
