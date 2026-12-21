@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
+  matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
+  `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

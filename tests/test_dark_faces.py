@@ -92,3 +92,28 @@ def test_chosen_text_colour_outranks_a_dark_system_window(app):
 	palette.setColor(QPalette.ColorRole.WindowText, QColor('#f5f5f7'))
 	widget.setPalette(palette)
 	assert isDark(widget)
+
+
+def test_small_custom_glass_widget_face_is_a_capsule(app):
+	"""A custom widget under 56 px tall gets the pill face its capsule track draws, not the panel radius."""
+	from PySide6.QtGui import QImage, QPainter
+	from borosilicate import GlassStyle
+	for width, height, radius, squircle in ((200, 40, 20.0, False), (200, 100, 16.0, True)):
+		widget = QWidget()
+		widget.resize(width, height)
+		widget.setProperty('glass', 'liquid')
+		style = GlassStyle()
+		seen = {}
+		style._ground = lambda *args, **kwargs: np.zeros((height, width, 3), np.float32)
+		def fake_draw(w, painter, rect, glass, r, sq, ground=None, dpr=None):
+			seen['radius'], seen['squircle'] = r, sq
+			return True
+		style._drawFace = fake_draw
+		image = QImage(width, height, QImage.Format.Format_ARGB32)
+		painter = QPainter(image)
+		try:
+			assert style.paintWidgetGlass(widget, painter)
+		finally:
+			painter.end()
+		assert seen['radius'] == pytest.approx(radius)
+		assert seen['squircle'] is squircle

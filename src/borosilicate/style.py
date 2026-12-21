@@ -498,12 +498,13 @@ class GlassStyle(QProxyStyle):
 		press = getattr(widget, '_pressRect', None)
 		if callable(press):
 			rect = press(rect)
-		if min(widget.width(), widget.height()) <= 56:
+		pill = min(widget.width(), widget.height()) <= 56
+		if pill:
 			glass = self._appearanceGlass(widget, glass, 'pill')
 		if radius is None:
-			radius = self._radius(widget, rect, 'panel')
+			radius = self._radius(widget, rect, 'pill' if pill else 'panel')
 		if squircle is None:
-			squircle = self._squircle(widget)
+			squircle = self._squircle(widget, default=False if pill else None)
 		host = self._gpuHost(widget)
 		if host is not None:
 			if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
