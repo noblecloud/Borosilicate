@@ -30,19 +30,26 @@ def _beside(rect, r, degrees, gap):
 	return _ball(rect.center().x() + d * math.cos(a), rect.center().y() + d * math.sin(a), r)
 
 
-# Clear drops in four clusters plus loose singles. merge distance 40: both axis gaps under 40 join a group.
-# Around the first lens: a bead, a larger drop chained below it, and a cap above-left -> group of 4.
-# Around the second lens: a bead and a third drop beside it -> group of 3. The third lens keeps its budding drop (pair).
-# In the open band two large drops overlap -> pair with a wide bridge. Loose drops stay apart.
-CAP = _ball(198, 158, 40)
+# Variety of merge groups: singles, lens buds, a wide-bridged pair, a three-lobe cluster and a four-lobe cluster.
+# merge_distance 40: same-style liquid panes join when both axis gaps are under 40 logical px.
+# The open-band clusters use real overlaps (not barely-touching gaps): a big lobe with three buds, and a three-lobe cluster.
+# Around the first lens a cap and a drop overlap it (group of 3); the second lens has one overlapping bud (pair); the third is alone.
+CAP = _beside(LENSES[0], 38, 205, -14)
 DROPS = [
-	_beside(LENSES[0], 34, 135, 8),            # bead pulling off the first lens
-	_ball(215, 415, 40),                       # larger drop chained under the bead
-	CAP,                                       # cap overlapping the first lens's upper-left edge
-	_beside(LENSES[1], 26, 62, 5),             # a bead on the second lens
-	_ball(930, 375, 34),                       # third drop overlapping the bead on the second cluster
-	_beside(LENSES[2], 44, 20, 10),            # the third lens budding to the right
-	_ball(1000, 555, 66), _ball(1098, 545, 48),  # overlapping pair in the open band, wide bridge
+	CAP,                                            # cap overlapping the first lens upper-left
+	_beside(LENSES[0], 34, 135, -10),               # drop overlapping the first lens lower-left -> group of 3
+	_beside(LENSES[1], 30, 62, -12),                # bud overlapping the second lens -> pair
+	# Four-lobe open cluster: one big lobe with three overlapping buds.
+	_ball(440, 462, 54),
+	_ball(505, 428, 38),
+	_ball(500, 495, 32),
+	_ball(380, 438, 28),
+	# Three-lobe open cluster: two buds fused onto one lobe.
+	_ball(1245, 460, 48),
+	_ball(1306, 425, 34),
+	_ball(1302, 485, 30),
+	# Strongly overlapping pair in the open band, wide bridge.
+	_ball(1000, 555, 66), _ball(1092, 545, 48),
 ]
 # Loose drops that stay apart.
 LOOSE = [_ball(66, 520, 40), _ball(1500, 470, 56), _ball(610, 70, 30), _ball(1395, 610, 22)]
