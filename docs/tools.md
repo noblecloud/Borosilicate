@@ -1,7 +1,7 @@
 # Tools
 
-Borosilicate ships three tools. All of them need a display, or `QT_QPA_PLATFORM=offscreen` for `--shot` and the
-checker.
+Borosilicate ships four tools. All of them need a display, or `QT_QPA_PLATFORM=offscreen` for `--shot` and the
+checker. `borosilicate-snapshot` picks a headless surface for you.
 
 ## Playground
 
@@ -80,3 +80,63 @@ frost pane. `BOROSILICATE_NATIVE=0` forces numpy.
 The grid is available from Python: `borosilicate.checker.grid(w, h, step=40, major=5, line=2)` returns an H x W x 3
 float array with rules, fine rules, circles, a ruler, a grey ramp, a checker patch and coordinates. `GlassView` uses it
 as its default backdrop.
+
+## Snapshot and inspect
+
+Runs an example or app script, waits for its windows, springs and GPU faces to settle, and saves the view to a PNG. It
+is meant for agents and scripts checking their own layout work without a person looking at a window.
+
+```sh
+borosilicate-snapshot examples/glass_controls.py out.png
+borosilicate-snapshot examples/glass_controls.py out.png --scale 2 --tier cpu --size 1440x900
+borosilicate-snapshot examples/glass_controls.py out.png --inspect --crop "Manage Account…"
+borosilicate-snapshot examples/hero.py hero.png --tier rhi --inspect
+python -m borosilicate.snapshot examples/todo.py todo.png --inspect   # from a checkout
+```
+
+| option | meaning |
+|---|---|
+| `SCRIPT.py`, `OUT.png` | The script to run and the PNG to write. The script is started in a child process with its window shown and its normal event loop hooked; it does not need its own `--shot` flag. Extra arguments after the two paths are passed to the script (use `--` before them). |
+| `--scale N` | Output scale, default `2`. The image is the view size times `N`; `QT_SCALE_FACTOR` is set for a crisp GPU/CPU face. |
+| `--tier cpu\|opengl\|rhi` | Tier to request, default `auto`. An unsupported tier falls back instead of crashing; the tier that actually drew the image and the fallback reason are printed and recorded. `cpu` uses the offscreen platform. |
+| `--size WxH` | Resize the captured window to `W` x `H` logical pixels before the capture. |
+| `--inspect` | Write JSON beside the PNG, with the same stem (`out.png` -> `out.json`). |
+| `--crop NAME` | Write a 4x nearest-neighbour crop around a named widget or pane beside the PNG (`out-crop-<NAME>.png`). The target is matched by pane name, widget object name, accessible name, visible text or widget class; repeat `--crop` for several. |
+
+The tool waits until the view has settled: GPU initialization and at least one rendered face, then control springs at
+rest (with a short safety timeout). Windows are shown without activating or taking focus, and closed right after the
+capture. On Linux with no display it runs the capture under `xvfb-run` when that is installed (so the OpenGL fallback
+can be selected), otherwise it uses the offscreen platform and reports the CPU fallback. A real GPU capture on a desktop
+session uses the host platform (`cocoa` on macOS); `QT_QPA_PLATFORM` from the environment is respected.
+
+### Inspect JSON
+
+`--inspect` records enough to check a layout without looking: the actual tier (`rhi`, `opengl` or `cpu`), the requested
+tier, `fallback_reason` (or `null`), platform, scale, logical `size`, pixel `image` size, merge settings, `panes`,
+`merged_groups` and every visible control.
+
+- **panes**: every `GlassPane`, in stacking order, with `rect` (`x`, `y`, `width`, `height` in logical view pixels),
+  `style` (`liquid` or `frost`), `radius`, `squircle`, `name`, `visible`, `hosted` (true for a control face hosted on
+  the GPU layer), and `merged_group` (a group id when the pane is merged on the GPU tier, else `null`).
+- **merged_groups**: one entry per merged group with its `id`, member pane `panes` indexes and bounding `rect`.
+- **controls**: every visible control widget, with `class` (and alias `widget`), `object_name`, `accessible_name`,
+  `text`, `placeholder`, `tooltip`, `rect` in logical view pixels, `material` (the glass material preset such as
+  `regular`, `field`, `off`, or `custom`), `material_spec`, decoded `style`, `hosted`, `faces` (one entry per hosted
+  face with `slot`, `rect`, `style`, `radius`, `material` and `pane` index; empty on the CPU tier), and
+  `state` with `checked`, `pressed`, `focused`, `value`, `enabled` and `hovered`. `value` is the slider, progress,
+  stepper or spin-box value, line-edit text, combo text or current index where those apply.
+
+Panes can be named so `--crop` can target them:
+
+```python
+from PySide6.QtCore import QRectF
+import borosilicate as pyrex
+
+view = pyrex.GlassView()
+card = view.addPane(QRectF(40, 40, 320, 200), {'style': 'liquid', 'look': 'thin'}, radius=28, name='card')
+```
+
+`--crop card` then writes a crop around that pane's rectangle; `--crop "Save"` or `--crop saveButton` matches a
+button's text or object name. Crops are cut from the saved image at the requested scale and enlarged 4x, so edges and
+rims can be examined pixel by pixel. A missing or ambiguous name is reported on stderr after the PNG is still written
+and the command exits with status 2.

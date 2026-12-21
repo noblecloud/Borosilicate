@@ -39,6 +39,7 @@ docs = ["markdown>=3.5", "pygments>=2.15"]
 [project.scripts]
 borosilicate-playground = "borosilicate.playground:main"
 borosilicate-checker = "borosilicate.checker:main"
+borosilicate-snapshot = "borosilicate.snapshot:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
