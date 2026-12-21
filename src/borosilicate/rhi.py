@@ -32,9 +32,22 @@ from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthS
 from PySide6.QtWidgets import QRhiWidget
 
 from . import model
-from .gpu import mergeGroups, mergePairs
+from .gpu import mergeGroups, mergePairs, needsSceneBackdrop
 
 SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
+
+#: Filtered blur pyramid: base level (the backdrop) plus five downsampled, Gaussian-like levels.
+PYRAMID_LEVELS = 6
+
+
+def mipSize(size, level):
+	"""Dimensions of mip `level` for `size` (max 1 per axis, as Qt's texture mip chains are built)."""
+	return max(1, size.width() >> level), max(1, size.height() >> level)
+
+
+def pyramidDepth(w, h):
+	"""Number of levels to allocate: PYRAMID_LEVELS, or the full chain for a very small backdrop."""
+	return max(1, min(PYRAMID_LEVELS, int(math.floor(math.log2(max(w, h)))) + 1))
 
 #: std140 layout of GlassUniforms, as compiled into the shaders (see the qsb reflection).
 #: Scalars occupy one 16-byte slot each in arrays (std140 array stride rule).
@@ -92,6 +105,12 @@ def _snellTable(style):
 def pack_ground(buf, base, vw, vh, ydown, flip):
 	"""Backdrop pass (initial ground) and the final present pass."""
 	_pack_common(buf, base, vw, vh, ydown, flip)
+
+
+def pack_downsample(buf, base, dw, dh, sw, sh, ydown, flip):
+	"""Blur-pyramid down pass: destination size in uView, source size in uCard.xy (for tap offsets)."""
+	_pack_common(buf, base, dw, dh, ydown, flip)
+	_pack_vec4(buf, base, 'uCard', (sw, sh, 0.0, 0.0))
 
 
 def pack_image(buf, base, x, y, w, h, vw, vh, ydown, flip):
@@ -235,6 +254,15 @@ class RhiGround(QRhiWidget):
 		self._template_srb = None
 		self._ground_tex = None
 		self._ground_srb = None
+		self._pyramid_tex = None
+		self._pyramid_srb = None
+		self._down_tex = []
+		self._down_rt = []
+		self._down_rp = []
+		self._down_src_srb = []
+		self._pyramid_depth = PYRAMID_LEVELS
+		self._pyramid_dirty = True
+		self._pyramid_builds = 0
 		self._scene_tex = None
 		self._copy_tex = None
 		self._scene_rt = None
@@ -304,6 +332,14 @@ class RhiGround(QRhiWidget):
 		self._template_srb = None
 		self._ground_tex = None
 		self._ground_srb = None
+		self._pyramid_tex = None
+		self._pyramid_srb = None
+		self._down_tex = []
+		self._down_rt = []
+		self._down_rp = []
+		self._down_src_srb = []
+		self._pyramid_depth = PYRAMID_LEVELS
+		self._pyramid_dirty = True
 		self._scene_tex = None
 		self._copy_tex = None
 		self._scene_rt = None
@@ -331,7 +367,7 @@ class RhiGround(QRhiWidget):
 	def _loadShaders(self):
 		self._shaders = {}
 		for name in ('glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb',
-		             'frost.frag.qsb', 'image.frag.qsb'):
+		             'frost.frag.qsb', 'image.frag.qsb', 'downsample.frag.qsb'):
 			path = SHADER_DIR / name
 			shader = QShader.fromSerialized(path.read_bytes())
 			if not shader.isValid():
@@ -345,7 +381,8 @@ class RhiGround(QRhiWidget):
 		return self._own(buf)
 
 	def _newTexture(self, size, flags=0):
-		tex = self._rhi.newTexture(QRhiTexture.Format.RGBA8, QSize(size), 1, QRhiTexture.Flag(flags))
+		flag = flags if isinstance(flags, QRhiTexture.Flag) else QRhiTexture.Flag(flags)
+		tex = self._rhi.newTexture(QRhiTexture.Format.RGBA8, QSize(size), 1, flag)
 		if not tex.create():
 			raise RuntimeError('could not create RHI texture')
 		return self._own(tex)
@@ -398,8 +435,14 @@ class RhiGround(QRhiWidget):
 		return ps
 
 	def _buildSceneResources(self, size):
+		depth = pyramidDepth(size.width(), size.height())
+		self._pyramid_depth = depth
 		self._scene_tex = self._newTexture(size, QRhiTexture.Flag.RenderTarget | QRhiTexture.Flag.UsedAsTransferSource)
-		self._copy_tex = self._newTexture(size, QRhiTexture.Flag.MipMapped | QRhiTexture.Flag.UsedWithGenerateMips)
+		# The copy keeps the scene for glass cards that sit over another card: six filtered mip levels,
+		# filled by our own down passes instead of the driver's box mip generator.
+		# RHI allocates the full mip chain for a MipMapped texture; levels 0..depth-1 are filled by our own
+		# down passes and the glass shaders clamp their lookup at level PYRAMID_LEVELS-1.
+		self._copy_tex = self._newTexture(size, QRhiTexture.Flag.MipMapped)
 		rt = self._rhi.newTextureRenderTarget(QRhiTextureRenderTargetDescription(self._scene_tex),
 		                                      QRhiTextureRenderTarget.Flag.PreserveColorContents)
 		rp = rt.newCompatibleRenderPassDescriptor()
@@ -412,6 +455,51 @@ class RhiGround(QRhiWidget):
 		self._scene_rp = rp
 		self._scene_srb = self._makeSrb(self._scene_tex, self._sampler)
 		self._copy_srb = self._makeSrb(self._copy_tex, self._sampler_mip)
+		self._pyramid_dirty = True
+
+	def _destroyPyramidResources(self):
+		for srb in [self._pyramid_srb, *self._down_src_srb]:
+			if srb is not None:
+				self._destroy(srb)
+		for rp in self._down_rp:
+			self._destroy(rp)
+		for rt in self._down_rt:
+			self._destroy(rt)
+		for tex in self._down_tex:
+			self._destroy(tex)
+		if self._pyramid_tex is not None:
+			self._destroy(self._pyramid_tex)
+		self._pyramid_tex = None
+		self._pyramid_srb = None
+		self._down_tex = []
+		self._down_rt = []
+		self._down_rp = []
+		self._down_src_srb = []
+
+	def _buildPyramidResources(self, size):
+		"""The shared filtered blur pyramid of the backdrop, plus the five scratch levels it is built through."""
+		self._destroyPyramidResources()
+		depth = self._pyramid_depth
+		vw, vh = size.width(), size.height()
+		if depth >= 2:
+			self._pyramid_tex = self._newTexture(size, QRhiTexture.Flag.MipMapped)
+			self._pyramid_srb = self._makeSrb(self._pyramid_tex, self._sampler_mip)
+			for level in range(1, depth):
+				wi, hi = mipSize(size, level)
+				tex = self._newTexture(QSize(wi, hi), QRhiTexture.Flag.RenderTarget | QRhiTexture.Flag.UsedAsTransferSource)
+				rt = self._rhi.newTextureRenderTarget(QRhiTextureRenderTargetDescription(tex))
+				rp = rt.newCompatibleRenderPassDescriptor()
+				rt.setRenderPassDescriptor(rp)
+				if not rt.create():
+					raise RuntimeError('could not create RHI blur pyramid target')
+				self._own(rt)
+				self._own(rp)
+				self._down_tex.append(tex)
+				self._down_rt.append(rt)
+				self._down_rp.append(rp)
+			for tex in self._down_tex[:-1]:
+				self._down_src_srb.append(self._makeSrb(tex, self._sampler))
+		self._pyramid_dirty = True
 
 	def _buildPipelines(self):
 		self._pipelines = {}
@@ -421,6 +509,7 @@ class RhiGround(QRhiWidget):
 		self._makePipeline('group', 'group.frag.qsb', scene, blend=True, scissor=True)
 		self._makePipeline('frost', 'frost.frag.qsb', scene, blend=True, scissor=True)
 		self._makePipeline('image', 'image.frag.qsb', scene, blend=True, scissor=True)
+		self._makePipeline('down', 'downsample.frag.qsb', self._down_rp[0] if self._down_rp else scene)
 		self._makePipeline('present', 'ground.frag.qsb', self.renderTarget().renderPassDescriptor())
 
 	def _buildGroundTexture(self):
@@ -452,18 +541,22 @@ class RhiGround(QRhiWidget):
 		self._template_srb = self._makeSrb(self._dummy_tex, self._sampler)
 		self._buildGroundTexture()
 		self._buildSceneResources(size)
+		self._buildPyramidResources(size)
 		self._buildPipelines()
+		self._pyramid_builds = 0
 		self._size = QSize(size)
 
 	def _rebuildForSize(self, size):
 		for name in list(self._pipelines):
 			self._destroy(self._pipelines.pop(name))
+		self._destroyPyramidResources()
 		for resource in (self._scene_srb, self._copy_srb, self._scene_rt, self._scene_rp,
 		                 self._scene_tex, self._copy_tex):
 			self._destroy(resource)
 		self._scene_srb = self._copy_srb = self._scene_rt = self._scene_rp = None
 		self._scene_tex = self._copy_tex = None
 		self._buildSceneResources(size)
+		self._buildPyramidResources(size)
 		self._buildPipelines()
 		self._size = QSize(size)
 
@@ -483,6 +576,9 @@ class RhiGround(QRhiWidget):
 			self._scene_srb = self._makeSrb(self._scene_tex, self._sampler)
 		if self._copy_tex is not None:
 			self._copy_srb = self._makeSrb(self._copy_tex, self._sampler_mip)
+		if self._pyramid_tex is not None:
+			self._pyramid_srb = self._makeSrb(self._pyramid_tex, self._sampler_mip)
+		self._down_src_srb = [self._makeSrb(tex, self._sampler) for tex in self._down_tex[:-1]]
 		for entry in self._faces.values():
 			entry[2] = self._makeSrb(entry[1], self._sampler)
 		self._destroy(old)
@@ -557,50 +653,89 @@ class RhiGround(QRhiWidget):
 			uploads.append((self._ground_tex, self.image.convertToFormat(QImage.Format.Format_RGBA8888)))
 			self._ground_dirty = False
 			self._pendingImage = None
+			self._pyramid_dirty = True
 
-		n_slots = 2 + len(ops)
+		plans = []
+		lower_rects = []
+		can_share = self._pyramid_srb is not None and self._pyramid_depth >= 2
+		for group, card in ops:
+			if group is not None:
+				rects = group['rects']
+				x0 = min(r[0] for r in rects)
+				y0 = min(r[1] for r in rects)
+				x1 = max(r[0] + r[2] for r in rects)
+				y1 = max(r[1] + r[3] for r in rects)
+				rect = (x0, y0, x1 - x0, y1 - y0)
+				style = group['members'][0].style
+				use_scene = (not can_share) or needsSceneBackdrop(rect, style, 'group', lower_rects)
+				plans.append({'kind': 'group', 'group': group, 'rect': rect, 'use_scene': use_scene})
+				lower_rects.append(rect)
+			elif getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
+				r = card.geometry()
+				rect = (r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+				plans.append({'kind': 'image', 'card': card, 'rect': rect})
+				lower_rects.append(rect)
+			elif hasattr(card, 'style') and hasattr(card, 'gl'):
+				r = card.geometry()
+				rect = (r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+				kind = 'frost' if card.style.style == 'frost' else 'glass'
+				use_scene = (not can_share) or needsSceneBackdrop(rect, card.style, kind, lower_rects)
+				plans.append({'kind': kind, 'card': card, 'rect': rect, 'use_scene': use_scene})
+				lower_rects.append(rect)
+
+		needs_scene_copy = any(plan.get('use_scene') for plan in plans)
+		depth = self._pyramid_depth
+		need_down = depth >= 2 and (self._pyramid_dirty or needs_scene_copy)
+		down_slots = list(range(1, 1 + (depth - 1))) if need_down else []
+		job_start = 1 + len(down_slots)
+		n_slots = job_start + len(plans) + 1
 		self._ensureCapacity(n_slots)
 		buf = bytearray(n_slots * self._slot_size)
-		slot = 0
-		pack_ground(buf, slot * self._slot_size, vw, vh, ydown, flip_img)
-		slot += 1
+		pack_ground(buf, 0, vw, vh, ydown, flip_img)
+		for level in range(1, len(down_slots) + 1):
+			slot = down_slots[level - 1]
+			dw, dh = mipSize(size, level)
+			sw, sh = (vw, vh) if level == 1 else mipSize(size, level - 1)
+			pack_downsample(buf, slot * self._slot_size, dw, dh, sw, sh, ydown, flip_rt)
 
 		scene_jobs = []
 		face_ids = set()
-		for group, card in ops:
-			if group is not None:
-				base = slot * self._slot_size
-				pack_group(buf, base, group, dpr, vw, vh, ydown, flip_rt)
-				scene_jobs.append({
-					'pipeline': 'group', 'srb': self._copy_srb, 'scissor': _group_scissor(group['rects'], group['k'], vh),
-					'copy': True, 'slot': slot,
-				})
-				slot += 1
-				continue
-			if getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
-				entry = self._faceEntry(card, uploads)
-				face_ids.add(id(card))
-				r = card.geometry()
+		slot = job_start
+		for plan in plans:
+			kind = plan['kind']
+			if kind == 'image':
+				entry = self._faceEntry(plan['card'], uploads)
+				face_ids.add(id(plan['card']))
+				r = plan['card'].geometry()
 				x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
 				pack_image(buf, slot * self._slot_size, x, y, w, h, vw, vh, ydown, flip_img)
 				scene_jobs.append({
 					'pipeline': 'image', 'srb': entry[2], 'scissor': _card_scissor(r, dpr, vh),
-					'copy': False, 'slot': slot,
+					'scene_copy': False, 'slot': slot,
 				})
-				slot += 1
-			elif hasattr(card, 'style') and hasattr(card, 'gl'):
-				r = card.geometry()
+			elif kind == 'group':
+				group = plan['group']
+				pack_group(buf, slot * self._slot_size, group, dpr, vw, vh, ydown, flip_rt)
+				scene_jobs.append({
+					'pipeline': 'group',
+					'srb': self._copy_srb if plan['use_scene'] else self._pyramid_srb,
+					'scissor': _group_scissor(group['rects'], group['k'], vh),
+					'scene_copy': bool(plan['use_scene']), 'slot': slot,
+				})
+			else:
+				card = plan['card']
 				base = slot * self._slot_size
-				kind = 'frost' if card.style.style == 'frost' else 'glass'
 				if kind == 'frost':
 					pack_frost(buf, base, card, dpr, vw, vh, ydown, flip_rt)
 				else:
 					pack_glass(buf, base, card, dpr, vw, vh, ydown, flip_rt)
 				scene_jobs.append({
-					'pipeline': kind, 'srb': self._copy_srb, 'scissor': _card_scissor(r, dpr, vh),
-					'copy': True, 'slot': slot,
+					'pipeline': kind,
+					'srb': self._copy_srb if plan['use_scene'] else self._pyramid_srb,
+					'scissor': _card_scissor(card.geometry(), dpr, vh),
+					'scene_copy': bool(plan['use_scene']), 'slot': slot,
 				})
-				slot += 1
+			slot += 1
 		# Drop face textures for panes that are gone.
 		for fid in list(self._faces):
 			if fid not in face_ids:
@@ -625,13 +760,15 @@ class RhiGround(QRhiWidget):
 		cb.endPass()
 		self._pass_open = False
 
+		# The shared blur pyramid of the ground, built once per backdrop change.
+		if self._pyramid_dirty and depth >= 2:
+			self._buildFilteredPyramid(cb, rhi, self._pyramid_tex, down_slots, flip_rt)
+			self._pyramid_dirty = False
+
 		# Cards, bottom to top.
 		for job in scene_jobs:
-			if job['copy']:
-				updates = rhi.nextResourceUpdateBatch()
-				updates.copyTexture(self._copy_tex, self._scene_tex, QRhiTextureCopyDescription())
-				updates.generateMips(self._copy_tex)
-				cb.resourceUpdate(updates)
+			if job['scene_copy']:
+				self._buildFilteredPyramid(cb, rhi, self._copy_tex, down_slots, flip_rt)
 			self._startPass(cb, self._scene_rt)
 			cb.setGraphicsPipeline(self._pipelines[job['pipeline']])
 			cb.setViewport(QRhiViewport(0, 0, vw, vh))
@@ -650,6 +787,41 @@ class RhiGround(QRhiWidget):
 		cb.endPass()
 		self._pass_open = False
 		return sum(1 for c in cards if hasattr(c, 'gl'))
+
+	def _buildFilteredPyramid(self, cb, rhi, dest, down_slots, flip_rt):
+		"""Copy the current scene into dest level 0 and build levels 1..N-1 with the 13-tap down shader."""
+		depth = self._pyramid_depth
+		if dest is None:
+			return
+		vw, vh = self._size.width(), self._size.height()
+		updates = rhi.nextResourceUpdateBatch()
+		desc = QRhiTextureCopyDescription()
+		desc.setPixelSize(QSize(vw, vh))
+		desc.setSourceLevel(0)
+		desc.setDestinationLevel(0)
+		updates.copyTexture(dest, self._scene_tex, desc)
+		cb.resourceUpdate(updates)
+		if depth < 2:
+			self._pyramid_builds += 1
+			return
+		for level in range(1, depth):
+			wi, hi = mipSize(self._size, level)
+			src_srb = self._scene_srb if level == 1 else self._down_src_srb[level - 2]
+			self._startPass(cb, self._down_rt[level - 1])
+			cb.setGraphicsPipeline(self._pipelines['down'])
+			cb.setViewport(QRhiViewport(0, 0, wi, hi))
+			cb.setShaderResources(src_srb, 1, (0, down_slots[level - 1] * self._slot_size))
+			cb.draw(3)
+			cb.endPass()
+			self._pass_open = False
+			updates = rhi.nextResourceUpdateBatch()
+			desc = QRhiTextureCopyDescription()
+			desc.setPixelSize(QSize(wi, hi))
+			desc.setSourceLevel(0)
+			desc.setDestinationLevel(level)
+			updates.copyTexture(dest, self._down_tex[level - 1], desc)
+			cb.resourceUpdate(updates)
+		self._pyramid_builds += 1
 
 	def _startPass(self, cb, rt, updates=None):
 		self._pass_open = True

@@ -117,7 +117,7 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 vec3 groundAt(vec2 s, float lod) {
     vec2 uv = s / uView;
     if (uFlip > 0.5) uv.y = 1.0 - uv.y;
-    return textureLod(uGround, uv, lod).rgb;
+    return textureLod(uGround, uv, min(lod, 5.0)).rgb;
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
@@ -247,7 +247,7 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 vec3 groundAt(vec2 s, float lod) {
     vec2 uv = s / uView;
     if (uFlip > 0.5) uv.y = 1.0 - uv.y;
-    return textureLod(uGround, uv, lod).rgb;
+    return textureLod(uGround, uv, min(lod, 5.0)).rgb;
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
@@ -329,7 +329,7 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 vec3 groundAt(vec2 s, float lod) {
     vec2 uv = s / uView;
     if (uFlip > 0.5) uv.y = 1.0 - uv.y;
-    return textureLod(uGround, uv, lod).rgb;
+    return textureLod(uGround, uv, min(lod, 5.0)).rgb;
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 //@blur13
@@ -540,6 +540,53 @@ def mergePairs(rects, members, mergeDistance):
 	return pairs
 
 
+def backdropMargin(w, h, style, kind):
+	"""How far from a card's rect its glass can sample the backdrop (device px), conservatively."""
+	short = min(w, h)
+	if kind == 'frost':
+		width = max(1.0, 2.0 * style.blur * short + 1.0 + max(style.blurRim, 0.0) * 0.1 * short)
+		return 0.35 * width + 3.0
+	depth = max(2.0, style.depth * short)
+	from . import model
+	snell_max = float(model.edgeTable(style.edge).max())
+	reach_factor = 1.0 + 0.08 * abs(style.dispersion)
+	reach = min(max(style.bend, 0.0), 1.0) * depth * snell_max * reach_factor
+	box_r = max(1.0, math.floor(style.blur * short * 0.5))
+	blur_w = 2.0 * (1.4142 * math.sqrt(box_r * (box_r + 1.0)) + 0.5 * max(style.blurRim, 0.0) * 0.05 * short)
+	margin = reach + 0.5 * blur_w + 2.5
+	if style.edgeBleed > 0.0:
+		out_ = 0.03 * short + 3.0
+		margin += 1.5 * out_
+	zoom = max(0.25, style.zoom)
+	channel_zoom = zoom * (1.0 - 0.03 * abs(style.middleDispersion) * abs(style.dispersion))
+	if channel_zoom < 1.0:
+		margin += 0.5 * math.hypot(w, h) * (1.0 / max(channel_zoom, 0.05) - 1.0)
+	return margin
+
+
+def needsSceneBackdrop(rect, style, kind, lower_rects):
+	"""True when an earlier card's rect intersects this card's sampling footprint, so its backdrop differs
+	from the plain ground and the card must read the scene-so-far copy instead of the shared ground pyramid."""
+	if not lower_rects:
+		return False
+	x, y, w, h = rect
+	key = (style.key(), round(w, 4), round(h, 4), kind)
+	m = _MARGIN_CACHE.get(key)
+	if m is None:
+		m = backdropMargin(w, h, style, kind)
+		if len(_MARGIN_CACHE) > 2048:
+			_MARGIN_CACHE.clear()
+		_MARGIN_CACHE[key] = m
+	x0, y0, x1, y1 = x - m, y - m, x + w + m, y + h + m
+	for lx, ly, lw, lh in lower_rects:
+		if lx < x1 and lx + lw > x0 and ly < y1 and ly + lh > y0:
+			return True
+	return False
+
+
+_MARGIN_CACHE = {}
+
+
 def useCoreProfile():
 	"""Call before the QApplication exists: macOS only gives 4.1 core if it is asked for up front."""
 	fmt = QSurfaceFormat()
@@ -550,8 +597,49 @@ def useCoreProfile():
 
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE_MIN_FILTER = 0x2801
+GL_TEXTURE_MAG_FILTER = 0x2800
+GL_TEXTURE_MAX_LEVEL = 0x813D
+GL_TEXTURE_WRAP_S = 0x2802
+GL_TEXTURE_WRAP_T = 0x2803
+GL_LINEAR = 0x2601
 GL_LINEAR_MIPMAP_LINEAR = 0x2703
+GL_CLAMP_TO_EDGE = 0x812F
 GL_TEXTURE0 = 0x84C0
+PYRAMID_LEVELS = 6
+
+# 13-tap dual-filter downsample: the centre, an inner four-tap ring at one source texel, the axis taps near the
+# footprint edge and the four outer corners (weights sum to one). Used to build each blur-pyramid level from the one
+# above, so wide blurs read a smooth Gaussian-like mip instead of the driver's 2x2 box levels.
+DOWN = """#version 410 core
+uniform sampler2D uSource;
+uniform vec2 uView;        // destination size, device px
+uniform vec2 uSourceSize;  // source level size, device px
+uniform float uFlip;       // 1: the textures are framebuffers (stored bottom up)
+out vec4 color;
+vec3 down13(vec2 uv, vec2 texel) {
+    vec3 a = textureLod(uSource, uv + vec2(-2.0, -2.0) * texel, 0.0).rgb;
+    vec3 b = textureLod(uSource, uv + vec2( 0.0, -2.0) * texel, 0.0).rgb;
+    vec3 c = textureLod(uSource, uv + vec2( 2.0, -2.0) * texel, 0.0).rgb;
+    vec3 d = textureLod(uSource, uv + vec2(-2.0,  0.0) * texel, 0.0).rgb;
+    vec3 e = textureLod(uSource, uv, 0.0).rgb;
+    vec3 f = textureLod(uSource, uv + vec2( 2.0,  0.0) * texel, 0.0).rgb;
+    vec3 g = textureLod(uSource, uv + vec2(-2.0,  2.0) * texel, 0.0).rgb;
+    vec3 h = textureLod(uSource, uv + vec2( 0.0,  2.0) * texel, 0.0).rgb;
+    vec3 i = textureLod(uSource, uv + vec2( 2.0,  2.0) * texel, 0.0).rgb;
+    vec3 j = textureLod(uSource, uv + vec2(-1.0, -1.0) * texel, 0.0).rgb;
+    vec3 k = textureLod(uSource, uv + vec2( 1.0, -1.0) * texel, 0.0).rgb;
+    vec3 l = textureLod(uSource, uv + vec2(-1.0,  1.0) * texel, 0.0).rgb;
+    vec3 m = textureLod(uSource, uv + vec2( 1.0,  1.0) * texel, 0.0).rgb;
+    return e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+}
+void main() {
+    vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+    vec2 uv = px / uView;
+    if (uFlip > 0.5) uv.y = 1.0 - uv.y;
+    vec2 texel = 1.0 / max(uSourceSize, vec2(1.0));
+    color = vec4(down13(uv, texel), 1.0);
+}
+"""
 
 
 _glass = None
@@ -590,6 +678,13 @@ class GpuGround(QOpenGLWidget):
 		import collections, time
 		self._clock = time.perf_counter
 		self.frames = collections.deque(maxlen=240)  # (start, paint ms, gpu cards)
+		self._pyramid = None
+		self._pyramid_size = None
+		self._pyramid_depth = PYRAMID_LEVELS
+		self._pyramid_fbos = []
+		self._pyramid_dirty = True
+		self._pyramid_builds = 0
+		self._down = None
 
 	def setImage(self, image: QImage):
 		"""Replace the ground image (in device pixels); its GL texture is rebuilt on the next paint."""
@@ -606,6 +701,7 @@ class GpuGround(QOpenGLWidget):
 			self.glass_group = self._program(GLASS_GROUP)
 			self.frost = self._program(FROST)
 			self.picture = self._program(IMAGE)
+			self._down = self._program(DOWN)
 			self.texture = QOpenGLTexture(self.image.convertToFormat(QImage.Format.Format_RGBA8888), QOpenGLTexture.MipMapGeneration.GenerateMipMaps)
 			self.texture.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
 			self.texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
@@ -636,7 +732,8 @@ class GpuGround(QOpenGLWidget):
 
 	def _release(self):
 		"""Free every GL object while the widget's context is current (QOpenGLTexture.destroy needs one)."""
-		if not self.faces and getattr(self, 'texture', None) is None:
+		if (not self.faces and getattr(self, 'texture', None) is None
+		        and getattr(self, '_pyramid', None) is None):
 			return
 		try:
 			if self.context() is None:
@@ -652,6 +749,12 @@ class GpuGround(QOpenGLWidget):
 			if texture is not None:
 				texture.destroy()
 				self.texture = None
+			pyramid = getattr(self, '_pyramid', None)
+			if pyramid is not None:
+				pyramid.destroy()
+				self._pyramid = None
+			self._pyramid_fbos = []
+			self._pyramid_size = None
 			self.scene = self.copy = None
 		finally:
 			self.doneCurrent()
@@ -679,6 +782,132 @@ class GpuGround(QOpenGLWidget):
 			fmt.setMipmap(True)
 			self.scene = QOpenGLFramebufferObject(QSize(w, h), fmt)
 			self.copy = QOpenGLFramebufferObject(QSize(w, h), fmt)
+
+	def _mipSize(self, w, h, level):
+		return max(1, w >> level), max(1, h >> level)
+
+	def _pyramidDepthFor(self, w, h):
+		return max(1, min(PYRAMID_LEVELS, int(math.floor(math.log2(max(w, h)))) + 1))
+
+	def _ensurePyramid(self, f, vw, vh):
+		if self._pyramid is not None and self._pyramid_size == (vw, vh):
+			return
+		if self._pyramid is not None:
+			try:
+				self._pyramid.destroy()
+			except Exception:
+				pass
+			self._pyramid = None
+		self._pyramid_fbos = []
+		depth = self._pyramidDepthFor(vw, vh)
+		self._pyramid_depth = depth
+		self._pyramid_size = (vw, vh)
+		if depth >= 2:
+			from PySide6.QtCore import QSize
+			from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
+			tex = QOpenGLTexture(QOpenGLTexture.Target.Target2D)
+			tex.setFormat(QOpenGLTexture.TextureFormat.RGBA8_UNorm)
+			tex.setSize(vw, vh)
+			tex.setMipLevels(depth)
+			tex.setMipLevelRange(0, depth - 1)
+			tex.setMinificationFilter(QOpenGLTexture.Filter.LinearMipMapLinear)
+			tex.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
+			tex.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
+			tex.allocateStorage()
+			if not tex.isStorageAllocated():
+				raise RuntimeError('could not allocate GL blur pyramid texture')
+			self._pyramid = tex
+			fmt = QOpenGLFramebufferObjectFormat()
+			fmt.setInternalTextureFormat(0x8058)
+			for level in range(1, depth):
+				wi, hi = self._mipSize(vw, vh, level)
+				self._pyramid_fbos.append(QOpenGLFramebufferObject(QSize(wi, hi), fmt))
+		self._pyramid_dirty = True
+
+	def _buildFilteredPyramid(self, f, dest_tex_id):
+		"""Downsample the current scene through the 13-tap shader into the scratch levels and copy them into
+		`dest_tex_id` mip levels 1..depth-1 (level 0 is copied from the scene before this call)."""
+		depth = self._pyramid_depth
+		if depth < 2:
+			return
+		vw, vh = self._pyramid_size
+		down = self._down
+		self.vao.bind()
+		f.glDisable(GL_BLEND)
+		f.glDisable(GL_SCISSOR_TEST)
+		down.bind()
+		loc = down.uniformLocation
+		down.setUniformValue1i(loc('uSource'), 0)
+		down.setUniformValue1f(loc('uFlip'), 1.0)
+		for level in range(1, depth):
+			wi, hi = self._mipSize(vw, vh, level)
+			if level == 1:
+				src_tex, sw, sh = self.scene.texture(), vw, vh
+			else:
+				src_tex = self._pyramid_fbos[level - 2].texture()
+				sw, sh = self._mipSize(vw, vh, level - 1)
+			dest_fbo = self._pyramid_fbos[level - 1]
+			dest_fbo.bind()
+			f.glViewport(0, 0, wi, hi)
+			f.glActiveTexture(GL_TEXTURE0)
+			f.glBindTexture(GL_TEXTURE_2D, src_tex)
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+			down.setUniformValue(loc('uView'), float(wi), float(hi))
+			down.setUniformValue(loc('uSourceSize'), float(sw), float(sh))
+			f.glDrawArrays(GL_TRIANGLES, 0, 3)
+			dest_fbo.bind()
+			f.glActiveTexture(GL_TEXTURE0)
+			f.glBindTexture(GL_TEXTURE_2D, dest_tex_id)
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, depth - 1)
+			f.glCopyTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, 0, 0, wi, hi)
+		down.release()
+		f.glViewport(0, 0, vw, vh)
+		self._pyramid_builds += 1
+
+	def _fillSharedPyramid(self, f):
+		"""Build the shared ground pyramid after the ground has been drawn into the scene."""
+		if self._pyramid is None or self._pyramid_depth < 2:
+			self._pyramid_dirty = False
+			return
+		vw, vh = self._pyramid_size
+		self.scene.bind()
+		self.vao.bind()
+		f.glDisable(GL_BLEND)
+		f.glActiveTexture(GL_TEXTURE0)
+		f.glBindTexture(GL_TEXTURE_2D, self._pyramid.textureId())
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, self._pyramid_depth - 1)
+		f.glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, vw, vh)
+		self._buildFilteredPyramid(f, self._pyramid.textureId())
+		self._pyramid_dirty = False
+
+	def _bindBackdrop(self, f, use_scene, whole):
+		"""Bind the texture the glass shader will sample: the shared ground pyramid when no earlier card is in
+		the sampling footprint, otherwise a freshly copied and filtered scene-so-far texture."""
+		if use_scene:
+			from PySide6.QtOpenGL import QOpenGLFramebufferObject
+			self.vao.bind()
+			f.glDisable(GL_BLEND)
+			f.glDisable(GL_SCISSOR_TEST)
+			QOpenGLFramebufferObject.blitFramebuffer(self.copy, whole, self.scene, whole)
+			f.glActiveTexture(GL_TEXTURE0)
+			f.glBindTexture(GL_TEXTURE_2D, self.copy.texture())
+			f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, self._pyramid_depth - 1)
+			self._buildFilteredPyramid(f, self.copy.texture())
+			tex_id = self.copy.texture()
+		else:
+			tex_id = self._pyramid.textureId() if self._pyramid is not None else self.scene.texture()
+		f.glActiveTexture(GL_TEXTURE0)
+		f.glBindTexture(GL_TEXTURE_2D, tex_id)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+		self.scene.bind()
+		f.glViewport(0, 0, self._pyramid_size[0] if self._pyramid_size else self.scene.width(),
+		             self._pyramid_size[1] if self._pyramid_size else self.scene.height())
 
 	def _face(self, card):
 		image = card.face
@@ -718,14 +947,17 @@ class GpuGround(QOpenGLWidget):
 			self.texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
 			self.texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
 			self._pendingImage = None
+			self._pyramid_dirty = True
 		from PySide6.QtCore import QRect
 		from PySide6.QtOpenGL import QOpenGLFramebufferObject
 		dpr = self.devicePixelRatioF()
 		vw, vh = int(round(self.width() * dpr)), int(round(self.height() * dpr))
 		self._targets(vw, vh)
+		self._ensurePyramid(f, vw, vh)
 		whole = QRect(0, 0, vw, vh)
 		self.vao.bind()
 		f.glViewport(0, 0, vw, vh)
+		f.glDisable(GL_SCISSOR_TEST)
 		# the ground into the scene
 		self.scene.bind()
 		self.texture.bind(0)
@@ -735,18 +967,55 @@ class GpuGround(QOpenGLWidget):
 		g.setUniformValue(g.uniformLocation('uView'), float(vw), float(vh))
 		g.setUniformValue1f(g.uniformLocation('uFlip'), 0.0)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
-		f.glEnable(GL_SCISSOR_TEST)
 		cards = list(self.items())
 		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
+		plans = []
+		lower_rects = []
+		can_share = self._pyramid is not None and self._pyramid_depth >= 2
 		for group, card in ops:
 			if group is not None:
-				self._group(f, group, dpr, vw, vh, whole)
-				continue
-			r = card.geometry()
-			x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
-			f.glScissor(math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
-			            math.ceil(x + w) - math.floor(x) + 4, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4)
-			if getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
+				rects = group['rects']
+				x0 = min(r[0] for r in rects)
+				y0 = min(r[1] for r in rects)
+				x1 = max(r[0] + r[2] for r in rects)
+				y1 = max(r[1] + r[3] for r in rects)
+				rect = (x0, y0, x1 - x0, y1 - y0)
+				use_scene = (not can_share) or needsSceneBackdrop(rect, group['members'][0].style, 'group', lower_rects)
+				plans.append({'kind': 'group', 'group': group, 'rect': rect, 'use_scene': use_scene})
+				lower_rects.append(rect)
+			elif getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
+				r = card.geometry()
+				rect = (r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+				plans.append({'kind': 'image', 'card': card, 'rect': rect})
+				lower_rects.append(rect)
+			elif hasattr(card, 'style') and hasattr(card, 'gl'):
+				r = card.geometry()
+				rect = (r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+				kind = 'frost' if card.style.style == 'frost' else 'glass'
+				use_scene = (not can_share) or needsSceneBackdrop(rect, card.style, kind, lower_rects)
+				plans.append({'kind': kind, 'card': card, 'rect': rect, 'use_scene': use_scene})
+				lower_rects.append(rect)
+
+		# The shared filtered pyramid of the ground, built once per backdrop change.
+		if self._pyramid_dirty and can_share:
+			self._fillSharedPyramid(f)
+			self.scene.bind()
+			self.vao.bind()
+			f.glViewport(0, 0, vw, vh)
+
+		f.glEnable(GL_SCISSOR_TEST)
+		for plan in plans:
+			kind = plan['kind']
+			if kind == 'image':
+				card = plan['card']
+				self.scene.bind()
+				self.vao.bind()
+				f.glViewport(0, 0, vw, vh)
+				f.glEnable(GL_SCISSOR_TEST)
+				r = card.geometry()
+				x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
+				f.glScissor(math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
+				            math.ceil(x + w) - math.floor(x) + 4, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4)
 				texture = self._face(card)
 				texture.bind(0)
 				p = self.picture
@@ -758,16 +1027,23 @@ class GpuGround(QOpenGLWidget):
 				f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 				f.glDrawArrays(GL_TRIANGLES, 0, 3)
 				f.glDisable(GL_BLEND)
-			elif hasattr(card, 'style') and hasattr(card, 'gl'):
-				# what is under this card now: the scene so far, copied, with mipmaps for its frost
+			elif kind == 'group':
 				f.glDisable(GL_SCISSOR_TEST)
-				QOpenGLFramebufferObject.blitFramebuffer(self.copy, whole, self.scene, whole)
-				self.scene.bind()
-				f.glActiveTexture(GL_TEXTURE0)
-				f.glBindTexture(GL_TEXTURE_2D, self.copy.texture())
-				f.glGenerateMipmap(GL_TEXTURE_2D)
-				f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
+				self._bindBackdrop(f, plan['use_scene'], whole)
 				f.glEnable(GL_SCISSOR_TEST)
+				self._group(f, plan['group'], dpr, vw, vh, whole)
+			else:
+				card = plan['card']
+				r = card.geometry()
+				x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
+				f.glDisable(GL_SCISSOR_TEST)
+				self._bindBackdrop(f, plan['use_scene'], whole)
+				f.glEnable(GL_SCISSOR_TEST)
+				f.glScissor(math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
+				            math.ceil(x + w) - math.floor(x) + 4, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4)
+				self.scene.bind()
+				self.vao.bind()
+				f.glViewport(0, 0, vw, vh)
 				self._glass(f, card, x, y, w, h, dpr, vw, vh)
 		f.glDisable(GL_SCISSOR_TEST)
 		# the scene to the screen
@@ -844,8 +1120,7 @@ class GpuGround(QOpenGLWidget):
 		return ops
 
 	def _group(self, f, group, dpr, vw, vh, whole):
-		"""One pass over a merged group: one backdrop capture + mip chain, one scissored quad, smooth-min over members."""
-		from PySide6.QtOpenGL import QOpenGLFramebufferObject
+		"""One pass over a merged group: one scissored quad over the bound backdrop, smooth-min over members."""
 		cards = group['members']
 		rects = group['rects']
 		k = group['k']
@@ -853,13 +1128,8 @@ class GpuGround(QOpenGLWidget):
 		y0 = min(r[1] for r in rects)
 		x1 = max(r[0] + r[2] for r in rects)
 		y1 = max(r[1] + r[3] for r in rects)
-		f.glDisable(GL_SCISSOR_TEST)
-		QOpenGLFramebufferObject.blitFramebuffer(self.copy, whole, self.scene, whole)
 		self.scene.bind()
 		f.glActiveTexture(GL_TEXTURE0)
-		f.glBindTexture(GL_TEXTURE_2D, self.copy.texture())
-		f.glGenerateMipmap(GL_TEXTURE_2D)
-		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
 		margin = int(math.ceil(k * 0.25)) + 4  # pairwise smin never dips more than k/4 below the nearest member
 		f.glEnable(GL_SCISSOR_TEST)
 		f.glScissor(math.floor(x0) - margin, math.floor(vh - y1) - margin,

@@ -47,7 +47,8 @@ to 0, so the outline can pop as a pane crosses that distance. There is no fade o
 - A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. The
   smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.
 - Frost panes and CPU faces never merge.
-- Each group still copies the whole viewport once to refract it.
+- A group whose sampling footprint doesn't overlap an earlier pane reads the shared backdrop blur pyramid; a group
+  over an earlier pane copies and filters the scene so far once per group pass.
 
 ## More
 

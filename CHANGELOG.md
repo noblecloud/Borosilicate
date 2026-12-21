@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- GPU blur pyramid: both GPU tiers now build a shared six-level filtered blur pyramid of the backdrop with a 13-tap
+  dual-filter down pass (`shaders/downsample.frag` for RHI, the same pass inline in `gpu.py`), built once per
+  backdrop change and skipped while the backdrop is unchanged. `blur13` and frost read it instead of the driver's
+  box-filtered `generateMipmaps` levels, clamping lookups at level 5; uniforms and the `Glass` spec are unchanged.
+  Panes whose sampling footprint overlaps an earlier card still copy and filter the scene-so-far so panes keep
+  refracting panes beneath them; non-overlapping panes share the ground pyramid. On the 480 x 360 sliding frost-pane
+  check the pane-local frame-to-frame change fell from 3.44 mean / 18 max to 2.31 / 12 on both GPU tiers, and the
+  RHI Metal tier's 40-pane grab median fell from 23.59 ms to 13.24 ms (paint submit 4.42 -> 2.92 ms). Added
+  `tests/test_blur_pyramid.py` (six levels, packing, static-backdrop rebuild skip and the sliding metric).
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in

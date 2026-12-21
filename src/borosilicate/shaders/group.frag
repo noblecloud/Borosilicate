@@ -34,7 +34,7 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 vec3 groundAt(vec2 s, float lod) {
     vec2 uv = s / gu.uView.xy;
     if (gu.uFlip > 0.5) uv.y = 1.0 - uv.y;
-    return textureLod(uGround, uv, lod).rgb;
+    return textureLod(uGround, uv, min(lod, 5.0)).rgb;
 }
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 

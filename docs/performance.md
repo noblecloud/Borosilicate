@@ -41,7 +41,42 @@ print(pyrex.native.backend())           # 'rust', 'c' or 'numpy'
 Set the native-kernel variables before `borosilicate` is first imported, because that choice is made once. They only
 choose among the CPU kernels. To force the CPU tier instead of a GPU tier, pass `use_gpu=False` or `gpu_tier='cpu'`
 to `GlassView`. The RHI shaders live in `src/borosilicate/shaders/`; `python tools/build_rhi_shaders.py` rebuilds the
-`.qsb` packs when `qsb` is on `PATH`.
+`.qsb` packs when `qsb` is on `PATH`. The shared blur pyramid's 13-tap down pass is `downsample.frag` (compiled to
+`downsample.frag.qsb`); the OpenGL fallback carries the same pass inline in `gpu.py`.
+
+## Blur pyramid
+
+Both GPU tiers keep a shared six-level pyramid of the backdrop: level 0 is the ground and levels 1-5 are built by a
+13-tap dual-filter down pass (weights sum to one, thirteen bilinear taps per level). `blur13` and frost read
+this pyramid instead of the driver's `generateMipmaps` box levels, with the lookup clamped at level 5; the shader
+uniforms and `Glass` styles are unchanged.
+
+The pyramid is built once per backdrop change and reused while the backdrop is unchanged, including while a pane
+slides over it. A pane (or merged group) whose sampling footprint overlaps an earlier pane copies the scene so far
+and filters that copy (six levels as well) so panes still refract the panes beneath them; non-overlapping panes share
+the ground pyramid, so per-frame blur work does not grow with the number of panes.
+
+Checked on 480 x 360 with a 200 x 150 frost pane sliding 1 px at a time over the checker backdrop, comparing the
+pane-local interior between frames (`mean` / `max` change out of 255):
+
+| tier | before | after |
+|---|---|---|
+| RHI (Metal) | 3.44 / 18 | 2.31 / 12 |
+| OpenGL 4.1 | 3.44 / 18 | 2.31 / 12 |
+
+The RHI tier's shared pyramid was built once for the whole slide (1 build, no rebuilds). Frame times on the same
+RHI Metal tier, 1180 x 820, 180 x 130 panes in a 5-column grid with a 20 px gap, merge off, 60 timed
+`grabFramebuffer` calls after warm-up, best median of 3 trials (grab includes readback; paint is the RHI submit time
+from `frames`):
+
+| panes | grab before | grab after | paint before | paint after |
+|---|---|---|---|---|
+| 1 | 9.37 ms | 9.27 ms | 0.31 ms | 0.22 ms |
+| 10 | 11.98 ms | 11.18 ms | 1.20 ms | 0.80 ms |
+| 40 | 23.59 ms | 13.24 ms | 4.42 ms | 2.92 ms |
+
+These are measurements on one machine at one time, not guarantees; run the playground or the tests to measure on
+your own hardware. GPU-vs-CPU parity stays within the usual 4/255 mean threshold on both tiers.
 
 ## Building the Rust kernel
 

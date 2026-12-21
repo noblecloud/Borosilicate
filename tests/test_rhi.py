@@ -50,7 +50,7 @@ class _Card:
 
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
-	         'image.frag.qsb']
+	         'image.frag.qsb', 'downsample.frag.qsb']
 	for name in files:
 		path = rhi.SHADER_DIR / name
 		assert path.is_file(), name

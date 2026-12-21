@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHADERS = ROOT / 'src' / 'borosilicate' / 'shaders'
-SOURCES = ('glass.vert', 'ground.frag', 'glass.frag', 'group.frag', 'frost.frag', 'image.frag')
+SOURCES = ('glass.vert', 'ground.frag', 'glass.frag', 'group.frag', 'frost.frag', 'image.frag', 'downsample.frag')
 # GLSL for desktop OpenGL (3.3+/4.1 core); HLSL 5.0 for Direct 3D 11/12; MSL 1.2 for Metal;
 # SPIR-V (the default) for Vulkan.
 ARGS = ['--glsl', '150,330,410', '--hlsl', '50', '--msl', '12']
