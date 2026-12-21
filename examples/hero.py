@@ -1,7 +1,9 @@
-"""The website hero: one giant word behind lenses of glass that bend it (CPU tier, no merging).
+"""The website hero: one giant word behind drops of glass that bend it, some of them melting together (merge=True,
+so the merged drops need a GPU tier; the CPU tier draws every drop on its own).
 
     python examples/hero.py [--shot out.png]
 """
+import math
 import sys
 import _common as c
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -13,6 +15,31 @@ import borosilicate as pyrex
 
 CARD = QRectF(110, 575, 700, 240)
 LENSES = [QRectF(225, 110, 230, 230), QRectF(715, 130, 210, 210), QRectF(1110, 150, 180, 180)]   # straddling letter edges
+
+
+def _ball(cx, cy, r):
+	return QRectF(cx - r, cy - r, 2 * r, 2 * r)
+
+
+def _beside(rect, r, degrees, gap):
+	"""A ball of radius `r` beside a round `rect`, `gap` px of clear space between their edges, toward `degrees`
+	(screen angle, 0 = right, 90 = down)."""
+	a = math.radians(degrees)
+	d = rect.width() / 2 + r + gap
+	return _ball(rect.center().x() + d * math.cos(a), rect.center().y() + d * math.sin(a), r)
+
+
+# Drops close enough to melt into the lenses or into each other (merge distance 40; gaps under ~15 px bridge).
+MID = _ball(1020, 560, 68)
+DROPS = [
+	_beside(LENSES[0], 34, 135, 8),            # pulling off the first lens, bottom left
+	_beside(LENSES[1], 26, 62, 5),             # a bead on the second lens
+	_beside(LENSES[2], 44, 20, 10),            # the third lens budding to the right
+	MID, _beside(MID, 42, -20, 9),             # a pair splitting in the open band
+	_ball(470, 520, 30), _ball(518, 548, 18),  # two small beads touching
+]
+# Loose drops that stay apart.
+LOOSE = [_ball(78, 505, 44), _ball(1500, 470, 56), _ball(610, 70, 30), _ball(1395, 610, 22)]
 PILL = QRectF(1010, 700, 460, 84)
 
 
@@ -42,12 +69,12 @@ def paint(p):
 		c.icon(p, name, PILL.x() + 80 + i * 150, PILL.center().y(), 28, '#f2ffffff')
 
 
-view = pyrex.GlassView(use_gpu=False)
+view = pyrex.GlassView(merge=True, merge_distance=40)
 view.resize(W, H)
 view.setBackdrop(backdrop())
 clear = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.05, 'blur': 0.004, 'depth': 0.30, 'dispersion': 0.8}
 view.addPane(CARD, {'style': 'liquid', 'look': 'thin', 'tint': '#0b1030', 'tint-amount': 0.42, 'blur': 0.03}, radius=48)
-for r in LENSES:
+for r in LENSES + DROPS + LOOSE:
 	view.addPane(r, clear, radius=r.width() / 2, squircle=False)
 view.addPane(PILL, {'style': 'frost', 'tint': '#101840', 'tint-amount': .35, 'blur': .3}, radius=42)
 view.setOverlay(paint)
