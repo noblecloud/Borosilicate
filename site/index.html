@@ -19,7 +19,7 @@
 <div class="wrap">
 <p class="stamp"><span>Oven-safe glass for PySide6</span></p>
 <h1>Refractive glass panes for Qt</h1>
-<p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live; without a GL context, Rust, C and numpy kernels build the same face. On top of the panes sits a glass UI kit: <code>GlassStyle</code> for stock Qt widgets and over thirty controls with spring motion.</p>
+<p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live on Qt's RHI (Metal on macOS) or OpenGL; with no GPU, Rust, C and numpy kernels build the same face. On top of the panes sits a glass UI kit: <code>GlassStyle</code> for stock Qt widgets and over thirty controls with spring motion.</p>
 <p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="#controls">Controls</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
 <a class="btn ghost" href="https://github.com/noblecloud/Borosilicate">GitHub</a></p>
 <img class="heroimg" src="assets/hero.png" alt="Large type behind three round glass lenses that bend the letters, a dark glass card and a frosted toolbar pill" width="1600" height="900">
@@ -31,7 +31,7 @@
 <section id="features" class="wrap">
 <h2>Features</h2>
 <div class="grid">
-<div class="card"><h3>GPU shader, CPU fallbacks</h3><p>An OpenGL 4.1 core fragment shader draws every pane. Without a context, Rust, then C, then numpy kernels build the same face.</p></div>
+<div class="card"><h3>GPU shader, CPU fallbacks</h3><p>One fragment shader per pane on Qt's RHI (<code>QRhiWidget</code>: Metal on macOS, with Vulkan and Direct3D selectable), falling back to OpenGL 4.1. With no GPU, Rust, then C, then numpy kernels build the same face, and the reason is logged.</p></div>
 <div class="card"><h3>Liquid and frost</h3><p><code>liquid</code> is clear glass with a lens-like bevel; <code>frost</code> blurs, tints and adds a rim and sheen. <code>look: thin</code> gives a thin, clear bevel.</p></div>
 <div class="card"><h3>Snell refraction, dispersion</h3><p>The bevel's cross-section is turned into refraction at a glass index of 1.5, with red, green and blue bent apart.</p></div>
 <div class="card"><h3>Tint, haze, blur, rim light</h3><p>Every look is a handful of settings given as shares of the pane's short side, so it stays the same when a pane is resized.</p></div>
@@ -182,7 +182,7 @@
 
 <article class="ex">
 <img src="assets/examples/toolbar-merge.png" width="2400" height="1520" alt="Round glass buttons ten pixels apart melting into one blob, with two separate lenses above" loading="lazy">
-<div><h3>Toolbar merge <span class="tag">GPU</span></h3><p>Round buttons 10 px apart melt into one blob with <code>merge=True</code>; a pane just outside <code>merge_distance</code> stays separate. This one needs an OpenGL 4.1 context.</p>
+<div><h3>Toolbar merge <span class="tag">GPU</span></h3><p>Round buttons 10 px apart melt into one blob with <code>merge=True</code>; a pane just outside <code>merge_distance</code> stays separate. It needs a GPU tier (RHI or OpenGL).</p>
 <pre class="hl"><code><span class="n">view</span> <span class="o">=</span> <span class="n">GlassView</span><span class="p">(</span><span class="n">merge</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">merge_distance</span><span class="o">=</span><span class="mi">80</span><span class="p">)</span>
 <span class="n">style</span> <span class="o">=</span> <span class="p">{</span><span class="s1">'style'</span><span class="p">:</span> <span class="s1">'liquid'</span><span class="p">,</span> <span class="s1">'look'</span><span class="p">:</span> <span class="s1">'thin'</span><span class="p">,</span> <span class="s1">'tint'</span><span class="p">:</span> <span class="s1">'#ffffff'</span><span class="p">,</span>
          <span class="s1">'tint-amount'</span><span class="p">:</span> <span class="mf">0.16</span><span class="p">,</span> <span class="s1">'blur'</span><span class="p">:</span> <span class="mf">0.01</span><span class="p">}</span>
