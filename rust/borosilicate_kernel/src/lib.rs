@@ -90,7 +90,7 @@ fn liquid_face<'py>(
 	let (wi, hi, big_wi) = (w as i64, h as i64, big_w as i64);
 	let _ = hi;
 
-	let out: Vec<f32> = py.allow_threads(|| {
+	let out: Vec<f32> = py.detach(|| {
 		let mut out = vec![0.0f32; h * w * 3];
 		out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
 			for x in 0..w {
@@ -233,7 +233,7 @@ fn box_blur<'py>(py: Python<'py>, a: PyReadonlyArrayDyn<'py, f32>, radius: i64) 
 	let (h, w) = (shape[0], shape[1]);
 	let c = if shape.len() == 3 { shape[2] } else { 1 };
 	let src = a.as_slice().map_err(|_| PyValueError::new_err("a must be C-contiguous float32"))?;
-	let done: Vec<f32> = py.allow_threads(|| {
+	let done: Vec<f32> = py.detach(|| {
 		if h == 0 || w == 0 || c == 0 {
 			return src.to_vec();
 		}
@@ -248,7 +248,7 @@ fn box_blur<'py>(py: Python<'py>, a: PyReadonlyArrayDyn<'py, f32>, radius: i64) 
 		source
 	});
 	let flat = numpy::PyArray1::from_vec(py, done);
-	Ok(flat.reshape(shape)?.into_any().downcast_into::<PyArrayDyn<f32>>().map_err(|e| PyValueError::new_err(e.to_string()))?)
+	Ok(flat.reshape(shape)?.into_any().cast_into::<PyArrayDyn<f32>>().map_err(|e| PyValueError::new_err(e.to_string()))?)
 }
 
 #[pymodule]

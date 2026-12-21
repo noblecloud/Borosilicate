@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Rust kernel dependencies: update `pyo3` 0.25.1 -> 0.29.3 and `numpy` 0.25.0 -> 0.29.0, clearing the two open
+  Dependabot alerts (GHSA-36hh-v3qg-5jq4 out-of-bounds read, GHSA-chgr-c6px-7xpp missing `Sync` bound). Update the two
+  PyO3 calls that moved (`allow_threads` -> `detach`, `downcast_into` -> `cast_into`); `cargo check` and the release
+  wheel build pass.
 - Example apps: add `examples/calculator.py` (working keypad and keyboard input), `examples/todo.py` (add, tick,
   filter and clear tasks) and `examples/music.py` (album art, transport, seek/volume sliders, shuffle/repeat and a
   playlist) on `GlassSurface` with `--shot`/`--cpu`; add `tests/test_example_apps.py` and list them in
