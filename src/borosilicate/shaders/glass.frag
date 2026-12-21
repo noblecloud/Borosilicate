@@ -166,7 +166,7 @@ void main() {
         float band = exp(min(sdfN, 0.0) / max(1.5, 0.014 * shortSide));
         float towards = dot(n, light);
         float facing = pow(max(towards, 0.0), 2.0) * 0.9 + pow(max(-towards, 0.0), 2.0) * 0.35 + 0.12;
-        shown = mix(shown, vec3(1.0), clamp(band * facing * gu.uLook.y, 0.0, 1.0));
+        shown = mix(shown, vec3(1.0), clamp(band * facing * gu.uLook.y * gu.uFrost.z, 0.0, 1.0));
         if (gu.uFill.a > 0.0) {
             // the fill: the sky's light, softer and wider, on the sides the key does not reach
             float bandF = exp(min(sdfN, 0.0) / max(3.0, 0.045 * shortSide));

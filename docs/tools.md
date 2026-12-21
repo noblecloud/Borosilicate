@@ -1,7 +1,7 @@
 # Tools
 
-Borosilicate ships three tools. All of them need a display, or `QT_QPA_PLATFORM=offscreen` for `--shot` and the
-checker.
+Borosilicate ships four tools. The playground and curve editor need a display; `--shot`, the checker and the
+light-map exporter can run with `QT_QPA_PLATFORM=offscreen`.
 
 ## Playground
 
@@ -80,3 +80,31 @@ frost pane. `BOROSILICATE_NATIVE=0` forces numpy.
 The grid is available from Python: `borosilicate.checker.grid(w, h, step=40, major=5, line=2)` returns an H x W x 3
 float array with rules, fine rules, circles, a ruler, a grey ramp, a checker patch and coordinates. `GlassView` uses it
 as its default backdrop.
+
+## Light-map exporter
+
+Turns a website scene script into a base picture with the moving key rim off and a normal map that relights it.
+
+```sh
+python tools/export_lightmap.py examples/hero.py site/assets --scale 2
+QT_QPA_PLATFORM=cocoa python tools/export_lightmap.py examples/hero.py site/assets --scale 2   # GPU merged groups
+python tools/export_lightmap.py tools/site_controls.py site/assets/examples --scale 2 --name controls
+```
+
+| option | meaning |
+|---|---|
+| `--scale N` | Pixel ratio; default 2. |
+| `--name NAME` | Output name; default is the script's stem. |
+
+The script is run in-process through `examples/_common.py`'s `run(view, ...)` hook, so both files come from the same
+scene. `NAME.png` keeps the tint, bend, dispersion, hairline and GPU fill rim; the moving key rim is zeroed with
+`model.RIM_GAIN`. `NAME-light.png` is RGBA: RG is the screen-space unit normal of the bevel (x and y mapped from -1..1
+to 0..255), B is the rim strength at full facing, and A is the rim mask (zero outside the rims). Lone panes take their
+normal from `model.rimNormalMap` (the geometry `model._geometry` uses); with a GPU tier and merging on, merged groups
+take the group field's own normal, the one `group.frag` uses for its rim.
+
+The tool prints both file sizes. When the rim mask's bounding box is smaller than 92% of the picture, it crops the map
+to that box and writes `NAME-light.json` with the offset and size beside it. The scene scripts draw their text with the
+Inter font; if it is not installed, set `BOROSILICATE_FONT` to one or more font paths separated by the platform path
+separator (for example the static Inter `.ttf` files). On macOS, `QT_QPA_PLATFORM=cocoa` enables the RHI tier so merged
+panes appear; without a GPU tier the CPU panes are used.

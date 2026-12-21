@@ -111,7 +111,7 @@ def test_pack_glass_frost_ground_and_image():
 	frost = _Card(QRectF(5, 6, 50, 40), FROST, radius=12, squircle=False)
 	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((10.0, 12.0, 100.0, 80.0))
-	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFrost']) == pytest.approx((frost.style.blur, frost.style.shine, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFrost']) == pytest.approx((frost.style.blur, frost.style.shine, 1.0, 0.0))
 	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 1.0
 
 	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)

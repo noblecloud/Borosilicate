@@ -18,6 +18,8 @@ from PySide6.QtGui import QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from . import model
+
 GL_TRIANGLES = 0x0004
 GL_BLEND = 0x0BE2
 GL_SRC_ALPHA = 0x0302
@@ -101,6 +103,7 @@ uniform vec4 uTint;        // rgb, amount
 uniform vec4 uLook;        // haze, shine, light x, light y
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, edge-bleed
 uniform vec4 uFill;        // fill rim colour rgb, amount
+uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 uniform float uSnell[257]; // the card's edge table
 out vec4 color;
@@ -210,7 +213,7 @@ void main() {
         float band = exp(min(sdfN, 0.0) / max(1.5, 0.014 * shortSide));
         float towards = dot(n, light);
         float facing = pow(max(towards, 0.0), 2.0) * 0.9 + pow(max(-towards, 0.0), 2.0) * 0.35 + 0.12;
-        shown = mix(shown, vec3(1.0), clamp(band * facing * uLook.y, 0.0, 1.0));
+        shown = mix(shown, vec3(1.0), clamp(band * facing * uLook.y * uRimGain, 0.0, 1.0));
         if (uFill.a > 0.0) {
             // the fill: the sky's light, softer and wider, on the sides the key does not reach
             float bandF = exp(min(sdfN, 0.0) / max(3.0, 0.045 * shortSide));
@@ -231,7 +234,7 @@ uniform vec2 uView;        // framebuffer size, device px
 uniform vec4 uCard;        // left, top, width, height, device px
 uniform vec2 uShape;       // corner radius (device px), squircle 0/1
 uniform vec4 uTint;        // rgb, amount
-uniform vec4 uFrost;       // blur share of the short side, shine, unused, unused
+uniform vec4 uFrost;       // blur share of the short side, shine, rim gain, unused
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, unused
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 out vec4 color;
@@ -276,7 +279,7 @@ void main() {
     float inside = -min(sdf, 0.0);
     float rim = exp(-inside / (0.008 * shortSide));
     float top = clamp(0.5 - f.y / uCard.w, 0.0, 1.0);
-    outc += rim * (0.18 + 0.30 * top) * uFrost.y;
+    outc += rim * (0.18 + 0.30 * top) * uFrost.y * uFrost.z;
     color = vec4(clamp(outc, 0.0, 1.0), cover);
 }
 """
@@ -309,6 +312,7 @@ uniform vec4 uTint;        // rgb, amount
 uniform vec4 uLook;        // haze, shine, light x, light y
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, edge-bleed
 uniform vec4 uFill;        // fill rim colour rgb, amount
+uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;
 uniform float uSnell[257];
 uniform int uCount;        // members in this group (1..8)
@@ -475,7 +479,7 @@ void main() {
         float band = exp(min(sdfN, 0.0) / max(1.5, 0.014 * shortSide));
         float towards = dot(n, light);
         float facing = pow(max(towards, 0.0), 2.0) * 0.9 + pow(max(-towards, 0.0), 2.0) * 0.35 + 0.12;
-        shown = mix(shown, vec3(1.0), clamp(band * facing * uLook.y, 0.0, 1.0));
+        shown = mix(shown, vec3(1.0), clamp(band * facing * uLook.y * uRimGain, 0.0, 1.0));
         if (uFill.a > 0.0) {
             float bandF = exp(min(sdfN, 0.0) / max(3.0, 0.045 * shortSide));
             float away = 0.3 + 0.7 * max(-towards, 0.0);
@@ -882,6 +886,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uLook'), float(s.haze), float(s.shine), float(lx), float(ly))
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), float(s.edgeBleed))
 		p.setUniformValue(loc('uFill'), *(float(c) for c in s.color), float(s.fill))
+		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
 		p.setUniformValue1i(loc('uCount'), len(cards))
@@ -922,7 +927,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uCard'), float(x), float(y), float(w), float(h))
 		p.setUniformValue(loc('uShape'), float(card.radius * dpr), 1.0 if card.squircle else 0.0)
 		p.setUniformValue(loc('uTint'), *(float(c) for c in s.tint), float(s.tintAmount))
-		p.setUniformValue(loc('uFrost'), float(s.blur), float(s.shine), 0.0, 0.0)
+		p.setUniformValue(loc('uFrost'), float(s.blur), float(s.shine), float(model.RIM_GAIN), 0.0)
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), 0.0)
 		f.glEnable(GL_BLEND)
 		f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
@@ -948,6 +953,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uLook'), float(s.haze), float(s.shine), float(lx), float(ly))
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), float(s.edgeBleed))
 		p.setUniformValue(loc('uFill'), *(float(c) for c in s.color), float(s.fill))
+		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
 		f.glEnable(GL_BLEND)

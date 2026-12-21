@@ -101,6 +101,6 @@ void main() {
     float inside = -min(sdf, 0.0);
     float rim = exp(-inside / (0.008 * shortSide));
     float top = clamp(0.5 - f.y / gu.uCard.w, 0.0, 1.0);
-    outc += rim * (0.18 + 0.30 * top) * gu.uFrost.y;
+    outc += rim * (0.18 + 0.30 * top) * gu.uFrost.y * gu.uFrost.z;
     color = vec4(clamp(outc, 0.0, 1.0), cover);
 }

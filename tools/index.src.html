@@ -7,7 +7,8 @@
 <p class="lede">Borosilicate is a glass widget for Qt (PySide6). Each rounded pane bends the picture behind it by Snell's law, with dispersion, tint, frost and a lit rim. A GPU shader draws it live on Qt's RHI (Metal on macOS) or OpenGL; with no GPU, Rust, C and numpy kernels build the same face. On top of the panes sits a glass UI kit: <code>GlassStyle</code> for stock Qt widgets and over thirty controls with spring motion.</p>
 <p class="cta"><a class="btn" href="#quickstart">Quick start</a> <a class="btn ghost" href="#controls">Controls</a> <a class="btn ghost" href="docs/getting-started.html">Read the docs</a>
 <a class="btn ghost" href="{{REPO}}">GitHub</a></p>
-<img class="heroimg" src="assets/hero.png" alt="Large type behind round glass lenses that bend the letters, smaller drops melting into the lenses and into each other, a dark glass card and a frosted toolbar pill" width="1600" height="900">
+<img class="heroimg" src="assets/hero.png" data-rim-light="assets/hero-light.png" alt="Large type behind round glass lenses that bend the letters, smaller drops melting into the lenses and into each other, a dark glass card and a frosted toolbar pill" width="1600" height="900">
+<p class="note">The rims on this page are relit live from a normal map Borosilicate exports.</p>
 <pre class="install"><code>pip install borosilicate</code></pre>
 </div>
 </section>
@@ -32,7 +33,7 @@
 <section id="controls" class="wrap">
 <h2>Glass controls</h2>
 <p>Panes are half of it. <code>GlassStyle</code> is a <code>QProxyStyle</code> that draws stock Qt widgets with glass faces, and the <code>Glass*</code> controls add the pieces Qt does not have. Text, icons, cursors and focus stay native; only the panel behind them turns to glass.</p>
-<img class="kit" src="assets/examples/controls.png" width="2200" height="600" alt="A search field, a Day/Week/Month segmented control, a switch, a slider and Cancel and Save buttons on one dark glass card" loading="lazy">
+<img class="kit" src="assets/examples/controls.png" data-rim-light="assets/examples/controls-light.png" width="2200" height="600" alt="A search field, a Day/Week/Month segmented control, a switch, a slider and Cancel and Save buttons on one dark glass card" loading="lazy">
 <div class="grid">
 <div class="card"><h3>Stock widgets, glass faces</h3><p>With <code>GlassStyle</code> installed, a <code>QPushButton</code>, <code>QLineEdit</code>, <code>QComboBox</code>, <code>QSlider</code>, <code>QTabWidget</code>, <code>QMenu</code>, <code>QListWidget</code> and more draw glass when they carry a <code>glass</code> property. No subclassing. Arrow, Page, Home and End keys work across sliders, segments, tabs, sidebars and steppers, and focus rings show for keyboard focus only.</p></div>
 <div class="card"><h3>Over thirty controls</h3><p>Switches, segmented controls, tab bars, steppers, search fields, combo boxes with glass popups, sidebars, grouped settings lists, sheets, dialogs, popovers, menus, toasts, tooltips, media controls, stat and weather tiles, sparklines.</p></div>
@@ -205,11 +206,12 @@ painter.drawImage(x, y, pyrex.widgets.arrayToImage(face))</code></pre>
 <li><a href="docs/effects.html">Effects, QML and styles</a> <code>GlassEffect</code>, the QML module, <code>GlassStyle</code></li>
 <li><a href="docs/merging.html">Merging</a> which panes merge and how far</li>
 <li><a href="docs/performance.html">Performance</a> rendering tiers and the Rust kernel</li>
-<li><a href="docs/tools.html">Tools</a> playground, curve editor, checker</li>
+<li><a href="docs/tools.html">Tools</a> playground, curve editor, checker, light-map exporter</li>
 <li><a href="docs/glass-merge.html">Research: how macOS merges glass</a></li>
 </ul>
 </section>
 </main>
 {{FOOTER}}
+<script src="assets/rim-light.js" defer></script>
 </body>
 </html>

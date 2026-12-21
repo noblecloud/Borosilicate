@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tools - Borosilicate</title>
 <meta name="description" content="Refractive glass panes for Qt (PySide6): Snell refraction, dispersion, frost and pane merging. GPU shader or CPU.">
-<link rel="stylesheet" href="../assets/style.css?v=6872f380">
+<link rel="stylesheet" href="../assets/style.css?v=5ba24df8">
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -27,8 +27,8 @@
 <a href="acknowledgments.html">Acknowledgments</a></aside>
 <main class="prose">
 <h1 id="tools">Tools</h1>
-<p>Borosilicate ships three tools. All of them need a display, or <code>QT_QPA_PLATFORM=offscreen</code> for <code>--shot</code> and the
-checker.</p>
+<p>Borosilicate ships four tools. The playground and curve editor need a display; <code>--shot</code>, the checker and the
+light-map exporter can run with <code>QT_QPA_PLATFORM=offscreen</code>.</p>
 <h2 id="playground">Playground</h2>
 <p>An interactive window to drag glass panes over a detailed black-and-white grid and tune every setting live.</p>
 <pre class="hl"><code>borosilicate-playground<span class="w">                       </span><span class="c1"># the best engine available</span>
@@ -128,6 +128,41 @@ frost pane. <code>BOROSILICATE_NATIVE=0</code> forces numpy.</p>
 <p>The grid is available from Python: <code>borosilicate.checker.grid(w, h, step=40, major=5, line=2)</code> returns an H x W x 3
 float array with rules, fine rules, circles, a ruler, a grey ramp, a checker patch and coordinates. <code>GlassView</code> uses it
 as its default backdrop.</p>
+<h2 id="light-map-exporter">Light-map exporter</h2>
+<p>Turns a website scene script into a base picture with the moving key rim off and a normal map that relights it.</p>
+<pre class="hl"><code>python<span class="w"> </span>tools/export_lightmap.py<span class="w"> </span>examples/hero.py<span class="w"> </span>site/assets<span class="w"> </span>--scale<span class="w"> </span><span class="m">2</span>
+<span class="nv">QT_QPA_PLATFORM</span><span class="o">=</span>cocoa<span class="w"> </span>python<span class="w"> </span>tools/export_lightmap.py<span class="w"> </span>examples/hero.py<span class="w"> </span>site/assets<span class="w"> </span>--scale<span class="w"> </span><span class="m">2</span><span class="w">   </span><span class="c1"># GPU merged groups</span>
+python<span class="w"> </span>tools/export_lightmap.py<span class="w"> </span>tools/site_controls.py<span class="w"> </span>site/assets/examples<span class="w"> </span>--scale<span class="w"> </span><span class="m">2</span><span class="w"> </span>--name<span class="w"> </span>controls
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>option</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--scale N</code></td>
+<td>Pixel ratio; default 2.</td>
+</tr>
+<tr>
+<td><code>--name NAME</code></td>
+<td>Output name; default is the script's stem.</td>
+</tr>
+</tbody>
+</table>
+<p>The script is run in-process through <code>examples/_common.py</code>'s <code>run(view, ...)</code> hook, so both files come from the same
+scene. <code>NAME.png</code> keeps the tint, bend, dispersion, hairline and GPU fill rim; the moving key rim is zeroed with
+<code>model.RIM_GAIN</code>. <code>NAME-light.png</code> is RGBA: RG is the screen-space unit normal of the bevel (x and y mapped from -1..1
+to 0..255), B is the rim strength at full facing, and A is the rim mask (zero outside the rims). Lone panes take their
+normal from <code>model.rimNormalMap</code> (the geometry <code>model._geometry</code> uses); with a GPU tier and merging on, merged groups
+take the group field's own normal, the one <code>group.frag</code> uses for its rim.</p>
+<p>The tool prints both file sizes. When the rim mask's bounding box is smaller than 92% of the picture, it crops the map
+to that box and writes <code>NAME-light.json</code> with the offset and size beside it. The scene scripts draw their text with the
+Inter font; if it is not installed, set <code>BOROSILICATE_FONT</code> to one or more font paths separated by the platform path
+separator (for example the static Inter <code>.ttf</code> files). On macOS, <code>QT_QPA_PLATFORM=cocoa</code> enables the RHI tier so merged
+panes appear; without a GPU tier the CPU panes are used.</p>
 </main></div>
 <footer class="foot">
 <div class="wrap">

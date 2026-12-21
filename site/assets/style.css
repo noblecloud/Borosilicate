@@ -27,6 +27,8 @@ pre code{background:none;padding:0}
 .btn{display:inline-block;padding:10px 20px;border-radius:999px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;text-decoration:none;font-weight:600;margin:4px}
 .btn.ghost{background:var(--card);color:var(--fg);border:1px solid var(--line)}
 .heroimg{width:100%;height:auto;border-radius:20px;border:1px solid var(--line);box-shadow:0 30px 80px -30px rgba(40,20,120,.55)}
+.rim-wrap{position:relative;display:block;line-height:0}
+.rim-canvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .install{display:inline-block;text-align:left;margin:24px auto 0}
 section{padding:36px 0}
 h2{font-size:1.8rem;letter-spacing:-.015em;margin:0 0 14px}

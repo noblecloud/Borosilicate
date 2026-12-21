@@ -21,7 +21,7 @@ import numpy as np
 
 from . import native
 
-__all__ = ('Glass', 'decode', 'render', 'STYLES', 'MATERIALS', 'MATERIAL_NAMES', 'materialTokens')
+__all__ = ('Glass', 'decode', 'render', 'rimNormalMap', 'STYLES', 'MATERIALS', 'MATERIAL_NAMES', 'materialTokens')
 
 STYLES = ('frost', 'liquid')
 
@@ -587,7 +587,7 @@ def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, gl
 		out = 1.12 * (out - .5) + .53
 		rim = np.exp(-inside / (.008 * short))
 		top = np.linspace(1, 0, h, dtype=np.float32)[:, None]
-		out = out + (rim * (.18 + .30 * top) * glass.shine)[..., None]
+		out = out + (rim * (.18 + .30 * top) * glass.shine * RIM_GAIN)[..., None]
 	else:
 		out = _liquid(big, pad, w, h, rad, sdf, glass, short, squircle, collect)
 	return np.concatenate([np.clip(out, 0, 1), mask], axis=-1).astype(np.float32)
@@ -615,9 +615,48 @@ def _gather(plane: np.ndarray, taps) -> np.ndarray:
 
 #: Where the key light comes from (upper left) and its weaker echo (lower right), as unit vectors on screen.
 KEY = np.array((-0.7071, -0.7071), np.float32)
+#: Multiplier for the moving key rim (the hairline and fill rim are not affected); the website light-map exporter sets
+#: it to 0 to render the base picture. 1.0 is the normal look.
+RIM_GAIN = 1.0
 
 
 _GEOMETRY: dict = {}
+_RIM_NORMALS: dict = {}
+
+
+def _rim_normal_map(w, h, rad, squircle, depth, short, sdf):
+	"""The rim's unit normal (screen space, y down) and its rim mask for a liquid shape, cached per shape. It depends
+	only on the shape, not on the picture behind it or the light."""
+	key = (w, h, round(rad, 2), squircle, round(depth, 2))
+	hit = _RIM_NORMALS.get(key)
+	if hit is not None:
+		return hit
+	ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+	fx, fy = xs + .5 - w / 2, ys + .5 - h / 2
+	rx, ry = np.abs(fx) - w / 2 + rad, np.abs(fy) - h / 2 + rad
+	inCorner = (rx > 0) & (ry > 0)
+	rl = np.maximum(np.hypot(rx, ry), 1e-4)
+	nx = np.where(inCorner, np.sign(fx) * rx / rl, np.where(rx > ry, np.sign(fx), 0)).astype(np.float32)
+	ny = np.where(inCorner, np.sign(fy) * ry / rl, np.where(rx > ry, 0, np.sign(fy))).astype(np.float32)
+	band = np.exp(np.minimum(sdf, 0) / max(1.5, .014 * short)).astype(np.float32)
+	hit = (nx, ny, band)
+	for a in hit:
+		a.setflags(write=False)
+	if len(_RIM_NORMALS) > 48:
+		_RIM_NORMALS.clear()
+	_RIM_NORMALS[key] = hit
+	return hit
+
+
+def rimNormalMap(w, h, radius, squircle=False, glass=None):
+	"""The rim normal map `(nx, ny, band)` for a `w` x `h` liquid pane at pixel scale, from the same geometry the face
+	uses. `glass` only supplies the bevel depth share (default `Glass()`)."""
+	glass = Glass() if glass is None else glass
+	short = min(w, h)
+	rad = min(radius, short / 2)
+	depth = max(2.0, glass.depth * short)
+	sdf = roundedRectDistance(w, h, rad, squircle)
+	return _rim_normal_map(w, h, rad, squircle, depth, short, sdf)
 
 
 def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
@@ -646,13 +685,8 @@ def _geometry(w, h, rad, squircle, depth, short, sdf, light=(-0.672, -0.740)):
 	into = t * t * (3 - 2 * t)
 	# Specular light: a bright line hugging the rim, fading inward over a few pixels, brightest where the rim faces the
 	# light (`light`, toward the sun on the screen; upper left by default) with a weaker echo opposite, as macOS lights
-	# its glass.
-	rx, ry = np.abs(fx) - w / 2 + rad, np.abs(fy) - h / 2 + rad
-	inCorner = (rx > 0) & (ry > 0)
-	rl = np.maximum(np.hypot(rx, ry), 1e-4)
-	nx = np.where(inCorner, np.sign(fx) * rx / rl, np.where(rx > ry, np.sign(fx), 0))
-	ny = np.where(inCorner, np.sign(fy) * ry / rl, np.where(rx > ry, 0, np.sign(fy)))
-	band = np.exp(np.minimum(sdf, 0) / max(1.5, .014 * short))
+	# its glass. The normal map and rim mask depend only on the shape; the light is one dot product.
+	nx, ny, band = _rim_normal_map(w, h, rad, squircle, depth, short, sdf)
 	towards = nx * lx + ny * ly
 	facing = np.maximum(towards, 0) ** 2 * .9 + np.maximum(-towards, 0) ** 2 * .35 + .12
 	rimLight = (band * facing).astype(np.float32)
@@ -683,6 +717,7 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	# rectangle: that corner is the diagonal crease the bend used to fold. With the radius kept at the bevel width
 	# every contour stays an arc, and the slight blur removes the C0 kink where an arc meets a side.
 	fx, fy, qx, qy, turn, x, ox, oy, into, rimLight, hairline = _geometry(w, h, rad, squircle, depth, short, sdf, glass.light)
+	rimLight = (rimLight * RIM_GAIN).astype(np.float32)
 	soft = boxBlur(big, max(1.0, glass.blur * short * .5))
 	zoom = max(.25, glass.zoom)
 	if collect is None:

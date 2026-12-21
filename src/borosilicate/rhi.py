@@ -113,6 +113,7 @@ def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uLook', (s.haze, s.shine, lx, ly))
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, s.edgeBleed))
 	_pack_vec4(buf, base, 'uFill', (*s.color, s.fill))
+	_pack_vec4(buf, base, 'uFrost', (0.0, 0.0, float(model.RIM_GAIN), 0.0))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 
 
@@ -124,7 +125,7 @@ def pack_frost(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uCard', (x, y, w, h))
 	_pack_vec4(buf, base, 'uShape', (card.radius * dpr, 1.0 if card.squircle else 0.0, 0.0, 0.0))
 	_pack_vec4(buf, base, 'uTint', (*s.tint, s.tintAmount))
-	_pack_vec4(buf, base, 'uFrost', (s.blur, s.shine, 0.0, 0.0))
+	_pack_vec4(buf, base, 'uFrost', (s.blur, s.shine, float(model.RIM_GAIN), 0.0))
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, 0.0))
 
 
@@ -148,6 +149,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uLook', (s.haze, s.shine, lx, ly))
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, s.edgeBleed))
 	_pack_vec4(buf, base, 'uFill', (*s.color, s.fill))
+	_pack_vec4(buf, base, 'uFrost', (0.0, 0.0, float(model.RIM_GAIN), 0.0))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 	_pack_int(buf, base, 'uCount', len(cards))
 	k_arr = np.zeros(64, dtype=np.float32)
