@@ -35,15 +35,16 @@ contains the `GlassView` widget, a Qt-free glass model, a playground and a check
 ## Install
 
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install borosilicate
+pip install borosilicate
 ```
+
+The [getting started guide](docs/getting-started.md) covers virtual environments and platform notes.
 
 Optional extras:
 
 ```sh
-.venv/bin/pip install 'borosilicate[native]'   # macOS only: the playground's native engine (PyObjC)
-.venv/bin/pip install 'borosilicate[test]'     # pytest
+pip install 'borosilicate[native]'   # macOS only: the playground's native engine (PyObjC)
+pip install 'borosilicate[test]'     # pytest
 ```
 
 The optional Rust kernel speeds up the CPU tier:

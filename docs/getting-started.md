@@ -5,8 +5,16 @@
 Python 3.10 or newer. Borosilicate needs PySide6 6.8+, numpy and Pillow, which `pip` installs for you.
 
 ```sh
+pip install borosilicate
+```
+
+Install it into a virtual environment rather than the system Python. On macOS with Homebrew Python, and on recent
+Debian, Ubuntu and Fedora, a plain `pip install` outside one is refused ("externally-managed-environment"):
+
+```sh
 python3 -m venv .venv
-.venv/bin/pip install borosilicate
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install borosilicate
 ```
 
 Optional parts:
