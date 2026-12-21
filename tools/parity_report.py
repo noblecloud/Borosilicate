@@ -277,7 +277,7 @@ def worker(tier: str, outdir: Path) -> int:
 
 	import borosilicate as pyrex
 	from PySide6.QtWidgets import QApplication
-	from PySide6.QtCore import QRectF
+	from PySide6.QtCore import QRectF, Qt
 
 	if tier in CPU_TIERS:
 		try:
@@ -322,6 +322,9 @@ def worker(tier: str, outdir: Path) -> int:
 				view.resize(W, H)
 				for x, y, w, h, radius, style, squircle in scene['panes']:
 					view.addPane(QRectF(x, y, w, h), style, radius=radius, squircle=squircle)
+				# Render windows must never steal focus or activate the app.
+				view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+				view.setWindowFlags(view.windowFlags() | Qt.WindowType.WindowDoesNotAcceptFocus)
 				view.show()
 				for _ in range(8):
 					app.processEvents()
