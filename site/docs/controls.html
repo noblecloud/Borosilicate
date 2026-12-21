@@ -37,7 +37,8 @@ with the CPU tier kept as fallback.</p>
 
 <span class="n">app</span> <span class="o">=</span> <span class="n">QApplication</span><span class="p">([])</span>
 <span class="n">button</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassPushButton</span><span class="p">(</span><span class="s1">'Open'</span><span class="p">)</span>
-<span class="n">search</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSearchField</span><span class="p">(</span><span class="n">placeholder</span><span class="o">=</span><span class="s1">'Search'</span><span class="p">)</span>
+<span class="n">search</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSearchField</span><span class="p">()</span>
+<span class="n">search</span><span class="o">.</span><span class="n">setPlaceholderText</span><span class="p">(</span><span class="s1">'Search'</span><span class="p">)</span>
 <span class="n">toggle</span> <span class="o">=</span> <span class="n">pyrex</span><span class="o">.</span><span class="n">GlassSwitch</span><span class="p">(</span><span class="n">checked</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 </code></pre>
 <p>Every wrapper installs <code>GlassStyle</code> on itself when the application style is not already a <code>GlassStyle</code>. Install
