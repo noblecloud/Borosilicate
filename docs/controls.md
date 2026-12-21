@@ -67,6 +67,21 @@ alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black f
 spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
 accepted, including GPU panes; fields use `field`, while buttons, switches, sliders and surfaces accept any preset.
 
+## Colour and appearance
+
+Controls never paint raw hex values. `borosilicate.palette` holds semantic roles, each with a light and a dark value:
+label levels (`label`, `secondaryLabel`, `tertiaryLabel`, `quaternaryLabel`), lines and fills (`separator`,
+`controlFill`, `controlFillStrong`, `track`, `selection`, `knob`, `shadow`) and accent and status colours (`accent`,
+`green`, `red`, `orange`, `yellow`, `purple`, `pink`, `teal`). `palette.role(name, dark)` returns a fresh `QColor`.
+
+`palette.isDark(widget)` decides the appearance: the `dark` material is always dark; otherwise the window's text colour
+decides (dark text means the light appearance, even on a dark system window), and only a mid-grey text falls back to
+the window colour. `palette.accent(widget)` is the palette's `Highlight` when the application set one, else the
+`accent` role. A tint given to a control is kept in either appearance.
+
+Rims, hairlines and focus rings are drawn along the same continuous-curvature outline as the glass face, so a squircle
+face never shows a second, circular edge at its corners.
+
 ## Control behaviour
 
 - `GlassPushButton` and `GlassToolButton` accept `size='sm'|'md'|'lg'` (28/32/40 px, padding 12/14/16, font 13/13/14),
