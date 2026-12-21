@@ -117,6 +117,26 @@ the renderer.</p>
 <td><code>gpu_tier</code> (property)</td>
 <td>The tier in use: <code>'rhi'</code>, <code>'opengl'</code> or <code>'cpu'</code>.</td>
 </tr>
+<tr>
+<td><code>setOverlay(paint)</code></td>
+<td>Draws your own content on top of the panes: <code>paint(painter)</code> gets an antialiased <code>QPainter</code> in logical coordinates after the backdrop and every pane, on every tier. The overlay ignores the mouse. <code>None</code> removes it; call <code>update()</code> after your state changes.</td>
+</tr>
+<tr>
+<td><code>grabImage(scale=1.0)</code></td>
+<td>Renders backdrop, panes and overlay to a <code>QImage</code> at <code>scale</code> times the widget size. Works offscreen, for screenshots.</td>
+</tr>
+<tr>
+<td><code>gpuHostAvailable()</code></td>
+<td><code>True</code> when the view can draw child widgets' glass faces on its GPU layer.</td>
+</tr>
+<tr>
+<td><code>syncGlassFace(widget, slot, rect, glass, radius=40.0, squircle=True, name='')</code></td>
+<td>Registers or updates a hosted face for a child widget (<code>rect</code> in the widget's coordinates); returns <code>False</code> when no GPU tier is active. <code>GlassStyle</code> calls this for you.</td>
+</tr>
+<tr>
+<td><code>removeGlassFace(widget, slot)</code> / <code>removeGlassFaces(widget)</code></td>
+<td>Removes one hosted face, or all of a widget's; the widget falls back to its CPU face.</td>
+</tr>
 </tbody>
 </table>
 <h3 id="qt-properties">Qt properties</h3>
@@ -258,6 +278,16 @@ you, and you rarely need to build one yourself.</p>
 <code>view.refresh()</code>.</p>
 <p>For glass on ordinary widgets and scene items, QML and style sheets, see <a href="effects.html">Effects, QML and styles</a>:
 <code>GlassEffect</code>, the QML module and <code>GlassStyle</code>.</p>
+<h2 id="other-module-names">Other module names</h2>
+<ul>
+<li><code>STYLES</code> is <code>('frost', 'liquid')</code>; <code>MATERIAL_NAMES</code> is <code>('regular', 'clear', 'field', 'dark')</code>.</li>
+<li><code>SNELL_INDEX</code> is the refractive index the liquid lens uses (1.5).</li>
+<li><code>roundedRectDistance(w, h, radius, squircle=False)</code> returns the signed distance field of a pane shape as a numpy
+  array (cached per shape; read-only), the same outline the faces, rims and hairlines follow.</li>
+<li><code>materialTokens(name='regular', radius=32.0, dark=None)</code> returns the size-scaled material values (see
+  <a href="controls.html">Glass controls</a>).</li>
+<li><code>example_playground(argv=None)</code> runs the interactive playground, like <code>borosilicate-playground</code>.</li>
+</ul>
 </main></div>
 <footer class="foot">
 <div class="wrap">

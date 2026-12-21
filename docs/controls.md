@@ -59,8 +59,13 @@ Widgets run their springs through a small 60 fps timer and expose deterministic 
 `advancePress(ms)`, `advanceSwitch(ms)`, `advanceSlider(ms)`, `advanceSegments(ms)`, `advanceMenu(ms)`,
 `advanceDialog(ms)`, `advanceSheet(ms)`, `advancePopover(ms)` and `advanceProgress(ms)`.
 
+Reduced motion is off by default and does not read the operating system's setting:
+`motion.set_reduced_motion(True)` turns it on for the whole application (springs then snap) and
+`motion.prefers_reduced_motion()` reads it. Control sizes come from
+`motion.sizeTokens(size)`: `'sm'`, `'md'` and `'lg'` (`motion.SIZES`) or a numeric height, as (height, padding, font).
+
 Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicate.materials`, `model.MATERIALS`,
-`GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` returns the
+`GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` (also exported as `materialTokens`) returns the
 size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)` regular (clear is
 `-60`), bleed `0.7 * radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
 alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
@@ -77,12 +82,18 @@ label levels (`label`, `secondaryLabel`, `tertiaryLabel`, `quaternaryLabel`), li
 `palette.isDark(widget)` decides the appearance: the `dark` material is always dark; otherwise the window's text colour
 decides (dark text means the light appearance, even on a dark system window), and only a mid-grey text falls back to
 the window colour. `palette.accent(widget)` is the palette's `Highlight` when the application set one, else the
-`accent` role. A tint given to a control is kept in either appearance.
+`accent` role. `palette.withAlpha(color, alpha)` returns a copy at a new alpha, and `palette.ROLES` holds the raw
+(light, dark) pairs. A tint given to a control is kept in either appearance.
 
 Rims, hairlines and focus rings are drawn along the same continuous-curvature outline as the glass face, so a squircle
 face never shows a second, circular edge at its corners.
 
 ## Control behaviour
+
+Aliases: `GlassToggle` is `GlassSwitch`, `GlassPill` is `GlassBadge` (`isCount()` is true for a numeric badge, drawn
+as a count), `GlassContextMenu` is `GlassMenu` and `GlassModal` is `GlassDialog`. Sized controls (buttons, fields, combo
+boxes, steppers) report their `size` with `controlSize()`. In a `GlassSettingsGroup`, rows are `setGrouped(True)`: they
+drop their own face and the group draws one for all of them.
 
 - `GlassPushButton` and `GlassToolButton` accept `size='sm'|'md'|'lg'` (28/32/40 px, padding 12/14/16, font 13/13/14),
   `variant='glass'|'filled'`, `destructive=`, `tint=`, `size=` and `loading=`, with `setSize`, `setVariant`,
@@ -95,9 +106,9 @@ face never shows a second, circular edge at its corners.
 - `GlassSegmentedControl` and `GlassTabBar` share the selection engine; both drag with a threshold, spring and lift,
   and use Left/Right/Home/End. `GlassTabBar` adds `addTab`, `insertTab`, `removeTab`, `tabText` and `setTabText`.
 - `GlassStepper` is a two-zone glass capsule with `value`, `setValue`, `minimum`, `maximum`, `singleStep`, `stepBy`,
-  `increase`, `decrease`, `valueChanged`, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.
+  `increase`, `decrease`, `stepUp`, `stepDown`, `setStep`/`setSingleStep`, `setMinimum`, `setMaximum`, `valueChanged`, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.
 - `GlassLineEdit` and `GlassSearchField` draw focus rings for keyboard focus only, support `size`, `clearable`, a
-  `trailing` widget or action via `setTrailingWidget`, and keep the built-in clear button on search fields.
+  `trailing` widget or action via `setTrailingWidget` (read back with `trailingWidget()`), and keep the built-in clear button on search fields.
 - `GlassCheckBox`, `GlassRadioButton`, `GlassColorSwatch` and `GlassListRow` grow on press; rows and swatches emit
   `clicked` on release and rows also respond to Enter/Space.
 - `GlassProgressBar` determines from `minimum`/`maximum`/`value`; `setRange(0, 0)` or `setIndeterminate(True)` runs a
@@ -106,7 +117,8 @@ face never shows a second, circular edge at its corners.
 - `GlassToolBar` adds `addTitle(title, subtitle='')`, `setTitle`, `titleWidget` and `addSpacer()`, and moves focus
   between its buttons with Left/Right/Home/End.
 - `GlassSidebar` moves selection with Up/Down/Home/End, collapses rows with Left (or `setCollapsed(True)` /
-  `toggleCollapsed`) and expands with Right, exposing `isCollapsed` and `collapsedChanged`.
+  `toggleCollapsed`) and expands with Right, exposing `isCollapsed` and `collapsedChanged`; `setCollapsible(False)`
+  turns collapsing off, and `setCurrentRow(i)` is an alias of `setCurrentIndex(i)`.
 - `GlassDialog` swells from 0.92 to 1, scales and fades the whole dialog (face, children and text) through a
   graphics effect, shows a scrim widget behind its parent and asks
   to close on Escape, an outside press or scrim click when `dismissible=True` (default). `dismiss()`/`reject()` use
@@ -114,10 +126,12 @@ face never shows a second, circular edge at its corners.
   `dialogPaintRect` expose the animation. A non-dismissible dialog ignores Escape and outside presses.
 - `GlassMenu` morphs from its trigger box to the card on `popup()` when `setTrigger(widget)` is used (custom menu
   attributes `glassMenuAlign`), focuses the first enabled item, and has `closeAnimated()` / `advanceMenu()` for the
-  release spring; Escape runs the close animation. Row highlight plates stay on the style.
+  release spring; Escape runs the close animation. `setInitialAction(action)` picks the row highlighted on open. Row highlight plates stay on the style.
 - `GlassSheet` opens over its parent with `open()`, snaps between `snap_points` (fractions or px), drags with rubber
   banding, flicks, closes past the threshold, handles Escape/Up/Down and shows a scrim, and exposes `sheetPhysics`,
-  `activeSnapPoint`, `setActiveSnapPoint`, `activeIndex` and `advanceSheet`.
+  `activeSnapPoint`, `setActiveSnapPoint`, `activeIndex`, `setActiveIndex`, `setSnapPoints`, `isOpen`, the
+  `openChanged` and `snapChanged` signals and `advanceSheet`. `watchScrollAreas()` lets a scroll area inside hand a
+  downward drag to the sheet while it sits at its top.
 - `GlassPopover` keeps immediate `show()`; `showAnimated()` / `hideAnimated()` fade with the dialog timing.
 - `GlassNotification` / `GlassToast` close buttons, `GlassMediaControls` buttons and sliders reuse the same press and
   lift controls.
@@ -238,8 +252,7 @@ examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=c
 
 ## Verification
 
-- Offscreen full suite: `env -u PYTHONPATH QT_QPA_PLATFORM=offscreen PYTHONPATH=src ~/glass-playground/.venv/bin/python
-  -m pytest -q -rs`.
+- Offscreen full suite: `QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q -rs`.
 - New tests: `tests/test_glass_motion.py` (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
   physics, menu curves, dialog swell, sheet snaps/flick, material tokens) and `tests/test_glass_controls_faithful.py`
   (widget interactions, deterministic stepping, pixels, overlays, focus, keyboard, collapse, progress and spinner).

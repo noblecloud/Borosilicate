@@ -79,8 +79,12 @@ value error 1e-4 and velocity 1e-3; <code>set(target, instant, velocity)</code> 
 <p>Widgets run their springs through a small 60 fps timer and expose deterministic stepping helpers for tests:
 <code>advancePress(ms)</code>, <code>advanceSwitch(ms)</code>, <code>advanceSlider(ms)</code>, <code>advanceSegments(ms)</code>, <code>advanceMenu(ms)</code>,
 <code>advanceDialog(ms)</code>, <code>advanceSheet(ms)</code>, <code>advancePopover(ms)</code> and <code>advanceProgress(ms)</code>.</p>
+<p>Reduced motion is off by default and does not read the operating system's setting:
+<code>motion.set_reduced_motion(True)</code> turns it on for the whole application (springs then snap) and
+<code>motion.prefers_reduced_motion()</code> reads it. Control sizes come from
+<code>motion.sizeTokens(size)</code>: <code>'sm'</code>, <code>'md'</code> and <code>'lg'</code> (<code>motion.SIZES</code>) or a numeric height, as (height, padding, font).</p>
 <p>Neutral material tokens are <code>regular</code>, <code>clear</code>, <code>field</code> and <code>dark</code> (<code>borosilicate.materials</code>, <code>model.MATERIALS</code>,
-<code>GLASS_REGULAR</code>, <code>GLASS_CLEAR</code>, <code>GLASS_FIELD</code>, <code>GLASS_DARK</code>). <code>materials.tokens(name, radius, dark=None)</code> returns the
+<code>GLASS_REGULAR</code>, <code>GLASS_CLEAR</code>, <code>GLASS_FIELD</code>, <code>GLASS_DARK</code>). <code>materials.tokens(name, radius, dark=None)</code> (also exported as <code>materialTokens</code>) returns the
 size-scaled values: refraction height <code>min(20, radius / 2)</code>, refraction amount <code>-min(60, radius)</code> regular (clear is
 <code>-60</code>), bleed <code>0.7 * radius</code>, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
 alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), and the highlight height, angle,
@@ -94,10 +98,15 @@ label levels (<code>label</code>, <code>secondaryLabel</code>, <code>tertiaryLab
 <p><code>palette.isDark(widget)</code> decides the appearance: the <code>dark</code> material is always dark; otherwise the window's text colour
 decides (dark text means the light appearance, even on a dark system window), and only a mid-grey text falls back to
 the window colour. <code>palette.accent(widget)</code> is the palette's <code>Highlight</code> when the application set one, else the
-<code>accent</code> role. A tint given to a control is kept in either appearance.</p>
+<code>accent</code> role. <code>palette.withAlpha(color, alpha)</code> returns a copy at a new alpha, and <code>palette.ROLES</code> holds the raw
+(light, dark) pairs. A tint given to a control is kept in either appearance.</p>
 <p>Rims, hairlines and focus rings are drawn along the same continuous-curvature outline as the glass face, so a squircle
 face never shows a second, circular edge at its corners.</p>
 <h2 id="control-behaviour">Control behaviour</h2>
+<p>Aliases: <code>GlassToggle</code> is <code>GlassSwitch</code>, <code>GlassPill</code> is <code>GlassBadge</code> (<code>isCount()</code> is true for a numeric badge, drawn
+as a count), <code>GlassContextMenu</code> is <code>GlassMenu</code> and <code>GlassModal</code> is <code>GlassDialog</code>. Sized controls (buttons, fields, combo
+boxes, steppers) report their <code>size</code> with <code>controlSize()</code>. In a <code>GlassSettingsGroup</code>, rows are <code>setGrouped(True)</code>: they
+drop their own face and the group draws one for all of them.</p>
 <ul>
 <li><code>GlassPushButton</code> and <code>GlassToolButton</code> accept <code>size='sm'|'md'|'lg'</code> (28/32/40 px, padding 12/14/16, font 13/13/14),
   <code>variant='glass'|'filled'</code>, <code>destructive=</code>, <code>tint=</code>, <code>size=</code> and <code>loading=</code>, with <code>setSize</code>, <code>setVariant</code>,
@@ -110,9 +119,9 @@ face never shows a second, circular edge at its corners.</p>
 <li><code>GlassSegmentedControl</code> and <code>GlassTabBar</code> share the selection engine; both drag with a threshold, spring and lift,
   and use Left/Right/Home/End. <code>GlassTabBar</code> adds <code>addTab</code>, <code>insertTab</code>, <code>removeTab</code>, <code>tabText</code> and <code>setTabText</code>.</li>
 <li><code>GlassStepper</code> is a two-zone glass capsule with <code>value</code>, <code>setValue</code>, <code>minimum</code>, <code>maximum</code>, <code>singleStep</code>, <code>stepBy</code>,
-  <code>increase</code>, <code>decrease</code>, <code>valueChanged</code>, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.</li>
+  <code>increase</code>, <code>decrease</code>, <code>stepUp</code>, <code>stepDown</code>, <code>setStep</code>/<code>setSingleStep</code>, <code>setMinimum</code>, <code>setMaximum</code>, <code>valueChanged</code>, press-and-hold repeat after 450 ms and keyboard arrows/Home/End.</li>
 <li><code>GlassLineEdit</code> and <code>GlassSearchField</code> draw focus rings for keyboard focus only, support <code>size</code>, <code>clearable</code>, a
-  <code>trailing</code> widget or action via <code>setTrailingWidget</code>, and keep the built-in clear button on search fields.</li>
+  <code>trailing</code> widget or action via <code>setTrailingWidget</code> (read back with <code>trailingWidget()</code>), and keep the built-in clear button on search fields.</li>
 <li><code>GlassCheckBox</code>, <code>GlassRadioButton</code>, <code>GlassColorSwatch</code> and <code>GlassListRow</code> grow on press; rows and swatches emit
   <code>clicked</code> on release and rows also respond to Enter/Space.</li>
 <li><code>GlassProgressBar</code> determines from <code>minimum</code>/<code>maximum</code>/<code>value</code>; <code>setRange(0, 0)</code> or <code>setIndeterminate(True)</code> runs a
@@ -121,7 +130,8 @@ face never shows a second, circular edge at its corners.</p>
 <li><code>GlassToolBar</code> adds <code>addTitle(title, subtitle='')</code>, <code>setTitle</code>, <code>titleWidget</code> and <code>addSpacer()</code>, and moves focus
   between its buttons with Left/Right/Home/End.</li>
 <li><code>GlassSidebar</code> moves selection with Up/Down/Home/End, collapses rows with Left (or <code>setCollapsed(True)</code> /
-  <code>toggleCollapsed</code>) and expands with Right, exposing <code>isCollapsed</code> and <code>collapsedChanged</code>.</li>
+  <code>toggleCollapsed</code>) and expands with Right, exposing <code>isCollapsed</code> and <code>collapsedChanged</code>; <code>setCollapsible(False)</code>
+  turns collapsing off, and <code>setCurrentRow(i)</code> is an alias of <code>setCurrentIndex(i)</code>.</li>
 <li><code>GlassDialog</code> swells from 0.92 to 1, scales and fades the whole dialog (face, children and text) through a
   graphics effect, shows a scrim widget behind its parent and asks
   to close on Escape, an outside press or scrim click when <code>dismissible=True</code> (default). <code>dismiss()</code>/<code>reject()</code> use
@@ -129,10 +139,12 @@ face never shows a second, circular edge at its corners.</p>
   <code>dialogPaintRect</code> expose the animation. A non-dismissible dialog ignores Escape and outside presses.</li>
 <li><code>GlassMenu</code> morphs from its trigger box to the card on <code>popup()</code> when <code>setTrigger(widget)</code> is used (custom menu
   attributes <code>glassMenuAlign</code>), focuses the first enabled item, and has <code>closeAnimated()</code> / <code>advanceMenu()</code> for the
-  release spring; Escape runs the close animation. Row highlight plates stay on the style.</li>
+  release spring; Escape runs the close animation. <code>setInitialAction(action)</code> picks the row highlighted on open. Row highlight plates stay on the style.</li>
 <li><code>GlassSheet</code> opens over its parent with <code>open()</code>, snaps between <code>snap_points</code> (fractions or px), drags with rubber
   banding, flicks, closes past the threshold, handles Escape/Up/Down and shows a scrim, and exposes <code>sheetPhysics</code>,
-  <code>activeSnapPoint</code>, <code>setActiveSnapPoint</code>, <code>activeIndex</code> and <code>advanceSheet</code>.</li>
+  <code>activeSnapPoint</code>, <code>setActiveSnapPoint</code>, <code>activeIndex</code>, <code>setActiveIndex</code>, <code>setSnapPoints</code>, <code>isOpen</code>, the
+  <code>openChanged</code> and <code>snapChanged</code> signals and <code>advanceSheet</code>. <code>watchScrollAreas()</code> lets a scroll area inside hand a
+  downward drag to the sheet while it sits at its top.</li>
 <li><code>GlassPopover</code> keeps immediate <code>show()</code>; <code>showAnimated()</code> / <code>hideAnimated()</code> fade with the dialog timing.</li>
 <li><code>GlassNotification</code> / <code>GlassToast</code> close buttons, <code>GlassMediaControls</code> buttons and sliders reuse the same press and
   lift controls.</li>
@@ -388,8 +400,7 @@ tier). To render the still on the GPU tier of a desktop window use <code>QT_QPA_
 examples/glass_controls.py --shot out.png</code>; <code>--cpu</code> and <code>BOROSILICATE_GPU_TIER=cpu</code> force the CPU fallback.</p>
 <h2 id="verification">Verification</h2>
 <ul>
-<li>Offscreen full suite: <code>env -u PYTHONPATH QT_QPA_PLATFORM=offscreen PYTHONPATH=src ~/glass-playground/.venv/bin/python
-  -m pytest -q -rs</code>.</li>
+<li>Offscreen full suite: <code>QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q -rs</code>.</li>
 <li>New tests: <code>tests/test_glass_motion.py</code> (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
   physics, menu curves, dialog swell, sheet snaps/flick, material tokens) and <code>tests/test_glass_controls_faithful.py</code>
   (widget interactions, deterministic stepping, pixels, overlays, focus, keyboard, collapse, progress and spinner).</li>

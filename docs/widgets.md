@@ -41,6 +41,11 @@ The keyword arguments are keyword-only. Note the constructor spells it `merge_di
 | `panes` (property) | A copy of the list of panes, bottom first. |
 | `gpu_active` (property) | `True` when a GPU tier is drawing. |
 | `gpu_tier` (property) | The tier in use: `'rhi'`, `'opengl'` or `'cpu'`. |
+| `setOverlay(paint)` | Draws your own content on top of the panes: `paint(painter)` gets an antialiased `QPainter` in logical coordinates after the backdrop and every pane, on every tier. The overlay ignores the mouse. `None` removes it; call `update()` after your state changes. |
+| `grabImage(scale=1.0)` | Renders backdrop, panes and overlay to a `QImage` at `scale` times the widget size. Works offscreen, for screenshots. |
+| `gpuHostAvailable()` | `True` when the view can draw child widgets' glass faces on its GPU layer. |
+| `syncGlassFace(widget, slot, rect, glass, radius=40.0, squircle=True, name='')` | Registers or updates a hosted face for a child widget (`rect` in the widget's coordinates); returns `False` when no GPU tier is active. `GlassStyle` calls this for you. |
+| `removeGlassFace(widget, slot)` / `removeGlassFaces(widget)` | Removes one hosted face, or all of a widget's; the widget falls back to its CPU face. |
 
 ### Qt properties
 
@@ -162,3 +167,13 @@ To change a pane in place use `pane.setRect(rect)`, `pane.setStyle(style)`, `pan
 
 For glass on ordinary widgets and scene items, QML and style sheets, see [Effects, QML and styles](effects.md):
 `GlassEffect`, the QML module and `GlassStyle`.
+
+## Other module names
+
+- `STYLES` is `('frost', 'liquid')`; `MATERIAL_NAMES` is `('regular', 'clear', 'field', 'dark')`.
+- `SNELL_INDEX` is the refractive index the liquid lens uses (1.5).
+- `roundedRectDistance(w, h, radius, squircle=False)` returns the signed distance field of a pane shape as a numpy
+  array (cached per shape; read-only), the same outline the faces, rims and hairlines follow.
+- `materialTokens(name='regular', radius=32.0, dark=None)` returns the size-scaled material values (see
+  [Glass controls](controls.md)).
+- `example_playground(argv=None)` runs the interactive playground, like `borosilicate-playground`.
