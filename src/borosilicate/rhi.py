@@ -32,6 +32,7 @@ from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthS
 from PySide6.QtWidgets import QRhiWidget
 
 from . import model
+from . import telemetry as _telemetry
 from .gpu import mergeGroups, mergePairs
 
 SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
@@ -217,6 +218,7 @@ class RhiGround(QRhiWidget):
 		self.image = image
 		self.items = items
 		self.scale = scale
+		self._telemetry = _telemetry.resolve_telemetry(None)
 		self.ok = False
 		self.error = ''
 		self.merge = False
@@ -514,11 +516,21 @@ class RhiGround(QRhiWidget):
 
 	def render(self, cb):
 		start = self._clock()
+		tel = self._telemetry
+		active = tel is not None and tel.enabled
 		try:
 			if not self.ok:
 				return
-			gpu_cards = self._render(cb)
+			if active:
+				tel_start = tel.now()
+				with tel.time('rhi.render'):
+					gpu_cards = self._render(cb)
+				ms = (tel.now() - tel_start) * 1000.0
+			else:
+				gpu_cards = self._render(cb)
 			self.frames.append((start, (self._clock() - start) * 1000.0, gpu_cards))
+			if active:
+				tel.frame(tel_start, getattr(self, '_last_redrawn', ()) or (), ms=ms)
 			if self.continuous:
 				self.update()
 		except Exception as error:
@@ -535,6 +547,9 @@ class RhiGround(QRhiWidget):
 
 	def _render(self, cb):
 		rhi = self._rhi
+		self._last_redrawn = ()
+		tel = self._telemetry
+		active = tel is not None and tel.enabled
 		size = self.colorTexture().pixelSize()
 		if size.width() <= 0 or size.height() <= 0:
 			return 0
@@ -550,6 +565,12 @@ class RhiGround(QRhiWidget):
 		flip_img = 0.0
 		flip_rt = 1.0 if rhi.isYUpInFramebuffer() else 0.0
 		cards = list(self.items())
+		if active:
+			labels = {id(c): (getattr(c, 'name', '') or f'pane-{i}') for i, c in enumerate(cards)}
+			redrawn = []
+		else:
+			labels = None
+			redrawn = None
 		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
 
 		# Textures: ground upload and per-card faces.
@@ -571,6 +592,10 @@ class RhiGround(QRhiWidget):
 		face_ids = set()
 		for group, card in ops:
 			if group is not None:
+				if tel is not None:
+					tel.tick('rhi.merge_group')
+					tel.tick('rhi.merge_member', count=len(group['members']))
+					redrawn.extend(labels.get(id(m), f'member-{i}') for i, m in enumerate(group['members']))
 				base = slot * self._slot_size
 				pack_group(buf, base, group, dpr, vw, vh, ydown, flip_rt)
 				scene_jobs.append({
@@ -579,6 +604,8 @@ class RhiGround(QRhiWidget):
 				})
 				slot += 1
 				continue
+			if redrawn is not None:
+				redrawn.append(labels.get(id(card), f'pane-{len(redrawn)}'))
 			if getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
 				entry = self._faceEntry(card, uploads)
 				face_ids.add(id(card))
@@ -634,6 +661,8 @@ class RhiGround(QRhiWidget):
 				updates.copyTexture(self._copy_tex, self._scene_tex, QRhiTextureCopyDescription())
 				updates.generateMips(self._copy_tex)
 				cb.resourceUpdate(updates)
+				if active:
+					tel.tick('rhi.backdrop_copy')
 			self._startPass(cb, self._scene_rt)
 			cb.setGraphicsPipeline(self._pipelines[job['pipeline']])
 			cb.setViewport(QRhiViewport(0, 0, vw, vh))
@@ -642,6 +671,8 @@ class RhiGround(QRhiWidget):
 			cb.draw(3)
 			cb.endPass()
 			self._pass_open = False
+			if active:
+				tel.tick('rhi.draw')
 
 		# Present the scene to the widget.
 		self._startPass(cb, self.renderTarget())
@@ -651,10 +682,15 @@ class RhiGround(QRhiWidget):
 		cb.draw(3)
 		cb.endPass()
 		self._pass_open = False
+		if active:
+			self._last_redrawn = tuple(redrawn or ())
 		return sum(1 for c in cards if hasattr(c, 'gl'))
 
 	def _startPass(self, cb, rt, updates=None):
 		self._pass_open = True
+		tel = self._telemetry
+		if tel is not None and tel.enabled:
+			tel.tick('rhi.pass')
 		if updates is None:
 			cb.beginPass(rt, QColor(0, 0, 0, 255), QRhiDepthStencilClearValue(1.0, 0))
 		else:

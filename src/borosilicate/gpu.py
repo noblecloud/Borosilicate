@@ -19,6 +19,7 @@ from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import model
+from . import telemetry as _telemetry
 
 GL_TRIANGLES = 0x0004
 GL_BLEND = 0x0BE2
@@ -585,6 +586,7 @@ class GpuGround(QOpenGLWidget):
 		self.image = image
 		self.items = items
 		self.scale = scale
+		self._telemetry = _telemetry.resolve_telemetry(None)
 		self.ok = False
 		self.error = ''
 		self._failed_sent = False
@@ -701,20 +703,30 @@ class GpuGround(QOpenGLWidget):
 
 	def paintGL(self):
 		start = self._clock()
-		self._paint()
+		tel = self._telemetry
+		active = tel is not None and tel.enabled
+		if active:
+			tel_start = tel.now()
+			with tel.time('gpu.paint'):
+				redrawn = self._paint(tel)
+			ms = (tel.now() - tel_start) * 1000.0
+		else:
+			redrawn = self._paint(None)
 		self.context().functions().glFlush()
 		self.frames.append((start, (self._clock() - start) * 1000, sum(1 for c in self.items() if hasattr(c, 'gl'))))
+		if active:
+			tel.frame(tel_start, redrawn or (), ms=ms)
 		if self.continuous:
 			self.update()
 
 	continuous = False
 
-	def _paint(self):
+	def _paint(self, tel=None):
 		f = self.context().functions()
 		if not self.ok:
 			f.glClearColor(0.3, 0, 0, 1)
 			f.glClear(GL_COLOR_BUFFER_BIT)
-			return
+			return None
 		if self._pendingImage is not None:
 			self.texture.destroy()
 			self.texture = QOpenGLTexture(self._pendingImage.convertToFormat(QImage.Format.Format_RGBA8888), QOpenGLTexture.MipMapGeneration.GenerateMipMaps)
@@ -741,11 +753,26 @@ class GpuGround(QOpenGLWidget):
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
 		f.glEnable(GL_SCISSOR_TEST)
 		cards = list(self.items())
+		if tel is not None:
+			labels = {id(c): (getattr(c, 'name', '') or f'pane-{i}') for i, c in enumerate(cards)}
+			redrawn = []
+		else:
+			labels = None
+			redrawn = None
 		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
 		for group, card in ops:
 			if group is not None:
+				members = group['members']
+				if tel is not None:
+					tel.tick('gpu.merge_group')
+					tel.tick('gpu.merge_member', count=len(members))
+					redrawn.extend(labels.get(id(member), f'member-{i}') for i, member in enumerate(members))
 				self._group(f, group, dpr, vw, vh, whole)
+				if tel is not None:
+					tel.tick('gpu.draw')
 				continue
+			if redrawn is not None:
+				redrawn.append(labels.get(id(card), f'pane-{len(redrawn)}'))
 			r = card.geometry()
 			x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
 			f.glScissor(math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
@@ -762,6 +789,8 @@ class GpuGround(QOpenGLWidget):
 				f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 				f.glDrawArrays(GL_TRIANGLES, 0, 3)
 				f.glDisable(GL_BLEND)
+				if tel is not None:
+					tel.tick('gpu.draw')
 			elif hasattr(card, 'style') and hasattr(card, 'gl'):
 				# what is under this card now: the scene so far, copied, with mipmaps for its frost
 				f.glDisable(GL_SCISSOR_TEST)
@@ -773,6 +802,9 @@ class GpuGround(QOpenGLWidget):
 				f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
 				f.glEnable(GL_SCISSOR_TEST)
 				self._glass(f, card, x, y, w, h, dpr, vw, vh)
+				if tel is not None:
+					tel.tick('gpu.backdrop_copy')
+					tel.tick('gpu.draw')
 		f.glDisable(GL_SCISSOR_TEST)
 		# the scene to the screen
 		self.scene.release()
@@ -786,6 +818,7 @@ class GpuGround(QOpenGLWidget):
 		g.setUniformValue1f(g.uniformLocation('uFlip'), 1.0)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
 		self.vao.release()
+		return redrawn
 
 	def _mergeable(self, card):
 		"""A liquid GPU card joins a merge group; frost and CPU faces never do (macOS only merges similar styles too)."""

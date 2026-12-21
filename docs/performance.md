@@ -56,6 +56,45 @@ maturin develop --release     # installs into the active virtualenv
 `maturin build --release` writes a wheel to `target/wheels`. More targets and wheels are in
 [the crate's README](../rust/borosilicate_kernel/README.md).
 
+## Telemetry
+
+`borosilicate.telemetry` is an opt-in, Qt-free timing layer. It is off by default and costs one boolean
+check per hook while off; with counting on it keeps named counters (a call count and summed
+milliseconds), named boot marks, recent frame timestamps with the panes redrawn in each frame, and
+per-pane redraw timestamps and counts.
+
+```python
+from borosilicate import GlassView, telemetry
+
+telemetry.set_enabled(True)              # process-wide default
+view = GlassView(telemetry=True)         # or opt one widget in explicitly
+view.addPane(rect, style, name='left')
+...
+print(telemetry.snapshot())              # {'frame': {'count': 12, 'ms': 14.2}, ...}
+print(view.telemetry.pane_redraws['left'].count)
+telemetry.set_enabled(False)             # no counting or timing while off
+```
+
+Use a dedicated instance for tests or one widget: `Telemetry(enabled=True, clock=fake_clock)`.
+`view.setTelemetry(False)` detaches the view from all counting. Boot marks are the exception to the
+disabled fast path: `mark(name)` records each name once regardless of the enabled state, so startup
+phases stay available if counters are switched on later.
+
+The built-in counter names:
+
+| tier | counters |
+|---|---|
+| common | `frame` (ms duration, count), `pane.redraw` (per redrawn pane) |
+| CPU panes | `cpu.paint` (ms), `cpu.face` (face build count and ms) |
+| CPU controls | `cpu.face`, `cpu.control` |
+| OpenGL GPU | `gpu.paint` (ms), `gpu.draw`, `gpu.backdrop_copy`, `gpu.merge_group`, `gpu.merge_member` |
+| RHI GPU | `rhi.render` (ms), `rhi.pass`, `rhi.draw`, `rhi.backdrop_copy`, `rhi.merge_group`, `rhi.merge_member` |
+
+`time(name)` is a context manager for timing your own blocks, `tick(name, ms, count=)` records a
+counter directly, `mark(name)` stores a one-off timestamp, `frame(at, redrawn, ms=)` and
+`redraw(name, at)` feed the frame and per-pane histories, and `snapshot()` returns a plain copy of
+the counters. Histories are bounded (`max_samples`, default 240).
+
 ## Guidance
 
 - Use the GPU tier when you can. Dragging a pane there changes a uniform and draws once, with no face to rebuild.

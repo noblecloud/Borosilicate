@@ -19,6 +19,7 @@ from .model import (THIN, CHAMFER_ANGLE, CHAMFER_WIDTH, EDGES, MATERIALS, MATERI
                     SNELL_BASE, SNELL_INDEX, SNELL_LUT, STYLES, decode, decodeEdge, edgeHeight, edgeTable,
                     materialTokens, pchip, render, roundedRectDistance)
 from . import materials
+from . import telemetry
 from .style import GlassStyle
 from .widgets import GlassPane, GlassSurface, GlassView
 from .controls import (DEFAULT_GLASS, GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR,
@@ -49,4 +50,4 @@ __all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', '
            'GlassTabBar', 'GlassTabWidget', 'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip',
            'GlassView', 'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',
            'decodeEdge', 'edgeHeight', 'edgeTable', 'example_playground', 'materialTokens', 'materials', 'pchip', 'render',
-           'roundedRectDistance', '__version__']
+           'roundedRectDistance', 'telemetry', '__version__']
