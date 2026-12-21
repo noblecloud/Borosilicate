@@ -89,19 +89,44 @@ noted in the last column.
 | `fill` | `fill` | float | 0.35 | **GPU only, liquid.** A softer, wider rim in `color` on the sides away from the light, as a share of the key rim's strength. 0 is off. |
 | `vibrancy` | `vibrancy` | float | 0.0 | **GPU only.** 0 to 1. Splits the backdrop into luma and chroma: richer colour at the same brightness. |
 | `edge-bleed` | `edgeBleed` | float | 0.0 | **GPU only, liquid.** 0 to 1. Colour of the backdrop just outside the pane bleeds into the rim. |
+| `face-white` | `faceWhite` | float | 1.0 | Opt-in face transfer: luma multiplier (`1` keeps luma). Applied to the backdrop before the tint. |
+| `face-black` | `faceBlack` | float | 0.0 | Opt-in face transfer: luma offset. |
+| `face-saturation` | `faceSaturation` | float | 1.0 | Opt-in face transfer: chroma multiplier about the luma (`1` keeps chroma). |
+| `face-fill` | `faceFill` | colour | `(1, 1, 1)` | Opt-in face fill colour, mixed over the transferred face by `face-fill-alpha`. |
+| `face-fill-alpha` | `faceFillAlpha` | float | 0.0 | Opt-in face fill mix, 0 off. |
+| `face-max-luminance` | `faceMaxLuminance` | float | 0.0 | Opt-in Rec.709 luminance cap on the face, keeping hue; 0 off. |
+| `blur-fill` | `blurFill` | float | 0.0 | Liquid: blur-fill sample radius as a share of the short side; 0 off. Needs one of the three opacities below. |
+| `blur-fill-lighten` | `blurFillLighten` | float | 0.0 | Blur fill: weight of the lighter of face and fill (`max`). |
+| `blur-fill-darken` | `blurFillDarken` | float | 0.0 | Blur fill: weight of the darker of face and fill (`min`). |
+| `blur-fill-normal` | `blurFillNormal` | float | 0.0 | Blur fill: mix toward the coarse blurred fill sample. |
+| `highlight-amount` | `highlightAmount` | float | 0.0 | Opt-in directional key/fill rim amount; 0 keeps the default lit rim. Uses `light` for direction and `shine` for strength. |
+| `highlight-spread` | `highlightSpread` | float | 2.094395 | Directional rim angular spread in radians; its cosine is the lobe threshold. |
+| `highlight-height` | `highlightHeight` | float | 0.5 | Directional rim band height; 0.5 matches the default rim band's width. |
+| `highlight-offset` | `highlightOffset` | float | -0.5 | Directional rim band offset, in band heights (may be negative). |
+| `highlight-bias` | `highlightBias` | float | 0.0 | Directional rim colour bias curve strength (may be negative to darken). |
 
-Every numeric key must be a number that is zero or more; a negative value raises `ValueError`. A non-number raises
+Every numeric key must be a number that is zero or more, except `highlight-offset` and `highlight-bias`, which accept
+any finite number (negative included). A negative value for the others raises `ValueError`. A non-number raises
 whatever `float()` raises. `blur-rim` and `blur-falloff` also act on frost on the GPU. `vibrancy` also acts on frost.
-`light` must be a pair of finite numbers; `color` takes the same formats as `tint`.
+`light` must be a pair of finite numbers; `color` and `face-fill` take the same formats as `tint`.
+
+The new face, blur-fill and highlight keys are **opt-in**: their defaults are the identity, so a style that omits them
+renders exactly as before. `face-*` works on both `liquid` and `frost`; `blur-fill*` and `highlight-*` are liquid
+layers. The `highlight-*` band is directional: it lights the rim facing `light` with a spread-controlled lobe, offsets
+the band, and applies the colour-bias curve `rgb * (1 + bias * hl * (3 - 2 rgb))`. `keyFillHighlight*` material
+tokens include an angle; the renderer keeps the pane's `light` direction instead (the angle is not wired).
 
 ### Which keys each tier reads
 
-- CPU frost: `tint`, `tint-amount`, `blur`, `shine`.
-- CPU liquid: everything above except the GPU-only keys (`refraction` only feeds `bend` in `decode`).
+- CPU frost: `tint`, `tint-amount`, `blur`, `shine`, and the `face-*` layers.
+- CPU liquid: everything above except the GPU-only keys (`refraction` only feeds `bend` in `decode`), including
+  `face-*`, `blur-fill*` and `highlight-*`.
 - GPU liquid: everything except `refraction`.
-- GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`.
+- GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`, and `face-*`.
 
-The CPU tier ignores GPU-only keys and its output is the same with or without them.
+The CPU tier ignores the GPU-only keys and its output is the same with or without them. The native CPU fast kernels
+implement the default layers only: when any opt-in material layer is active the CPU tier runs the numpy path, with
+the same formulas as the shaders.
 
 ## Colour formats for `tint`
 
@@ -149,6 +174,19 @@ GPU only: more blur at the rim, richer colour, colour bleeding in from outside:
 
 ```python
 {'style': 'liquid', 'look': 'thin', 'blur-rim': 0.6, 'vibrancy': 0.4, 'edge-bleed': 0.3}
+```
+
+Opt-in material layers from the measured tokens (default look unchanged when omitted):
+
+```python
+from borosilicate import materials
+glass = materials.glass('regular', 40)
+# or spell out the layers:
+{'style': 'liquid', 'look': 'thin', 'face-white': 1.03, 'face-black': 0.4, 'face-saturation': 1.2,
+ 'face-fill': '#ffffff', 'face-fill-alpha': 0.2, 'face-max-luminance': 0.94,
+ 'blur-fill': 0.013, 'blur-fill-lighten': 0.9, 'blur-fill-normal': 0.5,
+ 'highlight-amount': 0.5, 'highlight-spread': 2.094, 'highlight-height': 0.5,
+ 'highlight-offset': -0.5, 'highlight-bias': -0.1875}
 ```
 
 A different light, from the lower right and warm:

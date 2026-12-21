@@ -70,12 +70,12 @@ def test_shader_packs_are_portable():
 
 
 def test_uniform_layout_matches_qsb_reflection():
-	assert rhi.UNIFORM_BLOCK_SIZE == 5568
+	assert rhi.UNIFORM_BLOCK_SIZE == 5632
 	assert rhi.UNIFORM_OFFSETS == {
 		'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
-		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFlip': 160,
-		'uShort': 164, 'uCount': 168, 'uSquircle': 172, 'uSnell': 176, 'uK': 4288,
-		'uRects': 5312, 'uRadii': 5440,
+		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
+		'uBlurFill': 192, 'uHighlight': 208, 'uFlip': 224, 'uShort': 228, 'uCount': 232,
+		'uSquircle': 236, 'uSnell': 240, 'uK': 4352, 'uRects': 5376, 'uRadii': 5504,
 	}
 	# std140 pads scalar array elements to 16 bytes; 257 Snell entries end at uK, 64 K entries at uRects.
 	assert rhi.UNIFORM_OFFSETS['uSnell'] + 257 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uK']
@@ -112,6 +112,8 @@ def test_pack_glass_frost_ground_and_image():
 	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((10.0, 12.0, 100.0, 80.0))
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFrost']) == pytest.approx((frost.style.blur, frost.style.shine, 1.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFace']) == pytest.approx((1.0, 0.0, 1.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFaceFill']) == pytest.approx((1.0, 1.0, 1.0, 0.0))
 	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 1.0
 
 	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
@@ -144,6 +146,39 @@ def test_pack_group():
 	radii_off = rhi.UNIFORM_OFFSETS['uRadii']
 	sharp, turn, sq, _ = _vec4(buf, radii_off)
 	assert sharp == pytest.approx(50.0) and turn == pytest.approx(40.0) and sq == pytest.approx(1.0)
+
+
+def test_pack_material_layers():
+	style = {'style': 'liquid', 'look': 'thin', 'face-white': 1.12, 'face-black': 0.08, 'face-saturation': 1.3,
+	         'face-fill': '#102030', 'face-fill-alpha': 0.25, 'face-max-luminance': 0.6,
+	         'blur-fill': 0.02, 'blur-fill-lighten': 0.8, 'blur-fill-darken': 0.1, 'blur-fill-normal': 0.3,
+	         'highlight-amount': 0.5, 'highlight-spread': 2.094395102393195, 'highlight-height': 0.5,
+	         'highlight-offset': -0.5, 'highlight-bias': -0.1875}
+	card = _Card(QRectF(10, 20, 100, 80), style, radius=20, squircle=True)
+	s = card.style
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_glass(buf, 0, card, 2.0, W, H, 1.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFace']) == pytest.approx((1.12, 0.08, 1.3, 0.25))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFaceFill']) == pytest.approx((*s.faceFill, 0.6))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uBlurFill']) == pytest.approx((0.02, 0.8, 0.1, 0.3))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uHighlight']) == pytest.approx((0.5, s.highlightSpread, 0.5, -0.5))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens']) == pytest.approx((s.depth, s.bend, s.zoom, -0.1875))
+	# A merged group packs the same layers from its members' shared style.
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	group = {'members': [card, card], 'rects': [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)],
+	         'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFace']) == pytest.approx((1.12, 0.08, 1.3, 0.25))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uBlurFill']) == pytest.approx((0.02, 0.8, 0.1, 0.3))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uHighlight']) == pytest.approx((0.5, s.highlightSpread, 0.5, -0.5))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens'])[3] == pytest.approx(-0.1875)
+	# Frost carries face transfer/fill and luma cap too.
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	frost = _Card(QRectF(5, 6, 50, 40), {'style': 'frost', 'face-white': 0.9, 'face-fill-alpha': 0.2,
+	                                     'face-max-luminance': 0.5}, radius=12, squircle=False)
+	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFace']) == pytest.approx((0.9, 0.0, 1.0, 0.2))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFaceFill']) == pytest.approx((1.0, 1.0, 1.0, 0.5))
 
 
 # --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------

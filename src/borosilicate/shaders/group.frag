@@ -3,13 +3,17 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uView;       // xy: framebuffer size (device px), z: 1 when NDC y points down
     vec4 uCard;       // left, top, width, height (device px)
     vec4 uShape;      // corner radius (device px), squircle 0/1, unused, unused
-    vec4 uLens;       // depth share, bend, zoom, unused
+    vec4 uLens;       // depth share, bend, zoom, highlight colour bias
     vec4 uSplit;      // dispersion, middle dispersion, saturate, blur share
     vec4 uTint;       // rgb, amount
     vec4 uLook;       // haze, shine, light x, light y
     vec4 uExtra;      // blur-rim, blur-falloff, vibrancy, edge-bleed
     vec4 uFill;       // fill rim colour rgb, amount
-    vec4 uFrost;      // blur share of the short side, shine, unused, unused
+    vec4 uFrost;      // blur share of the short side, shine, rim gain, unused
+    vec4 uFace;       // face transfer: white, black, saturation, fill alpha
+    vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
+    vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal
+    vec4 uHighlight;  // directional rim amount, spread (radians), height, offset
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
     int uCount;       // members in a merged group (1..8)
@@ -198,8 +202,32 @@ void main() {
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * gu.uSplit.z, 0.0, 1.0);
+    if (gu.uBlurFill.x > 0.0 && (gu.uBlurFill.y + gu.uBlurFill.z + gu.uBlurFill.w) > 0.0) {
+        // blur fill: a coarse blurred sample blended into the face by lighten/darken/normal opacities
+        float fillR = max(1.0, floor(gu.uBlurFill.x * shortSide * 0.5));
+        float fillW = 2.0 * 1.4142 * sqrt(fillR * (fillR + 1.0));
+        float fillLod = max(0.0, log2(0.5 * fillW) - 1.0);
+        vec3 fill = blur13(px, 0.5 * fillW, fillLod);
+        float lighten = clamp(gu.uBlurFill.y, 0.0, 1.0);
+        float darken = clamp(gu.uBlurFill.z, 0.0, 1.0);
+        float normal = clamp(gu.uBlurFill.w, 0.0, 1.0);
+        float sharedW = lighten + darken;
+        if (sharedW > 1.0) { lighten /= sharedW; darken /= sharedW; }
+        vec3 blended = lighten * max(shown, fill) + darken * min(shown, fill) + (1.0 - lighten - darken) * shown;
+        shown = mix(blended, fill, normal);
+    }
+    if (gu.uFace.x != 1.0 || gu.uFace.y != 0.0 || gu.uFace.z != 1.0 || gu.uFace.w > 0.0) {
+        // face colour transfer: luma maps white...black, chroma scales about the luma, then the face fill
+        float y = dot(shown, LUMA);
+        shown = clamp(vec3((gu.uFace.x - gu.uFace.y) * y + gu.uFace.y) + gu.uFace.z * (shown - vec3(y)), 0.0, 1.0);
+        if (gu.uFace.w > 0.0) shown = mix(shown, gu.uFaceFill.rgb, clamp(gu.uFace.w, 0.0, 1.0));
+    }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
     shown = mix(shown, gu.uTint.rgb, gu.uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    if (gu.uFaceFill.a > 0.0) {
+        float y = dot(shown, LUMA);
+        if (y > 0.0) shown *= min(1.0, gu.uFaceFill.a / y);
+    }
     vec2 light = normalize(gu.uLook.zw);
     float side = dot(f, light) / (0.5 * length(size));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
@@ -226,6 +254,22 @@ void main() {
         }
         float hair = clamp(1.0 + sdfN / 1.25, 0.0, 1.0) * (0.08 + 0.13 * o.y * o.y);
         shown = mix(shown, vec3(1.0), hair * gu.uLook.y);
+        if (gu.uHighlight.x > 0.0) {
+            // directional key/fill rim: angular lobe on a shifted rim band, then the colour bias curve
+            float bandW = max(1.0, 0.03 * gu.uHighlight.z * shortSide);
+            float d = sdfN - gu.uHighlight.w * bandW;
+            float band = exp(min(d, 0.0) / bandW);
+            float align = dot(o, light);
+            float spread = cos(gu.uHighlight.y);
+            float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
+            float amountFactor = 1.0 / max(gu.uHighlight.x, 1e-6) - 2.0;
+            float response = lobe / max(amountFactor * (1.0 - lobe) + 1.0, 1e-6);
+            float hl = clamp(band * response * gu.uLook.y, 0.0, 1.0);
+            shown = mix(shown, vec3(1.0), hl);
+            if (gu.uLens.w != 0.0) {
+                shown = clamp((vec3(1.0) + gu.uLens.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
+            }
+        }
     }
     color = vec4(shown, cover);
 }

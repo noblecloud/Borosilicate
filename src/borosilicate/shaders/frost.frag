@@ -3,13 +3,17 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uView;       // xy: framebuffer size (device px), z: 1 when NDC y points down
     vec4 uCard;       // left, top, width, height (device px)
     vec4 uShape;      // corner radius (device px), squircle 0/1, unused, unused
-    vec4 uLens;       // depth share, bend, zoom, unused
+    vec4 uLens;       // depth share, bend, zoom, highlight colour bias
     vec4 uSplit;      // dispersion, middle dispersion, saturate, blur share
     vec4 uTint;       // rgb, amount
     vec4 uLook;       // haze, shine, light x, light y
     vec4 uExtra;      // blur-rim, blur-falloff, vibrancy, edge-bleed
     vec4 uFill;       // fill rim colour rgb, amount
-    vec4 uFrost;      // blur share of the short side, shine, unused, unused
+    vec4 uFrost;      // blur share of the short side, shine, rim gain, unused
+    vec4 uFace;       // face transfer: white, black, saturation, fill alpha
+    vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
+    vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal
+    vec4 uHighlight;  // directional rim amount, spread (radians), height, offset
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
     int uCount;       // members in a merged group (1..8)
@@ -98,6 +102,15 @@ void main() {
     vec3 blurred = vibrant(blur13(px, width * 0.35, lod), gu.uExtra.z);
     vec3 outc = mix(blurred, gu.uTint.rgb, gu.uTint.a);
     outc = 1.12 * (outc - 0.5) + 0.53;
+    if (gu.uFace.x != 1.0 || gu.uFace.y != 0.0 || gu.uFace.z != 1.0 || gu.uFace.w > 0.0) {
+        float y = dot(outc, LUMA);
+        outc = clamp(vec3((gu.uFace.x - gu.uFace.y) * y + gu.uFace.y) + gu.uFace.z * (outc - vec3(y)), 0.0, 1.0);
+        if (gu.uFace.w > 0.0) outc = mix(outc, gu.uFaceFill.rgb, clamp(gu.uFace.w, 0.0, 1.0));
+    }
+    if (gu.uFaceFill.a > 0.0) {
+        float y = dot(outc, LUMA);
+        if (y > 0.0) outc *= min(1.0, gu.uFaceFill.a / y);
+    }
     float inside = -min(sdf, 0.0);
     float rim = exp(-inside / (0.008 * shortSide));
     float top = clamp(0.5 - f.y / gu.uCard.w, 0.0, 1.0);

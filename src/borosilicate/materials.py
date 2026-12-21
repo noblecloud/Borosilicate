@@ -7,9 +7,11 @@ and `spec` for the CPU/GPU glass preset mapping.
 """
 from __future__ import annotations
 
-from .model import MATERIAL_NAMES, MATERIALS, materialTokens
+import dataclasses
 
-__all__ = ('MATERIALS', 'MATERIAL_NAMES', 'materialTokens', 'spec', 'tokens')
+from .model import MATERIAL_NAMES, MATERIALS, Glass, materialTokens
+
+__all__ = ('MATERIALS', 'MATERIAL_NAMES', 'glass', 'materialTokens', 'spec', 'tokens')
 
 
 def spec(name: str = 'regular') -> dict:
@@ -23,3 +25,39 @@ def spec(name: str = 'regular') -> dict:
 def tokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | None = None) -> dict:
 	"""Size-scaled material tokens; alias of `model.materialTokens`."""
 	return materialTokens(name, radius, dark=dark)
+
+
+def glass(name: str = 'regular', radius: float = 32.0, *, dark: bool | None = None) -> Glass:
+	"""A `Glass` preset with the opt-in material parity layers seeded from `tokens()`.
+
+	The base look is the decoded material (`decode(name)`), plus the token values mapped onto the opt-in
+	face transfer/fill/luminance cap, blur fill and directional key/fill highlight fields (see `docs/styles.md`).
+	The blur-fill radius is converted from token pixels to a share of the short side using the material's own
+	blur scale; everything else is passed through unchanged.
+	"""
+	key = str(name).casefold()
+	if key not in MATERIALS:
+		raise ValueError(f'material {name!r} is not one of {", ".join(MATERIALS)}')
+	t = materialTokens(key, radius, dark=dark)
+	base = spec_glass(key)
+	scale = float(base.blur) / max(float(t['blur']), 1e-9)
+	return dataclasses.replace(
+		base,
+		faceWhite=float(t['faceColorMatrixWhite']), faceBlack=float(t['faceColorMatrixBlack']),
+		faceSaturation=float(t['faceSaturation']), faceFill=tuple(float(c) for c in t['faceFill']),
+		faceFillAlpha=float(t['faceFillAlpha']), faceMaxLuminance=float(t['faceMaxLuminance']),
+		blurFill=float(t['blurFillBlurRadius']) * scale,
+		blurFillLighten=float(t['lightenOpacity']), blurFillNormal=float(t['normalOpacity']),
+		highlightAmount=float(t['keyFillHighlightAmount']), highlightSpread=float(t['keyFillHighlightSpread']),
+		highlightHeight=float(t['keyFillHighlightHeight']), highlightOffset=float(t['keyFillHighlightOffset']),
+		highlightBias=float(t['keyFillHighlightColorBias']),
+	)
+
+
+def spec_glass(name: str) -> Glass:
+	"""Decode a material preset name to its base `Glass`."""
+	from .model import decode
+	value = decode(str(name).casefold())
+	if value is None:
+		raise ValueError(f'material {name!r} is not a glass material')
+	return value

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Material parity layers (opt-in, default output unchanged): `Glass` and glass specs gain face colour transfer
+  (`face-white`, `face-black`, `face-saturation`), face fill (`face-fill`, `face-fill-alpha`), a face luminance cap
+  (`face-max-luminance`), blur fill (`blur-fill`, `blur-fill-lighten`, `blur-fill-darken`, `blur-fill-normal`) and a
+  directional key/fill rim (`highlight-amount`, `highlight-spread`, `highlight-height`, `highlight-offset`,
+  `highlight-bias`). Wired on the CPU renderer (liquid and frost face layers; numpy path when active) and GPU shaders
+  (`glass.frag`, `group.frag`, `frost.frag` and the OpenGL 4.1 inline programs), with `rhi.py` packing four new
+  `std140` vec4s (block size 5568 -> 5632) and rebuilt `.qsb` packs. `materialTokens()` now also reports
+  `faceMaxLuminance` (existing values unchanged) and `materials.glass(name, radius, dark=None)` builds an opt-in
+  preset seeded from the tokens. Documented in `docs/styles.md` and `docs/controls.md`.
 - Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
   matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
   `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.

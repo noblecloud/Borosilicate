@@ -45,7 +45,8 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 
 	`dark` selects the dark face values when True, the light values when False, or `'dark'` when None. Geometry is
 	shared by both appearances: refraction height and amount grow with the corner radius (height capped at 20,
-	amount capped at 60), bleed is 0.7 of the radius, blur is 5 px regular/field and 8.611 px clear.
+	amount capped at 60), bleed is 0.7 of the radius, blur is 5 px regular/field and 8.611 px clear. `faceMaxLuminance`
+	is the face luminance cap (0.94 light regular/field, 0 clear, 0.6 down to 0.35 for dark across 64..160 px corners).
 	"""
 	key = str(name).casefold()
 	if key not in MATERIALS:
@@ -98,6 +99,14 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 		fill = (1.0, 1.0, 1.0)
 		fill_alpha = 0.109162
 	blur_opacity = 1.0 if clear else (0.8 if r >= 80 else 0.55 if r >= 50 else 0.4)
+	# Face luminance cap (Rec.709) from the measured material recipes: clear leaves the face uncapped, light
+	# regular/field cap at 0.94, and dark regular/field fall from 0.6 to 0.35 across 64..160 px corners.
+	if clear:
+		face_max_luminance = 0.0
+	elif dark_face or key == 'dark':
+		face_max_luminance = max(0.35, 0.6 * (1.0 - min(1.0, max(0.0, (r - 64.0) / 96.0))))
+	else:
+		face_max_luminance = 0.94
 	return {
 		'name': key, 'radius': r, 'dark': bool(dark_face), 'blur': blur, 'blurRadius': blur,
 		'blurOpacity': blur_opacity, 'blurOpacity0': blur_opacity, 'blurOpacity1': blur_opacity,
@@ -107,6 +116,7 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 		'bleed': bleed, 'bleedAmount': bleed, 'bleedHeight': bleed, 'faceOpacity': 1.0,
 		'faceColorMatrixWhite': white, 'faceColorMatrixBlack': black, 'faceSaturation': saturation,
 		'faceFill': fill, 'faceColorMatrixFillColor': fill, 'faceFillAlpha': fill_alpha,
+		'faceMaxLuminance': face_max_luminance,
 		'highlight': dict(highlight),
 		'keyFillHighlightHeight': highlight['height'], 'keyFillHighlightAngle': highlight['angle'],
 		'keyFillHighlightSpread': highlight['spread'], 'keyFillHighlightAmount': highlight['amount'],
@@ -149,9 +159,32 @@ class Glass:
 	fill: float = 0.35                                        # GPU only (liquid): the fill rim, softer and wider than the key rim, on the sides away from the light, in `color`; share of the key's strength (0 off)
 	vibrancy: float = 0.0                                     # GPU only: 0..1 luma/chroma split of the backdrop: richer colour, the same brightness (0 off)
 	edgeBleed: float = 0.0                                    # GPU only: 0..1 colour of the backdrop just outside the pane bleeds into the rim (0 off)
+	# Opt-in material parity layers (defaults are the identity, so the default glass is unchanged).
+	faceWhite: float = 1.0                                    # face transfer: luma multiplier (1 keeps luma)
+	faceBlack: float = 0.0                                    # face transfer: luma offset
+	faceSaturation: float = 1.0                               # face transfer: chroma multiplier about the luma (1 keeps chroma)
+	faceFill: tuple[float, float, float] = (1.0, 1.0, 1.0)    # face fill colour
+	faceFillAlpha: float = 0.0                                # face fill mix, 0 off
+	faceMaxLuminance: float = 0.0                             # face luminance cap (Rec.709), 0 off
+	blurFill: float = 0.0                                     # liquid: blur-fill sample radius, share of the short side (0 off)
+	blurFillLighten: float = 0.0                              # blur fill: max(face, fill) weight
+	blurFillDarken: float = 0.0                               # blur fill: min(face, fill) weight
+	blurFillNormal: float = 0.0                               # blur fill: mix toward the fill sample
+	highlightAmount: float = 0.0                              # directional key/fill rim amount (0 off; the default lit rim is unchanged)
+	highlightSpread: float = 2.094395102393195                # directional rim angular spread, radians
+	highlightHeight: float = 0.5                              # directional rim band height (0.5 is the default rim band's width)
+	highlightOffset: float = -0.5                             # directional rim band offset, in band heights
+	highlightBias: float = 0.0                                # directional rim colour bias curve strength
+
+	def materialExtras(self) -> bool:
+		"""True when an opt-in material layer is active (the CPU fast kernels only implement the default layers)."""
+		return (self.faceWhite != 1.0 or self.faceBlack != 0.0 or self.faceSaturation != 1.0
+		        or self.faceFillAlpha > 0.0 or self.faceMaxLuminance > 0.0
+		        or (self.blurFill > 0.0 and (self.blurFillLighten > 0.0 or self.blurFillDarken > 0.0 or self.blurFillNormal > 0.0))
+		        or self.highlightAmount > 0.0)
 
 	def key(self) -> tuple:
-		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed)
+		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias)
 
 
 SNELL_INDEX = 1.5   # glass
@@ -407,7 +440,10 @@ _SNELL = snellProfile()
 
 KNOWN_KEYS = ('style', 'look', 'tint', 'tint-amount', 'blur', 'refraction', 'shine', 'depth', 'bend', 'dispersion',
               'middle-dispersion', 'saturate', 'zoom', 'haze', 'blur-rim', 'blur-falloff', 'fill', 'vibrancy',
-              'edge-bleed', 'edge', 'light', 'color')
+              'edge-bleed', 'edge', 'light', 'color',
+              'face-white', 'face-black', 'face-saturation', 'face-fill', 'face-fill-alpha', 'face-max-luminance',
+              'blur-fill', 'blur-fill-lighten', 'blur-fill-darken', 'blur-fill-normal',
+              'highlight-amount', 'highlight-spread', 'highlight-height', 'highlight-offset', 'highlight-bias')
 KNOWN_LOOKS = ('thin',)
 
 
@@ -429,7 +465,10 @@ def decode(value: Any) -> Glass | None:
 	unknown `look` values warn (a warning lists the known ones); `refraction` is a deprecated alias for `bend`.
 
 	``blur-rim``, ``blur-falloff``, ``fill``, ``vibrancy`` and ``edge-bleed`` are read by the GPU tier only
-	(`borosilicate.gpu`); the CPU face ignores them, so it is unchanged."""
+	(`borosilicate.gpu`); the CPU face ignores them, so it is unchanged.
+
+	The opt-in material layers (``face-*``, ``blur-fill*`` and ``highlight-*`` keys) have identity defaults: leaving
+	them out keeps the existing output. They are implemented on both the CPU model and the GPU shaders."""
 	if value in (None, False, 0, '', 'off', 'none', 'false'):
 		return None
 	if value is True:
@@ -473,6 +512,24 @@ def decode(value: Any) -> Glass | None:
 			fields[name] = number
 	if 'edge' in value:
 		fields['edge'] = decodeEdge(value['edge'])
+	for key, name in (('face-white', 'faceWhite'), ('face-black', 'faceBlack'), ('face-saturation', 'faceSaturation'),
+			('face-fill-alpha', 'faceFillAlpha'), ('face-max-luminance', 'faceMaxLuminance'),
+			('blur-fill', 'blurFill'), ('blur-fill-lighten', 'blurFillLighten'), ('blur-fill-darken', 'blurFillDarken'),
+			('blur-fill-normal', 'blurFillNormal'), ('highlight-amount', 'highlightAmount'),
+			('highlight-spread', 'highlightSpread'), ('highlight-height', 'highlightHeight')):
+		if key in value:
+			number = float(value[key])
+			if not math.isfinite(number) or number < 0:
+				raise ValueError(f'glass {key} must be a finite number zero or more, not {value[key]!r}')
+			fields[name] = number
+	if 'face-fill' in value:
+		fields['faceFill'] = _rgb(value['face-fill'])
+	for key, name in (('highlight-offset', 'highlightOffset'), ('highlight-bias', 'highlightBias')):
+		if key in value:
+			number = float(value[key])
+			if not math.isfinite(number):
+				raise ValueError(f'glass {key} must be a finite number, not {value[key]!r}')
+			fields[name] = number
 	if style == 'liquid' and 'refraction' in fields and 'bend' not in fields:
 		# The old knob, how far in the rim reached as a share of the short side, as the bevel's own bend.
 		fields['bend'] = fields['refraction'] / fields.get('depth', Glass.depth)
@@ -585,6 +642,7 @@ def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, gl
 		blurred = boxBlur(big, glass.blur * short)[oy:oy + h, ox:ox + w]  # liquid blurs its own way, so only frost pays for this
 		out = blurred * (1 - amount) + tint * amount
 		out = 1.12 * (out - .5) + .53
+		out = _applyLumaCap(_applyFace(out, glass), glass)
 		rim = np.exp(-inside / (.008 * short))
 		top = np.linspace(1, 0, h, dtype=np.float32)[:, None]
 		out = out + (rim * (.18 + .30 * top) * glass.shine * RIM_GAIN)[..., None]
@@ -611,6 +669,67 @@ def _gather(plane: np.ndarray, taps) -> np.ndarray:
 	top = flat.take(i) * (1 - fx) + flat.take(i + 1) * fx
 	bottom = flat.take(i + stride) * (1 - fx) + flat.take(i + stride + 1) * fx
 	return top * (1 - fy) + bottom * fy
+
+
+_LUMA = np.array((.2126, .7152, .0722), np.float32)
+
+
+def _applyFace(out: np.ndarray, glass: Glass) -> np.ndarray:
+	"""Face colour transfer (luma white/black, chroma saturation) then face fill; identity at the defaults."""
+	if glass.faceWhite == 1.0 and glass.faceBlack == 0.0 and glass.faceSaturation == 1.0 and glass.faceFillAlpha <= 0.0:
+		return out
+	luma = out @ _LUMA
+	transferred = ((glass.faceWhite - glass.faceBlack) * luma + glass.faceBlack)[..., None] + glass.faceSaturation * (out - luma[..., None])
+	out = np.clip(transferred, 0.0, 1.0)
+	if glass.faceFillAlpha > 0.0:
+		alpha = min(1.0, float(glass.faceFillAlpha))
+		out = out * (1.0 - alpha) + np.array(glass.faceFill, np.float32) * alpha
+	return out
+
+
+def _applyLumaCap(out: np.ndarray, glass: Glass) -> np.ndarray:
+	"""Clamp the face's Rec.709 luminance to `faceMaxLuminance`, keeping hue (0 leaves it alone)."""
+	if glass.faceMaxLuminance <= 0.0:
+		return out
+	luma = out @ _LUMA
+	scale = np.where(luma > glass.faceMaxLuminance, glass.faceMaxLuminance / np.maximum(luma, 1e-6), 1.0)
+	return np.clip(out * scale[..., None], 0.0, 1.0)
+
+
+def _applyBlurFill(out: np.ndarray, fill: np.ndarray, glass: Glass) -> np.ndarray:
+	"""Blur fill: lighten/darken max/min blend with a coarse blurred backdrop, then a normal mix toward it."""
+	lighten = min(1.0, max(0.0, float(glass.blurFillLighten)))
+	darken = min(1.0, max(0.0, float(glass.blurFillDarken)))
+	normal = min(1.0, max(0.0, float(glass.blurFillNormal)))
+	if lighten + darken == 0.0 and normal == 0.0:
+		return out
+	shared = lighten + darken
+	if shared > 1.0:
+		lighten, darken = lighten / shared, darken / shared
+	blended = lighten * np.maximum(out, fill) + darken * np.minimum(out, fill) + (1.0 - lighten - darken) * out
+	return blended * (1.0 - normal) + fill * normal
+
+
+def _applyHighlight(out: np.ndarray, glass: Glass, ox: np.ndarray, oy: np.ndarray, sdf: np.ndarray, short: float) -> np.ndarray:
+	"""Directional key/fill rim: two-sided angular lobe on the rim band, with colour bias (off at highlightAmount 0)."""
+	if glass.highlightAmount <= 0.0 or glass.shine <= 0.0:
+		return out
+	lx, ly = glass.light
+	norm = math.hypot(lx, ly) or 1.0
+	lx, ly = lx / norm, ly / norm
+	band_w = max(1.0, 0.03 * float(glass.highlightHeight) * short)
+	d = sdf - float(glass.highlightOffset) * band_w
+	band = np.exp(np.minimum(d, 0.0) / band_w)
+	align = ox * lx + oy * ly
+	spread = math.cos(float(glass.highlightSpread))
+	lobe = np.clip((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0)
+	amount_factor = 1.0 / max(float(glass.highlightAmount), 1e-6) - 2.0
+	response = lobe / np.maximum(amount_factor * (1.0 - lobe) + 1.0, 1e-6)
+	highlight = np.clip(band * response * float(glass.shine), 0.0, 1.0)
+	out = out * (1.0 - highlight[..., None]) + highlight[..., None]
+	if glass.highlightBias != 0.0:
+		out = np.clip((1.0 + glass.highlightBias * highlight[..., None] * (3.0 - 2.0 * out)) * out, 0.0, 1.0)
+	return out
 
 
 #: Where the key light comes from (upper left) and its weaker echo (lower right), as unit vectors on screen.
@@ -720,7 +839,7 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	rimLight = (rimLight * RIM_GAIN).astype(np.float32)
 	soft = boxBlur(big, max(1.0, glass.blur * short * .5))
 	zoom = max(.25, glass.zoom)
-	if collect is None:
+	if collect is None and not glass.materialExtras():
 		fast = _liquidNative(big, soft, pad, w, h, sdf, glass, short, depth, zoom, (fx, fy, x, ox, oy, into, rimLight, hairline))
 		if fast is not None:
 			return fast
@@ -752,12 +871,17 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		               uv_blue=np.stack([uvs[2][0], uvs[2][1], np.zeros_like(uvs[2][0])], -1))
 	grey = (out @ np.array((.2126, .7152, .0722), np.float32))[..., None]
 	out = np.clip(grey + (out - grey) * glass.saturate, 0, 1)
+	if glass.blurFill > 0.0 and (glass.blurFillLighten > 0.0 or glass.blurFillDarken > 0.0 or glass.blurFillNormal > 0.0):
+		fill_blur = boxBlur(big, max(1.0, glass.blurFill * short * .5))
+		out = _applyBlurFill(out, fill_blur[pad:pad + h, pad:pad + w], glass)
+	out = _applyFace(out, glass)
 	# The bevel stays clearest so it bends what is behind it; the tint is densest just inside it and thins only a
 	# little toward the middle, so the pane keeps its own colour; the pane is lit a little from the light's side and
 	# falls off away from it.
 	inner = np.exp(np.minimum(sdf, 0) / (.18 * short))
 	amount = glass.tintAmount * ((1 - x) * 0.85 + x * (0.85 + 0.15 * inner))
 	out = out * (1 - amount[..., None]) + np.array(glass.tint, np.float32) * amount[..., None]
+	out = _applyLumaCap(out, glass)
 	lx, ly = glass.light
 	norm = math.hypot(lx, ly) or 1.0
 	side = (fx * lx + fy * ly) / (norm * .5 * math.hypot(w, h))  # -1 away from the light .. 1 toward it
@@ -779,6 +903,7 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		out = out * (1 - lit) + color * lit
 		lit = (hairline * glass.shine)[..., None]
 		out = out * (1 - lit) + color * lit
+	out = _applyHighlight(out, glass, ox, oy, sdf, short)
 	if collect is not None:
 		collect['face'] = out
 	return out
