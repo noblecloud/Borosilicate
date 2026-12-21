@@ -30,17 +30,22 @@ def _beside(rect, r, degrees, gap):
 	return _ball(rect.center().x() + d * math.cos(a), rect.center().y() + d * math.sin(a), r)
 
 
-# Drops close enough to melt into the lenses or into each other (merge distance 40; gaps under ~15 px bridge).
-MID = _ball(1020, 560, 68)
+# Clear drops in four clusters plus loose singles. merge distance 40: both axis gaps under 40 join a group.
+# Around the first lens: a bead, a larger drop chained below it, and a cap above-left -> group of 4.
+# Around the second lens: a bead and a third drop beside it -> group of 3. The third lens keeps its budding drop (pair).
+# In the open band two large drops overlap -> pair with a wide bridge. Loose drops stay apart.
+CAP = _ball(198, 158, 40)
 DROPS = [
-	_beside(LENSES[0], 34, 135, 8),            # pulling off the first lens, bottom left
+	_beside(LENSES[0], 34, 135, 8),            # bead pulling off the first lens
+	_ball(215, 415, 40),                       # larger drop chained under the bead
+	CAP,                                       # cap overlapping the first lens's upper-left edge
 	_beside(LENSES[1], 26, 62, 5),             # a bead on the second lens
+	_ball(930, 375, 34),                       # third drop overlapping the bead on the second cluster
 	_beside(LENSES[2], 44, 20, 10),            # the third lens budding to the right
-	MID, _beside(MID, 42, -20, 9),             # a pair splitting in the open band
-	_ball(470, 520, 30), _ball(518, 548, 18),  # two small beads touching
+	_ball(1000, 555, 66), _ball(1098, 545, 48),  # overlapping pair in the open band, wide bridge
 ]
 # Loose drops that stay apart.
-LOOSE = [_ball(78, 505, 44), _ball(1500, 470, 56), _ball(610, 70, 30), _ball(1395, 610, 22)]
+LOOSE = [_ball(66, 520, 40), _ball(1500, 470, 56), _ball(610, 70, 30), _ball(1395, 610, 22)]
 PILL = QRectF(1010, 700, 460, 84)
 
 
