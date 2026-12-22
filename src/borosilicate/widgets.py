@@ -183,7 +183,7 @@ class GlassView(QWidget):
 			pane's tone, veil and dim; off by default, so default rendering is unchanged. Pane tone is exposed as
 			`pane.tone`; `adaptiveTone(rect)` resolves the tone for any rectangle. Live GPU readback is not
 			implemented in v1.
-		capture_scale: merged-group backdrop capture resolution on the RHI tier: `'full'` (default, device
+		capture_scale: merged-group backdrop capture resolution on the GPU tiers: `'full'` (default, device
 			resolution), `'auto'` (the perceptual chooser picks a coarser bucket when the group's blur hides the
 			difference) or a fixed scale in (0, 1]. See `borosilicate.capture`.
 	"""
@@ -324,9 +324,9 @@ class GlassView(QWidget):
 
 	@staticmethod
 	def _normaliseCaptureScale(value):
-		"""Validate a merged-group capture scale the same way the RHI tier does: `'full'`, `'auto'` or a scale in (0, 1]."""
-		from .rhi import RhiGround
-		return RhiGround._normaliseCaptureScale(value)
+		"""Validate a merged-group capture scale the same way both GPU tiers do: `'full'`, `'auto'` or a scale in (0, 1]."""
+		from . import capture
+		return capture.normaliseCaptureScale(value)
 
 	def _makeGl(self):
 		from .gpu import GpuGround
@@ -339,6 +339,7 @@ class GlassView(QWidget):
 			view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
+			view.captureScale = self._captureScale
 			view._telemetry = self._telemetry
 			view.failed.connect(self._glFailed, Qt.ConnectionType.QueuedConnection)
 			view.lower()

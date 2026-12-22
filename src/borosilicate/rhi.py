@@ -14,7 +14,6 @@ covers the frame.
 from __future__ import annotations
 
 import collections
-import hashlib
 import math
 import os
 import struct
@@ -219,39 +218,6 @@ def _group_scissor(rects, k, vh):
 	        math.ceil(vh - y0) - math.floor(vh - y1) + 2 * margin)
 
 
-def _rectTuple(rect, dpr):
-	return (rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr)
-
-
-def _opDescriptor(op, dpr, group_scale=None):
-	"""(descriptor bytes, footprint rect) for one draw op: what it draws and where it can land.
-
-	The descriptor holds everything that changes the pixels (geometry, radius, corners, style or
-	face image); the footprint is the rect the draw is scissored to. Equal descriptors for the
-	ops below a capture mean the same scene pixels, so a retained capture stays valid.
-	"""
-	group, card = op
-	if group is not None:
-		rects = tuple(tuple(r) for r in group['rects'])
-		members = tuple((round(c.radius * dpr, 6), bool(c.squircle)) for c in group['members'])
-		pairs = tuple(sorted((a, b, round(k, 6)) for (a, b), k in group.get('pairs', {}).items()))
-		style = group['members'][0].style
-		desc = ('group', style.key(), rects, members, round(group['k'], 6), pairs, group_scale)
-		margin = math.ceil(group['k'] * 0.25) + 4
-		x0 = min(r[0] for r in rects) - margin
-		y0 = min(r[1] for r in rects) - margin
-		x1 = max(r[0] + r[2] for r in rects) + margin
-		y1 = max(r[1] + r[3] for r in rects) + margin
-		return repr(desc).encode('utf-8'), (x0, y0, x1 - x0, y1 - y0)
-	rect = _rectTuple(card.geometry(), dpr)
-	face = getattr(card, 'face', None)
-	if face is not None and not hasattr(card, 'gl'):
-		desc = ('image', rect, face.cacheKey(), face.width(), face.height())
-	else:
-		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key())
-	return repr(desc).encode('utf-8'), (rect[0] - 3, rect[1] - 3, rect[2] + 6, rect[3] + 6)
-
-
 class RhiGround(QRhiWidget):
 	"""A `QRhiWidget` that composites the stage the way `GpuGround` does: backdrop, then each card in order.
 
@@ -346,24 +312,7 @@ class RhiGround(QRhiWidget):
 	@staticmethod
 	def _normaliseCaptureScale(value):
 		"""`'full'` (device resolution, the default), `'auto'` (perceptual chooser) or a scale in (0, 1]."""
-		if isinstance(value, str):
-			text = value.strip().lower()
-			if text in ('', 'full', 'off', 'none', '1', '1.0'):
-				return 'full'
-			if text in ('auto', 'perceptual', 'chooser'):
-				return 'auto'
-			try:
-				number = float(text)
-			except ValueError:
-				raise ValueError(f'unknown capture_scale {value!r}; use "full", "auto" or a number in (0, 1]') from None
-		else:
-			try:
-				number = float(value)
-			except (TypeError, ValueError):
-				raise ValueError(f'unknown capture_scale {value!r}; use "full", "auto" or a number in (0, 1]') from None
-		if not math.isfinite(number) or not 0.0 < number <= 1.0:
-			raise ValueError(f'capture_scale must be above 0 and at most 1, not {value!r}')
-		return 1.0 if number == 1.0 else number
+		return capture.normaliseCaptureScale(value)
 
 	@property
 	def captureScale(self):
@@ -645,42 +594,21 @@ class RhiGround(QRhiWidget):
 
 	def _baseDigest(self, vw, vh, dpr, ydown, flip_rt):
 		"""Digest of everything outside the draw list that the scene texture depends on."""
-		digest = hashlib.blake2b(digest_size=16)
 		image = self.image
 		valid = image is not None and not image.isNull()
 		key = image.cacheKey() if valid else 0
 		size = (image.width(), image.height()) if valid else (0, 0)
-		digest.update(repr(('scene', vw, vh, dpr, ydown, flip_rt, key, size)).encode('utf-8'))
-		return digest
+		return capture.sceneDigest(vw, vh, dpr, ydown, flip_rt, key, size)
 
 	def _captureScaleFor(self, style, short, dpr):
-		mode = self._captureScale
-		if mode == 'auto':
-			return capture.glassCaptureScale(style, short, dpr=dpr, allow_full=True)
-		if mode == 'full':
-			return 1.0
-		return float(mode)
+		return capture.captureScaleFor(style, short, dpr, self._captureScale)
 
 	def _capturePlan(self, ops, vw, vh, dpr, ydown, flip_rt):
 		"""Capture requests for the merged groups, grouped into shared captures, and each op's plan."""
 		if not self.merge:
 			return [], {}
 		base = self._baseDigest(vw, vh, dpr, ydown, flip_rt)
-		seen = []
-		requests = []
-		for index, (group, card) in enumerate(ops):
-			scale = None
-			if group is not None:
-				style = group['members'][0].style
-				short = float(min(min(r[2], r[3]) for r in group['rects']))
-				scale = self._captureScaleFor(style, short, dpr)
-				rect = capture.groupCaptureRect(style, group['rects'], group['k'], vw, vh)
-				if rect is not None:
-					signature = capture.regionSignature(base, seen, rect)
-					requests.append(capture.CaptureRequest(index, signature, rect, scale))
-			descriptor, footprint = _opDescriptor((group, card), dpr, scale)
-			seen.append((footprint, descriptor))
-		return capture.planCaptures(requests)
+		return capture.planGroupCaptures(ops, base, vw, vh, dpr, capture_scale=self._captureScale)
 
 	# --- Qt RHI lifecycle ----------------------------------------------------------------------------------
 

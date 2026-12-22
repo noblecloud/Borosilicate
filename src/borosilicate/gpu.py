@@ -9,7 +9,9 @@ close to the CPU face, not identical.
 
 OpenGL 4.1 core (macOS's newest; on a Mac Qt runs it on Metal underneath), through QOpenGLWidget.
 """
+import collections
 import math
+import time
 
 import numpy as np
 
@@ -18,6 +20,7 @@ from PySide6.QtGui import QImage, QSurfaceFormat
 from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture, QOpenGLVertexArrayObject
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from . import capture as _capture
 from . import model
 from . import telemetry as _telemetry
 
@@ -351,6 +354,38 @@ void main() {
 }
 """
 
+# GLASS_CAPTURE: copies a rect of the scene into a (possibly smaller) capture texture, box-filtered
+# `taps` x `taps` per axis. uCard is the source rect in the scene's device px, uView the output
+# texture size, uShape.xy the scene's full size and uShape.z the box taps. Matches the RHI
+# capture pass, with a top-left source coordinate from the framebuffer's bottom-up rows.
+CAPTURE = """#version 410 core
+uniform sampler2D uGround;
+uniform vec2 uView;        // output capture texture size, device px
+uniform vec4 uCard;        // source rect: left, top, width, height, scene device px
+uniform vec4 uShape;       // source scene size xy, box taps per axis z
+uniform float uFlip;       // 1: the source is a framebuffer texture (stored bottom up)
+out vec4 color;
+void main() {
+    vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+    vec2 scale = uView.xy / uCard.zw;            // output texels per source pixel
+    vec2 center = uCard.xy + px / scale;         // source pixel at this output texel's centre
+    int n = int(uShape.z + 0.5);
+    vec3 sum = vec3(0.0);
+    for (int j = 0; j < 4; j++) {
+        if (j >= n) break;
+        for (int i = 0; i < 4; i++) {
+            if (i >= n) break;
+            vec2 off = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            vec2 uv = (center + off / scale) / uShape.xy;
+            if (uFlip > 0.5) uv.y = 1.0 - uv.y;
+            sum += textureLod(uGround, uv, 0.0).rgb;
+        }
+    }
+    color = vec4(sum / float(n * n), 1.0);
+}
+"""
+
+
 # GLASS_GROUP: GLASS for a merged group of liquid panes -- one pass per group, polynomial smooth-min over the members'
 # SDFs (see mergeGroups/mergeK below). uCard is the group's bounding box, uRects/uRadii the members. Everything
 # downstream of the field (bevel, Snell, dispersion, rims, bleed) reads only sdf/d0/grad, so it follows the merge.
@@ -358,6 +393,7 @@ GLASS_GROUP = """#version 410 core
 uniform sampler2D uGround;
 uniform vec2 uView;        // framebuffer size, device px
 uniform vec4 uCard;        // group bounding box: left, top, width, height, device px
+uniform vec4 uShape;       // capture rect origin xy, inverse size zw
 uniform float uShort;      // shortest side of the smallest member, device px
 uniform vec4 uLens;        // depth share, bend, zoom, highlight colour bias
 uniform vec4 uSplit;       // dispersion, middle dispersion, saturate, blur share
@@ -377,6 +413,7 @@ uniform float uK[64];      // per-pair smooth-min width, device px: uK[i*8+j] (s
 uniform float uSquircle;   // 1 when any member uses squircle corners
 uniform vec4 uRects[8];    // member: left, top, width, height, device px
 uniform vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
+uniform float uCaptureScale; // capture texels per device pixel
 out vec4 color;
 
 float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
@@ -388,7 +425,8 @@ float boxDistance(vec2 f, vec2 half_, float r, float squircle) {
 }
 
 vec3 groundAt(vec2 s, float lod) {
-    vec2 uv = s / uView;
+    // The capture texture covers the rect (origin uShape.xy, size 1 / uShape.zw) of the scene.
+    vec2 uv = (s - uShape.xy) * uShape.zw;
     if (uFlip > 0.5) uv.y = 1.0 - uv.y;
     return textureLod(uGround, uv, lod).rgb;
 }
@@ -502,7 +540,9 @@ void main() {
     // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
     float boxR = max(1.0, floor(uSplit.w * shortSide * 0.5));
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
-    float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
+    // uCaptureScale is the capture scale (capture texels per device px): a coarse capture needs a finer mip for the same blur.
+    float capScale = max(uCaptureScale, 0.01);
+    float softLod = max(0.0, log2(0.5 * blurW * capScale) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
@@ -545,7 +585,7 @@ void main() {
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
     if (uExtra.w > 0.0) {
         float out_ = 0.03 * shortSide + 3.0;
-        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_) - 1.0));
+        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_ * capScale) - 1.0));
         shown = mix(shown, vibrant(beyond, uExtra.z), clamp(uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
     if (uLook.x > 0.0) {
@@ -648,7 +688,12 @@ def useCoreProfile():
 
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE_MIN_FILTER = 0x2801
+GL_TEXTURE_MAG_FILTER = 0x2800
+GL_TEXTURE_WRAP_S = 0x2802
+GL_TEXTURE_WRAP_T = 0x2803
+GL_LINEAR = 0x2601
 GL_LINEAR_MIPMAP_LINEAR = 0x2703
+GL_CLAMP_TO_EDGE = 0x812F
 GL_TEXTURE0 = 0x84C0
 
 
@@ -665,7 +710,10 @@ class GpuGround(QOpenGLWidget):
 	"""Composites the whole stage on the GPU, bottom to top: the ground, then each card in its stacking order. A CPU
 	card's face is drawn as a picture; a GPU card first copies what has been drawn so far (ground and every card
 	below it) and bends that, so glass refracts the glass beneath it. `items()` gives the cards bottom first; each has
-	`geometry()`, and either `face` (a QImage, a CPU card) or `style`, `radius` and `squircle` (a GPU card)."""
+	`geometry()`, and either `face` (a QImage, a CPU card) or `style`, `radius` and `squircle` (a GPU card).
+
+	Merged groups read a retained, region-limited backdrop capture (see `borosilicate.capture`); `captureScale`,
+	`captureCacheSize`, `frameCaptures` and `captureTotals` mirror `RhiGround`."""
 
 	failed = Signal(str)
 
@@ -686,9 +734,37 @@ class GpuGround(QOpenGLWidget):
 		self.faces = {}  # card -> (QImage key, QOpenGLTexture)
 		self.merge = False            # merge nearby liquid cards into one smooth-min pass per group (off by default)
 		self.mergeDistance = 80.0     # proximity / smooth-min distance, logical px (scaled by the device pixel ratio)
-		import collections, time
 		self._clock = time.perf_counter
 		self.frames = collections.deque(maxlen=240)  # (start, paint ms, gpu cards)
+		# Retained shared backdrop capture for merged groups: one capture per distinct input state,
+		# kept across frames and reused by every group that reads the same state at the same scale.
+		self._captureScale = 'full'
+		self.captureCacheSize = 4
+		self._captures = {}
+		self._captureCache = _capture.CaptureCache(self.captureCacheSize)
+		self.frameCaptures = collections.deque(maxlen=240)
+		self.captureTotals = {'frames': 0, 'groups': 0, 'plans': 0, 'captures': 0, 'hits': 0,
+		                      'capturedPixels': 0, 'reusedPixels': 0, 'fullPixels': 0}
+
+	@staticmethod
+	def _normaliseCaptureScale(value):
+		"""`'full'` (device resolution, the default), `'auto'` (perceptual chooser) or a scale in (0, 1]."""
+		return _capture.normaliseCaptureScale(value)
+
+	@property
+	def captureScale(self):
+		"""Merged-group capture resolution: `'full'` (default), `'auto'` or a fixed scale in (0, 1]."""
+		return self._captureScale
+
+	@captureScale.setter
+	def captureScale(self, value):
+		self._captureScale = self._normaliseCaptureScale(value)
+
+	def resetCaptureStats(self):
+		"""Clear the per-frame capture records and totals (for benchmarks and tests)."""
+		self.frameCaptures.clear()
+		for key in self.captureTotals:
+			self.captureTotals[key] = 0
 
 	def setImage(self, image: QImage):
 		"""Replace the ground image (in device pixels); its GL texture is rebuilt on the next paint."""
@@ -703,6 +779,7 @@ class GpuGround(QOpenGLWidget):
 			self.ground = self._program(GROUND)
 			self.glass = self._program(GLASS)
 			self.glass_group = self._program(GLASS_GROUP)
+			self.capture = self._program(CAPTURE)
 			self.frost = self._program(FROST)
 			self.picture = self._program(IMAGE)
 			self.texture = QOpenGLTexture(self.image.convertToFormat(QImage.Format.Format_RGBA8888), QOpenGLTexture.MipMapGeneration.GenerateMipMaps)
@@ -710,6 +787,8 @@ class GpuGround(QOpenGLWidget):
 			self.texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
 			self.texture.setWrapMode(QOpenGLTexture.WrapMode.ClampToEdge)
 			self.scene = self.copy = None
+			self._captures = {}
+			self._captureCache.clear()
 			self.ok = True
 			self.context().aboutToBeDestroyed.connect(self._release)  # the context is current again then, so textures can go
 			import atexit, weakref
@@ -751,6 +830,7 @@ class GpuGround(QOpenGLWidget):
 			if texture is not None:
 				texture.destroy()
 				self.texture = None
+			self._clearCaptures()
 			self.scene = self.copy = None
 		finally:
 			self.doneCurrent()
@@ -773,11 +853,55 @@ class GpuGround(QOpenGLWidget):
 		from PySide6.QtCore import QSize
 		from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
 		if self.scene is None or self.scene.size() != QSize(w, h):
+			self._clearCaptures()
 			fmt = QOpenGLFramebufferObjectFormat()
 			fmt.setInternalTextureFormat(0x8058)  # GL_RGBA8
 			fmt.setMipmap(True)
 			self.scene = QOpenGLFramebufferObject(QSize(w, h), fmt)
 			self.copy = QOpenGLFramebufferObject(QSize(w, h), fmt)
+
+	# --- retained shared backdrop capture (merged groups) ---------------------------------------------------
+
+	def _clearCaptures(self):
+		for entry in list(self._captures.values()):
+			self._destroyCapture(entry)
+		self._captures = {}
+		self._captureCache.clear()
+
+	def _destroyCapture(self, entry):
+		# QOpenGLFramebufferObject frees its texture and render buffers when released or collected.
+		fbo = entry.get('fbo')
+		if fbo is not None:
+			try:
+				fbo.release()
+			except Exception:
+				pass
+
+	def _newCaptureEntry(self, size):
+		from PySide6.QtCore import QSize
+		from PySide6.QtOpenGL import QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat
+		fmt = QOpenGLFramebufferObjectFormat()
+		fmt.setInternalTextureFormat(0x8058)  # GL_RGBA8
+		fmt.setMipmap(True)
+		fbo = QOpenGLFramebufferObject(QSize(int(size[0]), int(size[1])), fmt)
+		return {'fbo': fbo, 'size': (int(size[0]), int(size[1]))}
+
+	def _baseDigest(self, vw, vh, dpr, ydown=0.0, flip_rt=1.0):
+		image = self.image
+		valid = image is not None and not image.isNull()
+		key = image.cacheKey() if valid else 0
+		size = (image.width(), image.height()) if valid else (0, 0)
+		return _capture.sceneDigest(vw, vh, dpr, ydown, flip_rt, key, size)
+
+	def _captureScaleFor(self, style, short, dpr):
+		return _capture.captureScaleFor(style, short, dpr, self._captureScale)
+
+	def _capturePlan(self, ops, vw, vh, dpr, ydown=0.0, flip_rt=1.0):
+		"""Capture requests for the merged groups, grouped into shared captures, and each op's plan."""
+		if not self.merge:
+			return [], {}
+		base = self._baseDigest(vw, vh, dpr, ydown, flip_rt)
+		return _capture.planGroupCaptures(ops, base, vw, vh, dpr, capture_scale=self._captureScale)
 
 	def _face(self, card):
 		image = card.face
@@ -853,14 +977,51 @@ class GpuGround(QOpenGLWidget):
 			labels = None
 			redrawn = None
 		ops = self._ops(cards, dpr) if self.merge else [(None, c) for c in cards]
-		for group, card in ops:
+		# Merged groups read a captured backdrop: one capture per distinct input state, kept across
+		# frames and shared by every group that reads the same state at the same scale.
+		plans, by_index = self._capturePlan(ops, vw, vh, dpr)
+		self._captureCache.capacity = max(1, int(self.captureCacheSize))
+		self._captureCache.begin()
+		capture_now = set()
+		hits = 0
+		captured_pixels = 0
+		reused_pixels = 0
+		for plan in plans:
+			texels = plan.size[0] * plan.size[1]
+			entry = self._captures.get(plan.key)
+			if self._captureCache.lookup(plan.key) and entry is not None and entry['size'] == plan.size:
+				hits += 1
+				reused_pixels += texels
+				continue
+			if entry is not None:
+				self._destroyCapture(entry)
+			self._captures[plan.key] = self._newCaptureEntry(plan.size)
+			self._captureCache.commit(plan.key)
+			capture_now.add(plan.key)
+			captured_pixels += texels
+		for key in self._captureCache.evict():
+			old = self._captures.pop(key, None)
+			if old is not None:
+				self._destroyCapture(old)
+		# Releasing evicted capture targets may unbind the scene; restore it before drawing ops.
+		self.scene.bind()
+
+		emitted = set()
+		for index, (group, card) in enumerate(ops):
 			if group is not None:
 				members = group['members']
 				if tel is not None:
 					tel.tick('gpu.merge_group')
 					tel.tick('gpu.merge_member', count=len(members))
 					redrawn.extend(labels.get(id(member), f'member-{i}') for i, member in enumerate(members))
-				self._group(f, group, dpr, vw, vh, whole)
+				plan = by_index.get(index)
+				if plan is None:
+					continue
+				entry = self._captures[plan.key]
+				if plan.key in capture_now and plan.key not in emitted:
+					self._capture_group(f, entry, plan, vw, vh)
+					emitted.add(plan.key)
+				self._group(f, group, dpr, vw, vh, entry, plan)
 				if tel is not None:
 					tel.tick('gpu.draw')
 				continue
@@ -911,6 +1072,14 @@ class GpuGround(QOpenGLWidget):
 		g.setUniformValue1f(g.uniformLocation('uFlip'), 1.0)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
 		self.vao.release()
+		stats = {'groups': sum(1 for plan in plans for _ in plan.members), 'plans': len(plans),
+		         'captures': len(capture_now), 'hits': hits,
+		         'capturedPixels': captured_pixels, 'reusedPixels': reused_pixels,
+		         'fullPixels': sum(len(plan.members) for plan in plans) * vw * vh}
+		self.frameCaptures.append(stats)
+		for name, value in stats.items():
+			self.captureTotals[name] += value
+		self.captureTotals['frames'] += 1
 		return redrawn
 
 	def _mergeable(self, card):
@@ -973,9 +1142,33 @@ class GpuGround(QOpenGLWidget):
 		flush()
 		return ops
 
-	def _group(self, f, group, dpr, vw, vh, whole):
-		"""One pass over a merged group: one backdrop capture + mip chain, one scissored quad, smooth-min over members."""
-		from PySide6.QtOpenGL import QOpenGLFramebufferObject
+	def _capture_group(self, f, entry, plan, vw, vh):
+		"""Copy the plan's scene region into its capture FBO and regenerate the mip chain."""
+		fbo = entry['fbo']
+		cw, ch = entry['size']
+		x0, y0, w, h = plan.rect
+		f.glDisable(GL_SCISSOR_TEST)
+		f.glDisable(GL_BLEND)
+		fbo.bind()
+		f.glViewport(0, 0, cw, ch)
+		f.glActiveTexture(GL_TEXTURE0)
+		f.glBindTexture(GL_TEXTURE_2D, self.scene.texture())
+		p = self.capture
+		p.bind()
+		loc = p.uniformLocation
+		p.setUniformValue1i(loc('uGround'), 0)
+		p.setUniformValue(loc('uView'), float(cw), float(ch))
+		p.setUniformValue(loc('uCard'), float(x0), float(y0), float(w), float(h))
+		p.setUniformValue(loc('uShape'), float(vw), float(vh), float(plan.taps), 0.0)
+		p.setUniformValue1f(loc('uFlip'), 1.0)
+		f.glDrawArrays(GL_TRIANGLES, 0, 3)
+		self.scene.bind()
+		f.glViewport(0, 0, vw, vh)
+		f.glBindTexture(GL_TEXTURE_2D, fbo.texture())
+		f.glGenerateMipmap(GL_TEXTURE_2D)
+
+	def _group(self, f, group, dpr, vw, vh, entry, plan):
+		"""One pass over a merged group: one retained backdrop capture + mip chain, one scissored quad, smooth-min over members."""
 		cards = group['members']
 		rects = group['rects']
 		k = group['k']
@@ -983,13 +1176,14 @@ class GpuGround(QOpenGLWidget):
 		y0 = min(r[1] for r in rects)
 		x1 = max(r[0] + r[2] for r in rects)
 		y1 = max(r[1] + r[3] for r in rects)
-		f.glDisable(GL_SCISSOR_TEST)
-		QOpenGLFramebufferObject.blitFramebuffer(self.copy, whole, self.scene, whole)
 		self.scene.bind()
+		f.glViewport(0, 0, vw, vh)
 		f.glActiveTexture(GL_TEXTURE0)
-		f.glBindTexture(GL_TEXTURE_2D, self.copy.texture())
-		f.glGenerateMipmap(GL_TEXTURE_2D)
+		f.glBindTexture(GL_TEXTURE_2D, entry['fbo'].texture())
 		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
 		margin = int(math.ceil(k * 0.25)) + 4  # pairwise smin never dips more than k/4 below the nearest member
 		f.glEnable(GL_SCISSOR_TEST)
 		f.glScissor(math.floor(x0) - margin, math.floor(vh - y1) - margin,
@@ -997,13 +1191,16 @@ class GpuGround(QOpenGLWidget):
 		p = self.glass_group
 		p.bind()
 		loc = p.uniformLocation
-		s = cards[0].style
+		s = group['members'][0].style
 		short = float(min(min(r[2], r[3]) for r in rects))
 		depth = max(2.0, s.depth * short)
 		p.setUniformValue1i(loc('uGround'), 0)
 		p.setUniformValue(loc('uView'), float(vw), float(vh))
 		p.setUniformValue1f(loc('uFlip'), 1.0)
 		p.setUniformValue(loc('uCard'), float(x0), float(y0), float(x1 - x0), float(y1 - y0))
+		cap_x, cap_y, cap_w, cap_h = (float(v) for v in plan.rect)
+		p.setUniformValue(loc('uShape'), cap_x, cap_y, 1.0 / max(cap_w, 1.0), 1.0 / max(cap_h, 1.0))
+		p.setUniformValue1f(loc('uCaptureScale'), float(plan.scale))
 		p.setUniformValue1f(loc('uShort'), short)
 		p.setUniformValue(loc('uLens'), float(s.depth), float(s.bend), float(s.zoom), float(s.highlightBias))
 		p.setUniformValue(loc('uSplit'), float(s.dispersion), float(s.middleDispersion), float(s.saturate), float(s.blur))

@@ -237,3 +237,146 @@ def test_group_capture_rect_grows_with_reach_and_clamps():
 	# a group wholly outside the viewport has no capture rect
 	assert capture.groupCaptureRect(style, [(900.0, 900.0, 50.0, 50.0)], 10.0, 400, 300) is None
 	assert capture.groupCaptureRect(style, [], 10.0, 400, 300) is None
+
+
+# --- shared group capture planning (the OpenGL and RHI tiers call these) ---------------------------------
+
+
+class _Rect:
+	def __init__(self, x, y, w, h):
+		self._x, self._y, self._w, self._h = float(x), float(y), float(w), float(h)
+
+	def x(self):
+		return self._x
+
+	def y(self):
+		return self._y
+
+	def width(self):
+		return self._w
+
+	def height(self):
+		return self._h
+
+
+class _Card:
+	def __init__(self, x, y, w, h, style=None, radius=20.0, squircle=True):
+		self.rect = _Rect(x, y, w, h)
+		self.style = style if isinstance(style, model.Glass) else model.decode(
+			{'style': 'liquid', 'look': 'thin'} if style is None else style)
+		self.radius = float(radius)
+		self.squircle = bool(squircle)
+		self.gl = None
+
+	def geometry(self):
+		return _Rect(self.rect.x(), self.rect.y(), self.rect.width(), self.rect.height())
+
+
+def _group(cards, k=16.0):
+	rects = [(c.rect.x(), c.rect.y(), c.rect.width(), c.rect.height()) for c in cards]
+	pairs = {(0, 1): k} if len(cards) > 1 else {}
+	return ({'members': list(cards), 'rects': rects, 'k': float(k), 'pairs': pairs}, None)
+
+
+def _base(vw=480, vh=360, dpr=1.0, image_key=11, image_size=(480, 360)):
+	return capture.sceneDigest(vw, vh, dpr, 0.0, 1.0, image_key, image_size)
+
+
+def test_plan_group_captures_shares_one_region_for_groups_with_same_state():
+	top = [_Card(20, 20, 80, 60), _Card(110, 30, 70, 60)]
+	far = [_Card(300, 20, 80, 60), _Card(390, 30, 70, 60)]
+	ops = [_group(top), _group(far)]
+	plans, by_index = capture.planGroupCaptures(ops, _base(), 480, 360, 1.0)
+	# both groups read the same untouched backdrop, so one capture covers the union of their regions
+	assert len(plans) == 1
+	plan = plans[0]
+	assert plan.members == (0, 1) and by_index[0] is plan and by_index[1] is plan
+	assert plan.scale == 1.0 and plan.taps == 1
+	assert plan.size[0] * plan.size[1] < 480 * 360
+	assert plan.rect[0] <= 20 and plan.rect[1] <= 20
+	assert plan.rect[0] + plan.rect[2] >= 460 and plan.rect[1] + plan.rect[3] >= 90
+
+
+def test_plan_group_captures_scale_modes_and_region_limits():
+	group_cards = [_Card(30, 230, 80, 60), _Card(120, 240, 70, 60)]
+	ops = [_group(group_cards)]
+	base = _base()
+	full, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0, capture_scale='full')
+	half, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0, capture_scale=0.5)
+	assert full[0].scale == 1.0 and full[0].taps == 1
+	assert half[0].scale == 0.5 and half[0].taps == 2
+	assert half[0].rect == full[0].rect
+	assert half[0].size[0] <= (full[0].size[0] + 1) // 2 + 1
+	assert half[0].size[0] * half[0].size[1] < full[0].size[0] * full[0].size[1]
+	# sharp glass stays at full resolution under auto; a fully blurred pane chooses a coarser bucket
+	sharp, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0, capture_scale='auto')
+	assert sharp[0].scale == 1.0
+	blurred_style = model.decode({'style': 'liquid', 'look': 'thin', 'blur': 0.08, 'blur-rim': 1.0})
+	blurred_cards = [_Card(30, 230, 80, 60, style=blurred_style), _Card(120, 240, 70, 60, style=blurred_style)]
+	blurred_ops = [_group(blurred_cards)]
+	blurred_full, _ = capture.planGroupCaptures(blurred_ops, base, 480, 360, 1.0, capture_scale='full')
+	blurred_auto, _ = capture.planGroupCaptures(blurred_ops, base, 480, 360, 1.0, capture_scale='auto')
+	assert blurred_auto[0].scale < 1.0
+	assert blurred_auto[0].size[0] * blurred_auto[0].size[1] * 16 <= blurred_full[0].size[0] * blurred_full[0].size[1]
+	# a group wholly outside the viewport asks for no capture
+	offscreen = [_group([_Card(900, 900, 50, 50), _Card(960, 900, 50, 50)])]
+	plans, by_index = capture.planGroupCaptures(offscreen, base, 480, 360, 1.0)
+	assert plans == [] and by_index == {}
+
+
+def test_plan_group_captures_reuse_sig_invalidation_and_cache():
+	below = _Card(40, 170, 70, 60)
+	group_cards = [_Card(30, 230, 80, 60), _Card(120, 240, 70, 60)]
+	above = _Card(20, 10, 60, 40)
+	ops = [(None, below), _group(group_cards), (None, above)]
+	base = _base()
+	plans, by_index = capture.planGroupCaptures(ops, base, 480, 360, 1.0)
+	assert len(plans) == 1 and plans[0].members == (1,)
+	plan = plans[0]
+	signature = plan.signature
+	cache = capture.CaptureCache(capacity=4)
+	cache.begin()
+	assert cache.lookup(plan.key) is False
+	cache.commit(plan.key)
+	# same scene state next frame reuses the retained capture key
+	again, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0)
+	cache.begin()
+	assert cache.lookup(again[0].key) is True
+	# a draw above the group does not feed its capture
+	above.rect._y = 12.0
+	plans_top, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0)
+	assert plans_top[0].signature == signature and plans_top[0].key == plan.key
+	above.rect._y = 10.0
+	# moving the group's own panes does not change the backdrop signature (its rect still reaches `below`)
+	group_cards[0].rect._x = 32.0
+	plans_self, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0)
+	assert plans_self[0].signature == signature
+	group_cards[0].rect._x = 30.0
+	# a draw below that reaches the region invalidates the signature and misses the cache
+	below.rect._y = 178.0
+	plans_reach, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0)
+	assert plans_reach[0].signature != signature
+	cache.begin()
+	assert cache.lookup(plans_reach[0].key) is False
+	# a new backdrop changes the base digest and invalidates it
+	below.rect._y = 170.0
+	other_base = _base(image_key=22, image_size=(480, 360))
+	plans_backdrop, _ = capture.planGroupCaptures(ops, other_base, 480, 360, 1.0)
+	assert plans_backdrop[0].signature != signature
+	# a resize changes the base digest as well
+	plans_resize, _ = capture.planGroupCaptures(ops, _base(vw=520), 520, 360, 1.0)
+	assert plans_resize[0].signature != signature
+	# a scale change is a different capture key even for the same area
+	plans_half, _ = capture.planGroupCaptures(ops, base, 480, 360, 1.0, capture_scale=0.5)
+	assert plans_half[0].key != plan.key
+
+
+def test_capture_scale_normalisation_shared_helper():
+	for raw, want in [('full', 'full'), ('', 'full'), ('off', 'full'), (1.0, 1.0), ('auto', 'auto'),
+	                  ('perceptual', 'auto'), (0.5, 0.5), ('0.25', 0.25)]:
+		assert capture.normaliseCaptureScale(raw) == want
+	for bad in ('bogus', 0, 0.0, 1.5, -1, float('nan')):
+		with pytest.raises(ValueError):
+			capture.normaliseCaptureScale(bad)
+	assert capture.captureScaleFor(model.decode({'style': 'liquid', 'look': 'thin'}), 120, 2.0, 'full') == 1.0
+	assert capture.captureScaleFor(model.decode({'style': 'liquid', 'look': 'thin'}), 120, 2.0, 0.25) == 0.25

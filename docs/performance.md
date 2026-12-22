@@ -107,18 +107,20 @@ the counters. Histories are bounded (`max_samples`, default 240).
 - Merging draws a group of panes in one pass, which does less work than one pass per pane when several panes sit close
   together.
 
-## Retained group capture (RHI tier)
+## Retained group capture (GPU tiers)
 
-Merged groups on the RHI tier (`QRhiWidget`) no longer copy the whole viewport once per group every frame. Each
-merged group asks for a capture of the scene region it reads: the group's bounding box grown by everything its
-shader can sample (the smooth-min scissor margin, the Snell pull with dispersion, the zoom term, the blur disc with
-room for its coarse mip taps, and the edge bleed). Requests that read the same scene state at the same capture
-scale are served by one capture covering the union of their regions.
+Merged groups on both GPU tiers (`borosilicate.rhi`'s `RhiGround` and `borosilicate.gpu`'s `GpuGround`) no longer
+copy the whole viewport once per group every frame. Each merged group asks for a capture of the scene region it reads:
+the group's bounding box grown by everything its shader can sample (the smooth-min scissor margin, the Snell pull with
+dispersion, the zoom term, the blur disc with room for its coarse mip taps, and the edge bleed). Requests that read
+the same scene state at the same capture scale are served by one capture covering the union of their regions. The
+planning, region reach, signatures and cache bookkeeping live in the shared Qt-free `borosilicate.capture` module, so
+both tiers make the same decisions from the same merge ops.
 
 A capture is keyed by the state that feeds it: the viewport size, the backdrop image, the capture rect and scale,
 and a digest of every draw below the capture point whose footprint overlaps the region (its geometry, radius,
 corners and style, or its face image). The capture texture and its mip chain are kept in a small LRU cache
-(`RhiGround.captureCacheSize`, default 4 entries) and reused while that key is unchanged:
+(`captureCacheSize`, default 4 entries) and reused while that key is unchanged:
 
 - a static frame, or one where only the group's own panes move, recaptures nothing;
 - a group above a draw that changed keeps its capture; a group whose region the draw reaches recaptures, and groups
@@ -126,11 +128,13 @@ corners and style, or its face image). The capture texture and its mip chain are
 - a new backdrop, a changed style or geometry that changes the region, and a resize drop the old capture;
 - the cache never evicts a capture the current frame is using, so it can briefly hold more than its capacity.
 
-The capture pass (`shaders/capture.frag`) copies the rect into a render-target texture with generated mipmaps, box
-filtered with 1, 2, 3 or 4 taps per axis; the group shader maps device pixels through the capture rect (`uShape`) and
-shifts its blur's mip level by the capture scale (`uLens.w`). `RhiGround.frameCaptures` and `captureTotals` record
-the captures, reuses and captured texels per frame. The OpenGL fallback (`borosilicate.gpu`) and the CPU tiers are
-unchanged: the fallback still copies the full viewport once per group per frame.
+On the RHI tier (`borosilicate.rhi`), the capture pass (`shaders/capture.frag`) copies the rect into a render-target
+texture with generated mipmaps, box filtered with 1, 2, 3 or 4 taps per axis. On the OpenGL fallback
+(`borosilicate.gpu`), an inline `CAPTURE` GLSL 4.10 program copies the rect into a mipmapped
+`QOpenGLFramebufferObject` texture; its mip chain is generated once when that capture is drawn, and retained for
+reuse. Both group shaders map device pixels through the capture rect and shift the blur's (and edge bleed's) mip level
+by the capture scale. `RhiGround` and `GpuGround` expose the same `captureScale`, `captureCacheSize`, `frameCaptures`
+and `captureTotals` (captures, reuses, captured/reused/full texels per frame). The CPU tiers are unchanged.
 
 ### Capture scale
 
@@ -139,7 +143,8 @@ lowest scale in a fixed bucket set (0.125, 0.25, 0.5, or with 1/3 at a pixel len
 Gaussian attenuation `exp(-pi^2 r^2 b^2 / 4)` keeps high-frequency leakage at or under 0.05, falling back to the
 finest bucket. `gaussianLeak` also takes a second blur-fill sample and a face-fill opacity.
 
-`GlassView(capture_scale=...)` (also `GlassSurface`, `RhiGround.captureScale`) selects the capture resolution:
+`GlassView(capture_scale=...)` (also `GlassSurface`, `RhiGround.captureScale`, `GpuGround.captureScale`) selects the
+capture resolution on both GPU tiers:
 
 - `'full'` (default): device resolution, unchanged look.
 - `'auto'`: `glassCaptureScale` picks a bucket for the group's style. The renderer's safe mode adds device
@@ -182,6 +187,32 @@ and mip generation per group per frame, as the base commit did.
   (three runs of 60 frames: before static median 4.43 to 8.27 ms, after 4.35 to 6.14 ms; moving-pane before 3.78 to
   4.87 ms, after 4.41 to 6.09 ms). No frame-time speedup is claimed from these runs; the capture and texel counts
   above are the measured saving.
+
+OpenGL tier measurements: a `GpuGround` (`QOpenGLWidget`, 2x device pixels here) with a 600 x 400 logical viewport
+(1200 x 800 device pixels), four merged groups of three thin liquid panes each (merge distance 40 logical px so the
+four groups stay separate), one single liquid pane one frost pane and a high-frequency patterned backdrop, rendered
+with `grabFramebuffer()` under `WA_DontShowOnScreen`. Counts come from `GpuGround.frameCaptures`.
+
+| case (per frame) | before: copies, texels, mip gens | after: captures (texels) | after: reused (texels) |
+|---|---|---|---|
+| static frame, 4 groups | 4, 3,840,000, 4 | 0 | 1 shared capture, 711,680 |
+| a group's own pane moving 1 px | 4, 3,840,000, 4 | 0 | 711,680 |
+| backdrop changing every frame | 4, 3,840,000, 4 | 1, 711,680 | 0 |
+| first frame (cold cache) | 4, 3,840,000, 4 | 1, 711,680 | 0 |
+
+- One shared OpenGL capture serves all four groups: 711,680 texels is 18.5% of the 3,840,000 texels four
+  full-viewport copies cost and 74% of one viewport. The static and own-pane-move frames recapture nothing and
+  re-render identically (mean absolute difference 0.0/255).
+- Capture scale `'auto'` on the same scene: thin liquid groups pick full resolution and reuse the capture untouched
+  (0 recaptures, pixel-identical). A liquid style with `blur: 0.08, blur-rim: 1.0` picks 0.125 at 2x: 12,012 texels
+  against 768,768 at full resolution (64x fewer), mean absolute difference 2.67/255, maximum 47/255, 16.8% of pixels
+  over 8/255 on this patterned bench. An explicit `capture_scale=0.5` on thin liquid panes: 177,920 texels against
+  711,680 (4x fewer), mean difference 0.75/255, maximum 13/255, 0.04% of pixels over 8/255. The OpenGL tier's
+  merged-group output on the shared test scene stays within 0.26/255 mean of the RHI tier's with matching capture
+  counts.
+- Pixel parity: the existing CPU/OpenGL merged-trio parity test passes with default `'full'` capture; resizing drops
+  retained captures and recaptures at the new size (all exercised by the non-activating OpenGL capture tests).
+- No OpenGL frame-time speedup is claimed from these runs; the measured saving is the capture and texel counts.
 
 ## Numbers from the research notes
 

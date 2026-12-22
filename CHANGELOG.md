@@ -40,10 +40,21 @@
   capture-scale chooser (`chooseCaptureScale`, `gaussianLeak`, `glassCaptureScale`), region/signature planning and the
   capture cache bookkeeping, plus `shaders/capture.frag` and a capture-rect mapping in `group.frag`. Add opt-in
   `capture_scale` on `GlassView`/`GlassSurface` (`'full'` default, `'auto'`, or a fixed scale) and per-frame
-  `RhiGround.frameCaptures`/`captureTotals` stats. The OpenGL fallback and CPU tiers are unchanged. Measured on a
+  `RhiGround.frameCaptures`/`captureTotals` stats. The CPU tiers are unchanged. Measured on a
   1200 x 800 viewport with four merged groups: 3,840,000 copied texels and four mip generations per frame before,
   one shared 804,864-texel capture on the first frame and none on unchanged frames after; pixel parity 0.0002/255.
   Tests in `tests/test_capture.py` and `tests/test_rhi.py`; docs in `docs/performance.md` and `docs/merging.md`.
+- Merged-group capture on the OpenGL tier: `GpuGround` now mirrors the RHI capture path with the shared
+  `borosilicate.capture` planning/cache helpers: each merged group reads a retained region capture (a mipmapped
+  `QOpenGLFramebufferObject` filled by the inline `CAPTURE` program, shared by groups with the same input state and
+  scale, reused across frames and invalidated on backdrop/draw reach/resize changes). Add `captureScale`,
+  `captureCacheSize`, `frameCaptures` and `captureTotals` to `GpuGround`, propagate `GlassView`/`GlassSurface`
+  `capture_scale` to both GPU tiers, map group ground sampling through the capture rect and shift the inline group
+  shader's blur and bleed mip levels by the capture scale. Default `'full'` keeps previous output (CPU parity and
+  reuse checks pass); measured on a 1200 x 800 viewport with four merged groups, one shared capture of 711,680
+  texels replaces 3,840,000 texels of per-group full-viewport copies and unchanged frames recapture nothing. Add
+  OpenGL capture tests (Qt-free planning/cache tests in `tests/test_capture.py` and non-activating GPU tests in
+  `tests/test_gpu_parity.py`) and update `docs/performance.md` and `docs/merging.md`.
 - Controls: small custom glass widgets under 56 px tall now use a capsule glass face (pill radius, non-squircle),
   matching the capsule their track draws. Fixes the dark crescent and doubled rim at the rounded end of
   `GlassSegmentedControl`, `GlassTabBar` and other small custom controls. Added a regression test.
