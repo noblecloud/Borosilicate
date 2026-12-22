@@ -711,19 +711,21 @@ class GlassStyle(QProxyStyle):
 			pill = min(widget.width(), widget.height()) <= 56
 			if pill:
 				glass = self._appearanceGlass(widget, glass, 'pill')
-			if look is not None:
-				glass = readability.adapt_glass(glass, look, self._adaptiveKind(widget))
 			if radius is None:
 				radius = self._radius(widget, rect, 'pill' if pill else 'panel')
 			if squircle is None:
 				squircle = self._squircle(widget, default=False if pill else None)
+			kind = self._adaptiveKind(widget)
 			if host is not None:
-				if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget'):
+				if host.syncGlassFace(widget, 'panel', rect, glass, radius, squircle, name='widget',
+				                      adaptive=look, adaptive_kind=kind):
 					if getattr(widget, '_rim', False):
 						self._drawRim(widget, painter, rect, radius, squircle=squircle)
 					return True
 				self._active.add(id(widget))
 				guard = True
+			if look is not None:
+				glass = readability.adapt_glass(glass, look, kind, min(rect.width(), rect.height()))
 			drawn = self._drawFace(widget, painter, rect, glass, radius, squircle, ground, dpr)
 		finally:
 			if guard:
@@ -910,8 +912,6 @@ class GlassStyle(QProxyStyle):
 			state = state & ~(QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Sunken)
 			glass = replace(glass, shine=glass.shine * 0.72)
 		modulated = self._stateGlass(glass, state)
-		if look is not None:
-			modulated = readability.adapt_glass(modulated, look, self._adaptiveKind(widget))
 		decorated = slot == 'panel' and kind in ('pill', 'panel', 'field')
 		enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)
 		if not enabled:
@@ -919,10 +919,16 @@ class GlassStyle(QProxyStyle):
 			painter.setOpacity(painter.opacity() * 0.45)
 		try:
 			host = self._gpuHost(widget)
-			if host is not None and host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind):
+			adaptive_kind = self._adaptiveKind(widget)
+			if host is not None and host.syncGlassFace(widget, slot, rect, modulated, radius, isSquircle, name=kind,
+			                                           adaptive=look, adaptive_kind=adaptive_kind):
 				drawn = True
 			else:
-				drawn = self._drawFace(widget, painter, rect, modulated, radius, isSquircle, ground, dpr)
+				draw_glass = modulated
+				if look is not None:
+					draw_glass = readability.adapt_glass(modulated, look, adaptive_kind,
+					                                     min(rect.width(), rect.height()))
+				drawn = self._drawFace(widget, painter, rect, draw_glass, radius, isSquircle, ground, dpr)
 			if drawn and decorated:
 				if kind == 'field':
 					self._drawHairline(widget, painter, rect, radius, isSquircle)

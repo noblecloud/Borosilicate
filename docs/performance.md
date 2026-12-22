@@ -183,6 +183,28 @@ and mip generation per group per frame, as the base commit did.
   4.87 ms, after 4.41 to 6.09 ms). No frame-time speedup is claimed from these runs; the capture and texel counts
   above are the measured saving.
 
+## Adaptive readability on the GPU tiers
+
+Adaptive readability is opt-in (`adaptive=True`, off by default) and default rendering is unchanged: with no look
+packed, the two adaptive uniform vectors are zero and the shaders take the unchanged path. When enabled, the RHI
+and OpenGL glass/group/frost shaders apply the resolved tone mix, veil, clear dim and clear frost from the packed
+uniform block (`UNIFORM_BLOCK_SIZE` 5664; `uAdapt` at 5632, `uAdaptExtra` at 5648), matching
+`readability.adapt_glass`. Merged panes only group when their adaptive look and kind also match, so a group has one
+look.
+
+Live backdrop statistics are RHI-only and bounded. `RhiGround` renders one texel per visible pane into a fixed
+64 x 1 RGBA8 texture with `shaders/measure.frag` (16 x 16 jittered samples of the current backdrop texture, writing
+mean luma, contrast, bright share and detail), then schedules a readback of just the used texels. Only one readback
+is in flight, requests are spaced by `adaptiveInterval` (0.12 s), pending readbacks are polled on a 16 ms timer and
+are dropped after 2 s; nothing waits on the GPU on the UI thread. Widget timers keep the request cadence and poll
+running while the view is otherwise idle. Completion latency is backend- and event-loop-dependent;
+`RhiGround.adaptiveStats` records requests, completed, dropped, pending and the last latency in milliseconds.
+Because the measurement pass runs after the ground pass and before panes are drawn, it
+measures the current backdrop image, not panes stacked below a pane. The CPU tier and the OpenGL fallback keep the
+static backdrop statistics path, which is also the RHI fallback before the first live reading arrives or when
+`RhiGround.adaptiveLive` is false. Hosted control ink still resolves from the static backdrop statistics on both
+tiers.
+
 ## Numbers from the research notes
 
 [glass-merge.md](glass-merge.md) records frame times for the GPU tier, with their context: a 1180 x 820 playground

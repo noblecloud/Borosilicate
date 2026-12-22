@@ -22,6 +22,8 @@ layout(std140, binding = 0) uniform GlassUniforms {
     float uK[64];      // per-pair smooth-min width, indexed i * 8 + j
     vec4 uRects[8];    // member: left, top, width, height (device px)
     vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
+    vec4 uAdapt;      // adaptive look: tone mix (0 light, 1 dark), labels (0 dark, 1 light), veil, clear dim
+    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, unused
 } gu;
 layout(binding = 1) uniform sampler2D uGround;
 layout(location = 0) in vec2 vPx;
@@ -125,6 +127,38 @@ float snell(float x) {
 
 void main() {
     vec2 px = vPx;
+    vec3 tint = gu.uTint.rgb;
+    float tintAmount = gu.uTint.a;
+    float saturate = gu.uSplit.z;
+    float haze = gu.uLook.x;
+    float blurShare = gu.uSplit.w;
+    if (gu.uAdaptExtra.x > 0.5) {
+        float toneMix = clamp(gu.uAdapt.x, 0.0, 1.0);
+        float labels = clamp(gu.uAdapt.y, 0.0, 1.0);
+        float veil = clamp(gu.uAdapt.z, 0.0, 1.0);
+        float dim = clamp(gu.uAdapt.w, 0.0, 1.0);
+        vec3 darkTint = vec3(0.055, 0.055, 0.086);
+        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        if (gu.uAdaptExtra.y > 0.5) {
+            if (dim > 0.0) {
+                tint = tint * (1.0 - dim);
+                tintAmount = min(1.0, tintAmount + dim);
+            }
+            blurShare = max(blurShare, gu.uAdaptExtra.z);
+        } else {
+            if (toneMix > 0.0) {
+                tint = mix(tint, darkTint, toneMix);
+                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
+            }
+            if (veil > 0.0) {
+                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+                tint = mix(tint, pole, veil);
+                tintAmount = min(1.0, tintAmount + 0.5 * veil);
+                haze = min(1.0, haze + 0.5 * veil);
+                saturate = saturate * (1.0 - veil);
+            }
+        }
+    }
     float shortSide = gu.uShort;
     // Position relative to the pane it belongs to, not to the group's bounding box: zoom, dispersion and the key light
     // are all scaled about a pane's own centre (as in GLASS and the CPU tier). Measured from the box's centre, a pane
@@ -188,7 +222,7 @@ void main() {
     float rimW = exp(min(sdfN, 0.0) / max(1.0, gu.uExtra.y * shortSide));
     // the CPU's soft picture is three box passes of radius max(1, blur * short / 2): a Gaussian of sigma sqrt(r (r + 1)),
     // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
-    float boxR = max(1.0, floor(gu.uSplit.w * shortSide * 0.5));
+    float boxR = max(1.0, floor(blurShare * shortSide * 0.5));
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * gu.uExtra.x * 0.05 * shortSide * rimW);
     // uLens.w is the capture scale (capture texels per device px): a coarse capture needs a finer mip for the same blur.
     float capScale = max(gu.uLens.w, 0.01);
@@ -205,7 +239,7 @@ void main() {
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
     float grey = dot(shown, LUMA);
-    shown = clamp(vec3(grey) + (shown - vec3(grey)) * gu.uSplit.z, 0.0, 1.0);
+    shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);
     if (gu.uBlurFill.x > 0.0 && (gu.uBlurFill.y + gu.uBlurFill.z + gu.uBlurFill.w) > 0.0) {
         // blur fill: a coarse blurred sample blended into the face by lighten/darken/normal opacities
         float fillR = max(1.0, floor(gu.uBlurFill.x * shortSide * 0.5));
@@ -227,7 +261,7 @@ void main() {
         if (gu.uFace.w > 0.0) shown = mix(shown, gu.uFaceFill.rgb, clamp(gu.uFace.w, 0.0, 1.0));
     }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
-    shown = mix(shown, gu.uTint.rgb, gu.uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    shown = mix(shown, tint, tintAmount * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     if (gu.uFaceFill.a > 0.0) {
         float y = dot(shown, LUMA);
         if (y > 0.0) shown *= min(1.0, gu.uFaceFill.a / y);
@@ -240,9 +274,9 @@ void main() {
         vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_ * capScale) - 1.0));
         shown = mix(shown, vibrant(beyond, gu.uExtra.z), clamp(gu.uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
-    if (gu.uLook.x > 0.0) {
+    if (haze > 0.0) {
         float top = clamp(0.5 - f.y / size.y, 0.0, 1.0);
-        shown = mix(shown, vec3(0.62), gu.uLook.x * (0.16 * x * x + 0.10 * top * x));
+        shown = mix(shown, vec3(0.62), haze * (0.16 * x * x + 0.10 * top * x));
     }
     if (gu.uLook.y > 0.0) {
         // the merged boundary's own normal (the rim light follows the group field)

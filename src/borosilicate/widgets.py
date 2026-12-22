@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import warnings
 from pathlib import Path
 
@@ -108,6 +109,8 @@ class GlassPane:
 		self.tone = None  # 'light' / 'dark' resolved by an adaptive view, else None
 		self.levels = None
 		self.look = None
+		self.adaptiveKind = 'regular'  # 'regular' or 'clear'
+		self.hosted = False  # True for a child widget's glass face hosted on a GPU layer
 		self._view = None
 
 	def geometry(self) -> QRectF:
@@ -179,10 +182,10 @@ class GlassView(QWidget):
 			`auto` uses RHI on macOS and when `BOROSILICATE_RHI_API` names an API; other platforms use the OpenGL
 			fallback. `None` reads `BOROSILICATE_GPU_TIER`; `BOROSILICATE_RHI_API` picks an RHI API (`metal`,
 			`vulkan`, `opengl`, `d3d11`, `d3d12`).
-		adaptive: measure each pane's backdrop (static backdrop image, downsampled on the CPU) and adapt the
-			pane's tone, veil and dim; off by default, so default rendering is unchanged. Pane tone is exposed as
-			`pane.tone`; `adaptiveTone(rect)` resolves the tone for any rectangle. Live GPU readback is not
-			implemented in v1.
+		adaptive: measure each pane's backdrop and adapt the pane's tone, veil and dim; off by default, so default
+			rendering is unchanged. Pane tone is exposed as `pane.tone`; `adaptiveTone(rect)` resolves the tone for
+			any rectangle. CPU and OpenGL tiers use static backdrop statistics; the RHI tier also runs a throttled,
+			fenced live measurement of the current backdrop texture and feeds it to the same state machine.
 		capture_scale: merged-group backdrop capture resolution on the RHI tier: `'full'` (default, device
 			resolution), `'auto'` (the perceptual chooser picks a coarser bucket when the group's blur hides the
 			difference) or a fixed scale in (0, 1]. See `borosilicate.capture`.
@@ -198,6 +201,9 @@ class GlassView(QWidget):
 		self._panes: list[GlassPane] = []
 		self._adaptive = bool(adaptive)
 		self._adaptStates: dict = {}
+		self._adaptClock: dict = {}
+		self._liveLevels: dict = {}
+		self._staticLevels: dict = {}
 		self._hostFaces: dict = {}
 		self._hostWatched: dict[int, QWidget] = {}
 		self._hostPruneTimer = QTimer(self)
@@ -448,7 +454,7 @@ class GlassView(QWidget):
 
 	@property
 	def adaptive(self) -> bool:
-		"""Whether panes measure their static backdrop and adapt their tone, veil and dim."""
+		"""Whether panes measure their backdrop and adapt their tone, veil and dim."""
 		return self._adaptive
 
 	@adaptive.setter
@@ -458,11 +464,19 @@ class GlassView(QWidget):
 			return
 		self._adaptive = value
 		self._adaptStates.clear()
+		self._adaptClock.clear()
+		self._liveLevels.clear()
+		self._staticLevels.clear()
 		self._cpuCache.clear()
 		for pane in self._panes:
 			pane.tone = None
 			pane.levels = None
 			pane.look = None
+		if self._gl is not None and hasattr(self._gl, 'adaptive'):
+			self._gl.adaptive = value
+			if hasattr(self._gl, '_adaptivePending'):
+				self._gl._adaptivePending = None
+				self._gl.adaptiveStats['pending'] = 0
 		self._changed()
 
 	def setAdaptive(self, adaptive: bool = True):
@@ -490,6 +504,16 @@ class GlassView(QWidget):
 			return None
 		return readability.measure_levels(crop, detail_px=max(1.0, 1.5 * dpr))
 
+	def _staticLevelsForRect(self, rect, array: np.ndarray) -> readability.BackdropLevels | None:
+		key = (round(rect.x(), 3), round(rect.y(), 3), round(rect.width(), 3), round(rect.height(), 3))
+		hit = self._staticLevels.get(key)
+		if hit is None:
+			hit = self._levelsForRect(rect, array)
+			if len(self._staticLevels) > 256:
+				self._staticLevels.clear()
+			self._staticLevels[key] = hit
+		return hit
+
 	def adaptiveLevels(self, rect):
 		"""Backdrop levels (`readability.BackdropLevels`) for a rectangle in logical view coords, or None."""
 		array = self._backdropArray()
@@ -505,37 +529,94 @@ class GlassView(QWidget):
 		inp = readability.AdaptInput(kind='regular', appearance='light', flips=True)
 		return readability.resolve_tone(inp, levels, 'light')
 
+	def _hostedPaneIds(self) -> set[int]:
+		return {id(entry['pane']) for entry in self._hostFaces.values()}
+
+	def _onLiveReadings(self, readings):
+		"""Take in live GPU backdrop readings (pane id, logical rect, levels) and advance adaptation."""
+		if not self._adaptive or not readings:
+			return
+		hosted = self._hostedPaneIds()
+		visible = {id(pane): pane for pane in self._panes
+		           if getattr(pane, 'visible', True) and id(pane) not in hosted}
+		changed = False
+		for item in readings:
+			try:
+				pid, rect_tuple, levels = item
+			except (TypeError, ValueError):
+				continue
+			pane = visible.get(pid)
+			if pane is None or levels is None:
+				continue
+			r = pane.rect
+			if (abs(r.x() - rect_tuple[0]) > 0.5 or abs(r.y() - rect_tuple[1]) > 0.5
+			        or abs(r.width() - rect_tuple[2]) > 0.5 or abs(r.height() - rect_tuple[3]) > 0.5):
+				continue
+			self._liveLevels[pid] = ((r.x(), r.y(), r.width(), r.height()), levels)
+			changed = True
+		if not changed:
+			return
+		self._resolvePaneAdaptation()
+		if self._gl is not None:
+			self._gl.update()
+		self.update()
+
 	def _resolvePaneAdaptation(self):
-		"""Measure visible panes over the static backdrop and resolve each pane's tone and adapted glass."""
+		"""Resolve each visible pane's tone, look and adapted glass from live or static backdrop levels."""
 		if not self._adaptive:
 			return None
 		array = self._backdropArray()
-		if array is None:
-			return None
-		visible = [pane for pane in self._panes if getattr(pane, 'visible', True)]
+		hosted = self._hostedPaneIds()
+		visible = [pane for pane in self._panes
+		           if getattr(pane, 'visible', True) and id(pane) not in hosted]
 		if not visible:
 			return None
 		rects = [pane.rect for pane in visible]
-		levels = [self._levelsForRect(rect, array) for rect in rects]
+		levels = []
+		live_flags = []
+		for pane, rect in zip(visible, rects):
+			rect_key = (rect.x(), rect.y(), rect.width(), rect.height())
+			live = self._liveLevels.get(id(pane))
+			if live is not None and live[0] == rect_key:
+				levels.append(live[1])
+				live_flags.append(True)
+			else:
+				levels.append(self._staticLevelsForRect(rect, array) if array is not None else None)
+				live_flags.append(False)
+		if array is None and not any(live_flags):
+			return None
 		adapted = {}
 		for indices, combined in readability.group_levels(rects, levels, readability.GROUP_GAP):
 			if combined is None:
 				continue
+			group_live = any(live_flags[i] for i in indices)
 			for index in indices:
 				pane = visible[index]
 				width, height = max(0.0, pane.rect.width()), max(0.0, pane.rect.height())
 				flips = readability.is_small(width, height, False)
-				inp = readability.AdaptInput(kind='regular', appearance='light', flips=flips)
+				kind = getattr(pane, 'adaptiveKind', 'regular') or 'regular'
+				inp = readability.AdaptInput(kind=kind, appearance='light', flips=flips)
 				state = self._adaptStates.get(id(pane))
 				if state is None:
 					state = readability.initial_adapt('light')
-				state = readability.resolve_levels(state, inp, combined)
+				if group_live:
+					now = time.perf_counter()
+					last = self._adaptClock.get(id(pane))
+					dt = 0.0 if last is None else max(0.0, min(0.1, now - last))
+					self._adaptClock[id(pane)] = now
+					state = readability.hear(state, inp, combined)
+					state, _ = readability.settle(state, inp, state.heard)
+					state, _moving = readability.step_adapt(state, inp, dt, reduced_motion=False)
+				else:
+					self._adaptClock.pop(id(pane), None)
+					state = readability.resolve_levels(state, inp, combined)
 				self._adaptStates[id(pane)] = state
 				look = readability.look_from_state(state, state.shown or combined, inp)
 				pane.tone = state.tone
 				pane.levels = combined
 				pane.look = look
-				adapted[id(pane)] = readability.adapt_glass(pane.style, look, inp.kind)
+				pane.adaptiveKind = kind
+				adapted[id(pane)] = readability.adapt_glass(pane.style, look, kind, min(width, height))
 		return adapted
 
 	def addPane(self, rect, style='liquid', radius: float = 40.0, squircle: bool = True, name: str = '') -> GlassPane:
@@ -548,6 +629,8 @@ class GlassView(QWidget):
 	def removePane(self, pane: GlassPane):
 		self._panes.remove(pane)
 		self._adaptStates.pop(id(pane), None)
+		self._adaptClock.pop(id(pane), None)
+		self._liveLevels.pop(id(pane), None)
 		pane._view = None
 		self._cpuCache.pop(id(pane), None)
 		self._changed()
@@ -558,16 +641,22 @@ class GlassView(QWidget):
 		self._panes.clear()
 		self._cpuCache.clear()
 		self._adaptStates.clear()
+		self._adaptClock.clear()
+		self._liveLevels.clear()
+		self._staticLevels.clear()
 		self._changed()
 
 	def refresh(self):
 		"""Repaint after editing panes in place (after writing `pane.style`, `pane.rect`, ... directly).
 		`GlassPane.setRect/setStyle/setRadius/setSquircle` already call this for you."""
 		self._cpuCache.clear()
+		self._liveLevels.clear()
+		self._adaptClock.clear()
 		self._changed()
 
 	def _paneChanged(self, pane: GlassPane):
 		self._cpuCache.pop(id(pane), None)
+		self._liveLevels.pop(id(pane), None)
 		self._changed()
 
 	def _warnCpuMerge(self):
@@ -627,7 +716,12 @@ class GlassView(QWidget):
 		self._backdrop = image
 		self._cpuCache.clear()
 		self._adaptStates.clear()
+		self._adaptClock.clear()
+		self._liveLevels.clear()
+		self._staticLevels.clear()
 		if self._gl is not None:
+			if hasattr(self._gl, 'adaptive'):
+				self._gl.adaptive = self._adaptive
 			if self._adaptive:
 				self._resolvePaneAdaptation()
 			self._gl.setGeometry(self.rect())
@@ -643,6 +737,8 @@ class GlassView(QWidget):
 
 	def _changed(self):
 		if self._gl is not None:
+			if hasattr(self._gl, 'adaptive'):
+				self._gl.adaptive = self._adaptive
 			if self._adaptive:
 				self._resolvePaneAdaptation()
 			self._gl.merge = self._merge
@@ -659,7 +755,7 @@ class GlassView(QWidget):
 		return self._gl is not None
 
 	def syncGlassFace(self, widget: QWidget, slot, rect, glass, radius: float = 40.0, squircle: bool = True,
-	                  name: str = '') -> bool:
+	                  name: str = '', adaptive=None, adaptive_kind: str = 'regular') -> bool:
 		"""Register or update a glass face for a child widget; returns False when no GPU tier is active.
 
 		`rect` is in `widget` logical coordinates. The pane is kept mapped into view coordinates and follows the
@@ -687,10 +783,15 @@ class GlassView(QWidget):
 		key = (_pointerKey(widget), slot)
 		entry = self._hostFaces.get(key)
 		changed = False
+		adaptive_kind = str(adaptive_kind or 'regular')
 		if entry is None:
 			pane = GlassPane(mapped, glass, radius, squircle, name)
 			pane.visible = visible
 			pane._view = self
+			pane.look = adaptive
+			pane.tone = getattr(adaptive, 'tone', None)
+			pane.adaptiveKind = adaptive_kind
+			pane.hosted = True
 			self._hostFaces[key] = {'widget': widget, 'slot': slot, 'local': local, 'pane': pane}
 			self._panes.append(pane)
 			self._watchHostChain(widget)
@@ -699,7 +800,8 @@ class GlassView(QWidget):
 			self._hostFaces[key]['local'] = local
 			pane = entry['pane']
 			if (pane.rect != mapped or pane.style != glass or pane.radius != radius or pane.squircle != squircle
-			        or pane.visible != visible or pane.name != name):
+			        or pane.visible != visible or pane.name != name or pane.look != adaptive
+			        or pane.adaptiveKind != adaptive_kind):
 				self._cpuCache.pop(id(pane), None)
 				pane.rect = mapped
 				pane.style = glass
@@ -707,6 +809,9 @@ class GlassView(QWidget):
 				pane.squircle = squircle
 				pane.visible = visible
 				pane.name = name
+				pane.look = adaptive
+				pane.tone = getattr(adaptive, 'tone', None)
+				pane.adaptiveKind = adaptive_kind
 				changed = True
 		if changed:
 			self._orderHostPanes()
@@ -747,6 +852,8 @@ class GlassView(QWidget):
 		except ValueError:
 			pass
 		self._cpuCache.pop(id(pane), None)
+		self._liveLevels.pop(id(pane), None)
+		self._adaptStates.pop(id(pane), None)
 
 	def _clearHostFaces(self):
 		if not self._hostFaces and not self._hostWatched:
@@ -1123,7 +1230,7 @@ class GlassSurface(GlassView):
 	the control only paints its text, icons and states over the GPU glass. When no GPU tier is available the
 	controls fall back to the CPU `GlassStyle` faces. Panes are not mouse-draggable by default. Top-level menus,
 	dialogs and tooltips are separate windows and keep their CPU faces. Pass `adaptive=True` to resolve control ink
-	and pane tone from the static backdrop (off by default).
+	and pane tone from the backdrop and have GPU faces consume the adapted look (off by default).
 	"""
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, gpu_tier: str | None = None,
