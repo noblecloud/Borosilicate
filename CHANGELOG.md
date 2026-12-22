@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
+  sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
+  small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`
+  (`buttonShape`), where `automatic` follows the size rule (rounded through regular, capsule from large, circle
+  for a symbol-only button), with `motion.normalizeButtonShape`/`resolveButtonShape` driving the tokens;
+  `tintProminence='automatic'|'none'|'secondary'|'primary'` on glass and filled buttons (secondary tinted wash
+  + strong tint/red label, primary solid fill, legacy automatic behaviour preserved; `glassProminent` accepted
+  as a `filled` alias); `buttonStyle='glass'|'filled'|'borderless'|'plain'|'link'|'accessoryBar'|
+  'accessoryBarAction'|'toolbar'` with native labels/icons, face suppression for borderless/plain/link,
+  hover/selection pill for accessoryBar; special controls `GlassHelpButton`, `GlassDisclosureButton`,
+  `GlassPushDisclosureButton`, `GlassCircularButton`, `GlassSmallSquarePair` and `GlassFlexiblePushButton`;
+  and grouping via `GlassButtonCluster` (one shared glass capsule, child faces suppressed with hover/selection
+  pills) plus `GlassToolBar.addButtonGroup()` and unglassed `GlassToolBar.addLabel()`. Add
+  `tests/test_button_parity.py` and update `docs/controls.md`.
+
 - Adaptive readability (opt-in, off by default): add Qt-free `borosilicate.readability` (numpy only) with backdrop
   statistics on a deterministic 16 x 16 grid (mean luma, contrast, bright share, detail), a tone state machine with
   hysteresis bands, 0.35 s tone hold and 0.5 s cross-fade, quantised adapted looks and 24 px area-weighted pane

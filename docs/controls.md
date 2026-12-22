@@ -30,7 +30,8 @@ regular material), `radius=` (stored as `glassRadius`) and `squircle=` (stored a
 
 - `glass`: glass spec, `'off'` / `None` / `False` turns glass off.
 - `glassRadius`: corner radius in logical pixels. Controls default to a capsule when the radius reaches half the
-  short side; panels, menus and dialogs use the style's radius.
+  short side; panels, menus and dialogs use the style's radius. Buttons with an explicit `shape` follow that
+  shape instead (`buttonShape` on the widget).
 - `glassSquircle`: continuous-curvature corners (default the style's `squircle`).
 - `glassBackdrop`: a `QImage` or image path to use as the ground instead of capturing what is behind the widget.
 
@@ -62,7 +63,12 @@ Widgets run their springs through a small 60 fps timer and expose deterministic 
 Reduced motion is off by default and does not read the operating system's setting:
 `motion.set_reduced_motion(True)` turns it on for the whole application (springs then snap) and
 `motion.prefers_reduced_motion()` reads it. Control sizes come from
-`motion.sizeTokens(size)`: `'sm'`, `'md'` and `'lg'` (`motion.SIZES`) or a numeric height, as (height, padding, font).
+`motion.sizeTokens(size)`: `'mini'`, `'sm'`, `'md'`, `'lg'` and `'xl'` (24/28/32/40/52 px; `motion.SIZES`) or a
+numeric height, as (height, padding, font). `motion.SIZE_ALIASES` accepts `small`, `regular`, `large` and
+`extra-large` too. Button shapes are the table `motion.BUTTON_SHAPES` (`automatic`, `capsule`, `rounded`,
+`rounded-4`, `circle`) with `motion.resolveButtonShape(shape, size, height, symbol_only)`:
+`automatic` resolves to a rounded rectangle through the regular size and a capsule from large (40 px), or a
+circle for a chosen symbol-only button; `normalizeButtonShape` validates a name.
 
 Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicate.materials`, `model.MATERIALS`,
 `GLASS_REGULAR`, `GLASS_CLEAR`, `GLASS_FIELD`, `GLASS_DARK`). `materials.tokens(name, radius, dark=None)` (also exported as `materialTokens`) returns the
@@ -140,10 +146,36 @@ as a count), `GlassContextMenu` is `GlassMenu` and `GlassModal` is `GlassDialog`
 boxes, steppers) report their `size` with `controlSize()`. In a `GlassSettingsGroup`, rows are `setGrouped(True)`: they
 drop their own face and the group draws one for all of them.
 
-- `GlassPushButton` and `GlassToolButton` accept `size='sm'|'md'|'lg'` (28/32/40 px, padding 12/14/16, font 13/13/14),
-  `variant='glass'|'filled'`, `destructive=`, `tint=`, `size=` and `loading=`, with `setSize`, `setVariant`,
-  `setDestructive`, `setTint`, `setLoading`, `loadingProgress`, `pressProgress` and `advancePress`. Loading shows a
-  spinner and blocks clicks and keys while keeping focus.
+- `GlassPushButton` and `GlassToolButton` accept `size='mini'|'sm'|'md'|'lg'|'xl'` (24/28/32/40/52 px, padding
+  10/12/14/16/22, font 12/13/13/14/16), `variant='glass'|'filled'` (`glassProminent` is accepted as a `filled`
+  alias), `destructive=`, `tint=`, `loading=`, `shape=`, `tintProminence=` and `buttonStyle=`, with `setSize`,
+  `setVariant`, `setDestructive`, `setTint`, `setLoading`, `setShape`, `setTintProminence`, `setButtonStyle`,
+  `loadingProgress`, `pressProgress` and `advancePress`. Loading shows a spinner and blocks clicks and keys while
+  keeping focus. The existing default look is unchanged: without `shape=` a button keeps its capsule face.
+  - `shape`: `automatic`, `capsule`, `rounded`, `rounded-4` or `circle` (stored as `buttonShape`). `automatic`
+    is opt-in and follows the size rule (rounded rectangle through `md`, capsule from `lg`; circle for a
+    symbol-only button, with explicit `shape='circle'` for circular actions). Explicit `glassRadius` still wins.
+  - `tintProminence`: `automatic`, `none`, `secondary` or `primary` (stored as `tintProminence`). `automatic`
+    keeps the previous behaviour (`filled` is solid, plain glass is untinted, destructive glass draws red text).
+    `secondary` applies a tinted wash plus strong tint-coloured label (red for destructive), `primary` fills the
+    face solid with the tint/accent/red and a white label, and `none` leaves the glass untinted. `tint=` colours
+    secondary and primary; `destructive=` turns either red.
+  - `buttonStyle`: `glass`, `filled`, `borderless`, `plain`, `link`, `accessoryBar`, `accessoryBarAction` or
+    `toolbar`. `glass`/`filled` mirror `variant`; `borderless`, `plain` and `link` draw no face (borderless uses
+    the quiet secondary label with a hover wash, plain keeps the label role, link uses the accent colour with an
+    underline and pointing-hand cursor); `accessoryBar` stays bare until hover, selection or checked;
+    `accessoryBarAction` and `toolbar` keep the glass capsule/secondary styles.
+- Special button controls reuse the same button behaviour and face primitives: `GlassHelpButton` (circular `?`),
+  `GlassDisclosureButton` (bare chevron, checkable to point down), `GlassPushDisclosureButton` (rounded-square
+  chevron on glass), `GlassCircularButton` (fixed square circular action for a symbol or short value),
+  `GlassSmallSquarePair` (outlined `rounded-4` plus/minus square pair on a miniature grid; exposes
+  `firstButton`/`secondButton` plus `plusButton`/`minusButton`) and `GlassFlexiblePushButton` (multi-line label
+  with a centred two-line layout, height from `sizeHint` and text lines split on `\n`).
+- `GlassButtonCluster` groups buttons on one shared glass capsule: `buttons=`, `addButton(text|widget, icon=,
+  tooltip=, checkable=)`, `addWidget`, `buttons()`. Child buttons are marked `clusterItem` with `plain` chrome so
+  they do not draw a second face; hover/selected/checked draws a subtle inset pill on the shared capsule. The
+  cluster matches grouped toolbar capsules and floating action clusters (Delete/Pause/Stop) on the CPU tier;
+  `GlassView`/`GlassView(merge=True)` remains the GPU-level merging mechanism for separate panes.
 - `GlassSwitch` drags, taps, cancels a quick vertical swipe, suppresses the click after a drag, springs its thumb and
   colour, and toggles with Space/Enter.
 - `GlassSlider` keeps native QSlider behaviour, lifts the thumb into a lens with a magnified, thicker track overlay
@@ -159,8 +191,10 @@ drop their own face and the group draws one for all of them.
 - `GlassProgressBar` determines from `minimum`/`maximum`/`value`; `setRange(0, 0)` or `setIndeterminate(True)` runs a
   travelling bar, with `progressPhase` and `advanceProgress`.
 - `GlassSpinner` lights eight spokes in turn; `advance` rotates the phase.
-- `GlassToolBar` adds `addTitle(title, subtitle='')`, `setTitle`, `titleWidget` and `addSpacer()`, and moves focus
-  between its buttons with Left/Right/Home/End.
+- `GlassToolBar` adds `addTitle(title, subtitle='')`, `setTitle`, `titleWidget`, `addSpacer()`,
+  `addButtonGroup(buttons=None, **kwargs)` (a `GlassButtonCluster` sharing one capsule inside the bar) and
+  `addLabel(text, role_name='secondaryLabel')` (a plain, unglassed text label), and moves focus between its
+  buttons with Left/Right/Home/End.
 - `GlassSidebar` moves selection with Up/Down/Home/End, collapses rows with Left (or `setCollapsed(True)` /
   `toggleCollapsed`) and expands with Right, exposing `isCollapsed` and `collapsedChanged`; `setCollapsible(False)`
   turns collapsing off, and `setCurrentRow(i)` is an alias of `setCurrentIndex(i)`.
@@ -215,8 +249,8 @@ These wrappers subclass their Qt counterparts and set the glass property on crea
 
 | class | Qt base | what gets glass |
 |---|---|---|
-| `GlassPushButton` | `QPushButton` | capsule button panel, native label and icon |
-| `GlassToolButton` | `QToolButton` | capsule panel, native icon and text |
+| `GlassPushButton` | `QPushButton` | capsule/rounded/circle button panel (shape opt-in), native label and icon |
+| `GlassToolButton` | `QToolButton` | capsule/rounded/circle panel, native icon and text |
 | `GlassLineEdit` | `QLineEdit` | field panel, native text, cursor and selection |
 | `GlassSearchField` | `QLineEdit` | glass field with a drawn magnifier, search placeholder and clear button |
 | `GlassComboBox` | `QComboBox` | glass field with a drawn chevron; the popup list stays native |
@@ -260,6 +294,11 @@ The custom controls paint their content in `paintEvent` or a layout on top of th
 | `GlassStatTile` | glass tile with label, value, unit, optional note and sparkline | `setValue(value, unit=None)`, `setSubtitle(text)`, `setValues(sequence)`, `titleLabel`, `valueLabel`, `unitLabel`, `sparkline` |
 | `GlassWeatherTile` | stat tile shaped for place, temperature and condition | `GlassWeatherTile(place, temperature, condition='', values=None, ...)` |
 | `GlassTooltip` | glass tooltip window | `setText(text)`, `showAt(global_pos)`, `showFor(anchor, text=None, below=True)` |
+| `GlassButtonCluster` | buttons on one shared glass capsule | `addButton(...)`, `addWidget`, `buttons()`, `spacing=`, `padding=` |
+| `GlassHelpButton` / `GlassCircularButton` | circular help or action buttons | `size=`, standard button API |
+| `GlassDisclosureButton` / `GlassPushDisclosureButton` | bare or push disclosure chevron | `setChecked` flips right/down, `checkable` |
+| `GlassSmallSquarePair` | outlined compact plus/minus pair | `firstButton`, `secondButton`, `plusButton`, `minusButton` |
+| `GlassFlexiblePushButton` | multi-line rounded push button | newline text, `sizeHint` grows by line count |
 
 ## States and focus
 
@@ -298,7 +337,9 @@ examples/glass_controls.py --shot out.png`; `--cpu` and `BOROSILICATE_GPU_TIER=c
 ## Verification
 
 - Offscreen full suite: `QT_QPA_PLATFORM=offscreen PYTHONPATH=src python -m pytest -q -rs`.
-- New tests: `tests/test_glass_motion.py` (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
+- New tests: `tests/test_button_parity.py` (sizes/shapes/automatic rule, tint prominence, button styles,
+  accessory bar hover pill, special bezel controls, flexible multiline push, cluster/toolbar grouping),
+  `tests/test_glass_motion.py` (spring math, press feel/growth/stretch/keyboard hold, switch/slider/segment
   physics, menu curves, dialog swell, sheet snaps/flick, material tokens) and `tests/test_glass_controls_faithful.py`
   (widget interactions, deterministic stepping, pixels, overlays, focus, keyboard, collapse, progress and spinner).
 - Real GPU on a desktop window: `QT_QPA_PLATFORM=cocoa ... pytest -q -rs tests/test_glass_controls_gpu.py

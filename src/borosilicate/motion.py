@@ -13,7 +13,9 @@ __all__ = (
 	'Spring', 'PressFeel', 'POINTER', 'TOUCH', 'PressPhysics', 'SwitchPhysics', 'SliderPhysics', 'SegmentPhysics',
 	'MenuMorph', 'DialogMotion', 'SheetPhysics', 'DEFAULT_FEEL', 'SWITCH_TRAVEL', 'spring_curve', 'band',
 	'REDUCED_MOTION', 'set_reduced_motion', 'prefers_reduced_motion', 'MENU_FALL', 'MENU_INSET', 'MENU_TILT',
-	'SIZES', 'sizeTokens', 'POINTER_PRESS', 'TOUCH_PRESS', 'KEY_HELD', 'HOLD', 'DRAG_THRESHOLD', 'SWITCH_DRAG',
+	'SIZES', 'sizeTokens', 'SIZE_ALIASES', 'BUTTON_SHAPES', 'AUTO_CAPSULE_MIN_HEIGHT', 'normalizeButtonShape',
+	'resolveButtonShape',
+	'POINTER_PRESS', 'TOUCH_PRESS', 'KEY_HELD', 'HOLD', 'DRAG_THRESHOLD', 'SWITCH_DRAG',
 )
 
 #: Press feel: how much longer side growth in pixels, and [stiffness, damping] for press and release.
@@ -53,14 +55,30 @@ SHEET_FLICK = 0.4
 SHEET_SLOP = 4.0
 SHEET_SCROLL_LOCK = 100.0
 
-#: Sizes shared by controls (sm 28, md 32, lg 40): height, horizontal padding, font pixels.
+#: Sizes shared by controls (mini 24, sm 28, md 32, lg 40, xl 52): height, horizontal padding, font pixels.
 SIZES = {
+	'mini': (24.0, 10.0, 12.0),
 	'sm': (28.0, 12.0, 13.0),
 	'md': (32.0, 14.0, 13.0),
 	'lg': (40.0, 16.0, 14.0),
+	'xl': (52.0, 22.0, 16.0),
 }
+#: Names accepted by `sizeTokens` and `setSize` in addition to the short keys above.
+SIZE_ALIASES = {
+	'extra-large': 'xl', 'extra_large': 'xl', 'extralarge': 'xl', 'extra large': 'xl',
+	'small': 'sm', 'regular': 'md', 'large': 'lg',
+}
+#: Button border shapes; `automatic` resolves from size (rounded to regular, capsule from large).
+BUTTON_SHAPES = ('automatic', 'capsule', 'rounded', 'rounded-4', 'circle')
+#: Buttons at or above this height default to a capsule under the automatic shape rule.
+AUTO_CAPSULE_MIN_HEIGHT = 40.0
 #: Typical height used when a control has no explicit size.
 DEFAULT_SIZE = 40.0
+
+
+def _sizeKey(size) -> str:
+	key = str(size).casefold().strip()
+	return SIZE_ALIASES.get(key, key)
 
 
 def sizeTokens(size) -> tuple[float, float, float]:
@@ -69,9 +87,9 @@ def sizeTokens(size) -> tuple[float, float, float]:
 		return DEFAULT_SIZE, 16.0, 14.0
 	if isinstance(size, str):
 		try:
-			return SIZES[size.casefold()]
+			return SIZES[_sizeKey(size)]
 		except KeyError:
-			raise ValueError(f'unknown control size {size!r}; use sm, md, lg') from None
+			raise ValueError(f'unknown control size {size!r}; use {", ".join(SIZES)}') from None
 	height = float(size)
 	if height <= 0:
 		raise ValueError('control size must be above 0')
@@ -79,7 +97,45 @@ def sizeTokens(size) -> tuple[float, float, float]:
 		return height, 12.0, 13.0
 	if height <= 36:
 		return height, 14.0, 13.0
-	return height, 16.0, 14.0
+	if height < 48:
+		return height, 16.0, 14.0
+	return height, 22.0, 16.0
+
+
+def normalizeButtonShape(shape) -> str:
+	"""The canonical shape name (`automatic`, `capsule`, `rounded`, `rounded-4` or `circle`)."""
+	if shape is None or shape == '':
+		return 'automatic'
+	key = str(shape).casefold().strip().replace('_', '-')
+	aliases = {
+		'rounded-rectangle': 'rounded', 'roundedrectangle': 'rounded', 'rectangle': 'rounded', 'rect': 'rounded',
+		'rounded4': 'rounded-4', 'radius-4': 'rounded-4', 'radius4': 'rounded-4', 'rounded-4px': 'rounded-4',
+	}
+	key = aliases.get(key, key)
+	if key not in BUTTON_SHAPES:
+		raise ValueError(f'unknown button shape {shape!r}; use {", ".join(BUTTON_SHAPES)}')
+	return key
+
+
+def resolveButtonShape(shape, size=None, height: float | None = None, *, symbol_only: bool = False) -> str:
+	"""Resolve a button border shape name.
+
+	`automatic` keeps a rounded rectangle through the regular size and turns into a capsule from the large
+	size (`lg`/`xl`, 40 px and up); an explicitly chosen `symbol_only` button becomes a circle. Explicit
+	`capsule`, `rounded`, `rounded-4` and `circle` are returned unchanged.
+	"""
+	key = normalizeButtonShape(shape)
+	if key != 'automatic':
+		return key
+	if symbol_only:
+		return 'circle'
+	if height is None and isinstance(size, str):
+		key_name = _sizeKey(size)
+		if key_name in SIZES:
+			height = SIZES[key_name][0]
+	if height is None:
+		height = DEFAULT_SIZE
+	return 'capsule' if float(height) >= AUTO_CAPSULE_MIN_HEIGHT else 'rounded'
 
 
 #: Reduced motion snaps every spring to its target at once.

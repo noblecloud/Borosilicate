@@ -50,7 +50,15 @@ __all__ = ('DEFAULT_GLASS', 'GLASS_REGULAR', 'GLASS_CLEAR', 'GLASS_FIELD', 'GLAS
 		   'GlassListRow', 'GlassSidebar', 'GlassSwitch', 'GlassToggle', 'GlassSegmentedControl', 'GlassTabBar',
 		   'GlassStepper', 'GlassSheet', 'GlassSpinner', 'GlassActivityIndicator', 'GlassBadge', 'GlassPill',
 		   'GlassNotification', 'GlassToast', 'GlassMediaControls', 'GlassCard', 'GlassTooltip', 'GlassSettingsRow',
-		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile', 'GlassSettingsGroup')
+		   'GlassColorSwatch', 'GlassSparkline', 'GlassChart', 'GlassStatTile', 'GlassWeatherTile', 'GlassSettingsGroup',
+		   'GlassHelpButton', 'GlassDisclosureButton', 'GlassPushDisclosureButton', 'GlassCircularButton',
+		   'GlassSmallSquarePair', 'GlassFlexiblePushButton', 'GlassButtonCluster',
+		   'BUTTON_STYLES', 'TINT_PROMINENCES')
+
+#: Button chrome styles accepted by `buttonStyle=` / `setButtonStyle`.
+BUTTON_STYLES = ('glass', 'filled', 'borderless', 'plain', 'link', 'accessoryBar', 'accessoryBarAction', 'toolbar')
+#: Tint prominence modes accepted by `tintProminence=` / `setTintProminence`.
+TINT_PROMINENCES = ('automatic', 'none', 'secondary', 'primary')
 
 
 def _beadGlass(dark: bool, lift: float):
@@ -584,23 +592,34 @@ class _PressGlassMixin(_PressMixin, _GlassMixin):
 
 
 class _ButtonMixin(_PressGlassMixin):
-	"""Button look: capsule sizes, variant, destructive/tint, loading spinner and width morph."""
+	"""Button look: sizes and shapes, variant/prominence/tint, styles, loading spinner and width morph."""
 
 	_variant = 'glass'
 	_destructive = False
 	_tint = None
 	_loading = False
 	_sizeSpec = None
+	_shape = None
+	_buttonStyle = None
+	_tintProminence = 'automatic'
 
-	def _initButton(self, *, size=None, variant='glass', destructive=False, tint=None, loading=False):
+	def _initButton(self, *, size=None, variant='glass', destructive=False, tint=None, loading=False, shape=None,
+					tintProminence='automatic', buttonStyle=None, bezelStyle=None):
 		self._initPress()
 		requested = str(variant).casefold()
+		if requested in ('glassprominent', 'prominent'):
+			requested = 'filled'
 		if requested not in ('glass', 'filled'):
 			raise ValueError(f'button variant {variant!r} is not glass or filled')
 		self._variant = requested
 		self._destructive = bool(destructive)
 		self._tint = QColor(tint) if tint is not None else None
 		self._loading = bool(loading)
+		self._shape = None
+		if shape is not None:
+			self._shape = motion.normalizeButtonShape(shape)
+		self._tintProminence = self._checkProminence(tintProminence)
+		self._buttonStyle = self._checkButtonStyle(buttonStyle) if buttonStyle is not None else None
 		self._spinnerPhase = 0
 		self._loadSpring = motion.Spring(1.0 if self._loading else 0.0, stiffness=420.0, damping=34.0)
 		self._loadClock = _MotionClock(self, self._loadStep)
@@ -610,23 +629,83 @@ class _ButtonMixin(_PressGlassMixin):
 		self._spinnerTimer.timeout.connect(self._spin)
 		self.setProperty('buttonVariant', self._variant)
 		self.setProperty('destructive', self._destructive)
+		self.setProperty('tintProminence', self._tintProminence)
+		if self._shape is not None:
+			self.setProperty('buttonShape', self._shape)
+		if self._buttonStyle is not None:
+			self.setProperty('buttonStyle', self._buttonStyle)
+			if self._buttonStyle in ('glass', 'filled'):
+				self._variant = self._buttonStyle
+				self.setProperty('buttonVariant', self._variant)
+		if bezelStyle is not None:
+			self.setProperty('bezelStyle', str(bezelStyle))
 		if self._tint is not None:
 			self.setProperty('tint', self._tint.name())
 		if size is not None:
 			self.setSize(size)
 		font = QFont(self.font())
 		font.setWeight(QFont.Weight.Medium)
+		if self._buttonStyle == 'link':
+			font.setUnderline(True)
 		self.setFont(font)
+		if self._buttonStyle == 'link':
+			self.setCursor(Qt.CursorShape.PointingHandCursor)
 		if self._loading:
 			self._startLoading()
 			self._announceLoading()
 		self._syncButtonColors()
 
-	def _syncButtonColors(self):
-		"""Label colours: white on a prominent button, red for destructive, secondary while loading, 40% when disabled."""
+	@staticmethod
+	def _checkProminence(value) -> str:
+		key = str(value).casefold()
+		if key not in TINT_PROMINENCES:
+			raise ValueError(f'tint prominence {value!r} is not one of {", ".join(TINT_PROMINENCES)}')
+		return key
+
+	@staticmethod
+	def _checkButtonStyle(value) -> str:
+		key = str(value).casefold()
+		known = {name.casefold(): name for name in BUTTON_STYLES}
+		if key not in known:
+			raise ValueError(f'button style {value!r} is not one of {", ".join(BUTTON_STYLES)}')
+		return known[key]
+
+	def _effectiveButtonStyle(self) -> str:
+		if self._buttonStyle is not None:
+			return self._buttonStyle
+		return self._variant
+
+	def _effectiveProminence(self) -> str:
+		if self._tintProminence != 'automatic':
+			return self._tintProminence
+		if self._variant == 'filled' or (self._buttonStyle is not None and self._buttonStyle.casefold() == 'filled'):
+			return 'primary'
+		return 'automatic'
+
+	def _prominenceColor(self) -> QColor:
 		dark = _isDark(self)
-		if self._variant == 'filled':
+		if self._destructive:
+			return _role('red', dark)
+		if self._tint is not None and self._tint.isValid():
+			return QColor(self._tint)
+		return _accent(self)
+
+	def _syncButtonColors(self):
+		"""Label colours by style and prominence: white on a primary button, tint/red on secondary, roles otherwise."""
+		dark = _isDark(self)
+		style = self._effectiveButtonStyle().casefold()
+		prom = self._effectiveProminence()
+		primary = prom == 'primary'
+		if style == 'link':
+			color = _role('red', dark) if self._destructive else _accent(self)
+		elif style == 'borderless' or (style == 'plain' and bool(self.property('clusterItem'))):
+			color = _role('red', dark) if self._destructive else _role('secondaryLabel' if style == 'borderless' else 'label', dark)
+		elif style == 'plain':
+			color = _role('red', dark) if self._destructive else _role('label', dark)
+		elif primary:
 			color = QColor(255, 255, 255)
+		elif prom == 'secondary':
+			color = self._prominenceColor()
 		elif self._destructive:
 			color = _role('red', dark)
 		else:
@@ -634,7 +713,7 @@ class _ButtonMixin(_PressGlassMixin):
 		progress = self.loadingProgress()
 		if progress > 0.0:
 			# loading dims the label towards the secondary colour (a prominent button towards 70% white)
-			dim = _withAlpha(color, 0.7) if self._variant == 'filled' else _role('secondaryLabel', dark)
+			dim = _withAlpha(color, 0.7) if primary else _role('secondaryLabel', dark)
 			color = QColor(*(int(round(color.getRgb()[i] + (dim.getRgb()[i] - color.getRgb()[i]) * min(1.0, progress))) for i in range(4)))
 		palette = QPalette(self.palette())
 		for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
@@ -649,10 +728,58 @@ class _ButtonMixin(_PressGlassMixin):
 
 	def setVariant(self, variant: str):
 		variant = str(variant).casefold()
+		if variant in ('glassprominent', 'prominent'):
+			variant = 'filled'
 		if variant not in ('glass', 'filled'):
 			raise ValueError(f'button variant {variant!r} is not glass or filled')
 		self._variant = variant
 		self.setProperty('buttonVariant', variant)
+		self._syncButtonColors()
+		self.update()
+		return self
+
+	def shape(self):
+		"""The configured button shape (`None` keeps the default capsule look, `'automatic'` follows the size rule)."""
+		return self._shape
+
+	def setShape(self, shape):
+		self._shape = None if shape is None else motion.normalizeButtonShape(shape)
+		self.setProperty('buttonShape', self._shape)
+		self.updateGeometry()
+		self.update()
+		return self
+
+	def buttonStyle(self):
+		return self._buttonStyle
+
+	def setButtonStyle(self, buttonStyle):
+		if buttonStyle is None:
+			self._buttonStyle = None
+			self.setProperty('buttonStyle', None)
+		else:
+			self._buttonStyle = self._checkButtonStyle(buttonStyle)
+			self.setProperty('buttonStyle', self._buttonStyle)
+			if self._buttonStyle in ('glass', 'filled'):
+				self._variant = self._buttonStyle
+				self.setProperty('buttonVariant', self._variant)
+		font = QFont(self.font())
+		font.setUnderline(self._buttonStyle == 'link')
+		self.setFont(font)
+		if self._buttonStyle == 'link':
+			self.setCursor(Qt.CursorShape.PointingHandCursor)
+		else:
+			self.unsetCursor()
+		self._syncButtonColors()
+		self.updateGeometry()
+		self.update()
+		return self
+
+	def tintProminence(self) -> str:
+		return self._tintProminence
+
+	def setTintProminence(self, prominence: str):
+		self._tintProminence = self._checkProminence(prominence)
+		self.setProperty('tintProminence', self._tintProminence)
 		self._syncButtonColors()
 		self.update()
 		return self
@@ -676,6 +803,7 @@ class _ButtonMixin(_PressGlassMixin):
 			self.setProperty('tint', self._tint.name())
 		else:
 			self.setProperty('tint', None)
+		self._syncButtonColors()
 		self.update()
 		return self
 
@@ -786,6 +914,10 @@ class _ButtonMixin(_PressGlassMixin):
 		hint = super().sizeHint()
 		text = self.text() if hasattr(self, 'text') else ''
 		height, pad, _ = motion.sizeTokens(self._sizeSpec)
+		shape = self._resolvedShape(height)
+		if shape == 'circle':
+			side = int(round(height)) if self._sizeSpec is not None else max(hint.width(), hint.height(), int(round(height)))
+			return QSize(side, side)
 		if text:
 			width = self.fontMetrics().horizontalAdvance(text) + int(round(pad * 2))
 			return QSize(max(hint.width(), width) + int(round(self._loadingExtra())), int(round(height)) if self._sizeSpec is not None else hint.height())
@@ -794,6 +926,15 @@ class _ButtonMixin(_PressGlassMixin):
 			side = int(round(height)) if self._sizeSpec is not None else max(hint.height(), int(round(height)))
 			return QSize(max(hint.width(), side), side)
 		return QSize(max(hint.width(), int(round(height))), int(round(height))) if self._sizeSpec is not None else hint
+
+	def _resolvedShape(self, height: float | None = None):
+		"""The effective border shape: None for the legacy default capsule, else rounded/capsule/rounded-4/circle."""
+		if self._shape is None:
+			return None
+		has_label = bool(self.text()) if hasattr(self, 'text') else False
+		icon = self.icon() if hasattr(self, 'icon') else None
+		symbol_only = bool(self.property('buttonSymbolOnly')) or (not has_label and icon is not None and not icon.isNull())
+		return motion.resolveButtonShape(self._shape, self._sizeSpec, height=height, symbol_only=symbol_only)
 
 	def controlSize(self):
 		return self._sizeSpec
@@ -826,7 +967,9 @@ class _ButtonMixin(_PressGlassMixin):
 			painter.setOpacity(min(1.0, progress * 1.2))
 			cx, cy = self._loadingPos().x(), self._loadingPos().y()
 			r = max(5.0, min(8.0, self.height() * 0.22)) * (0.55 + 0.45 * min(1.0, progress))
-			pen = QPen(_role('secondaryLabel', _isDark(self)) if self._variant != 'filled' else QColor(255, 255, 255, 220), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+			spinner_color = (QColor(255, 255, 255, 220) if (self._effectiveProminence() == 'primary'
+				or self._variant == 'filled') else _role('secondaryLabel', _isDark(self)))
+			pen = QPen(spinner_color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
 			painter.setPen(pen)
 			rect = QRectF(cx - r, cy - r, r * 2, r * 2)
@@ -838,18 +981,265 @@ class _ButtonMixin(_PressGlassMixin):
 
 class GlassPushButton(_ButtonMixin, QPushButton):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, size=None, variant='glass',
-				 destructive=False, tint=None, loading=False, **kwargs):
+				 destructive=False, tint=None, loading=False, shape=None, tintProminence='automatic',
+				 buttonStyle=None, bezelStyle=None, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.configureGlass(glass, radius, squircle)
-		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading)
+		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading, shape=shape,
+						 tintProminence=tintProminence, buttonStyle=buttonStyle, bezelStyle=bezelStyle)
 
 
 class GlassToolButton(_ButtonMixin, QToolButton):
 	def __init__(self, *args, glass=DEFAULT_GLASS, radius=None, squircle=None, size=None, variant='glass',
-				 destructive=False, tint=None, loading=False, **kwargs):
+				 destructive=False, tint=None, loading=False, shape=None, tintProminence='automatic',
+				 buttonStyle=None, bezelStyle=None, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.configureGlass(glass, radius, squircle)
-		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading)
+		self._initButton(size=size, variant=variant, destructive=destructive, tint=tint, loading=loading, shape=shape,
+						 tintProminence=tintProminence, buttonStyle=buttonStyle, bezelStyle=bezelStyle)
+
+
+def _drawChevron(widget: QWidget, painter: QPainter, down: bool):
+	"""Paint a small disclosure chevron centred in the widget in the current label colour."""
+	if not widget.isEnabled():
+		painter.setOpacity(painter.opacity() * 0.45)
+	color = _role('secondaryLabel', _isDark(widget))
+	s = max(4.0, min(widget.width(), widget.height()) * 0.22)
+	cx, cy = widget.width() / 2.0, widget.height() / 2.0
+	path = QPainterPath()
+	if down:
+		path.moveTo(cx - s, cy - s * 0.5)
+		path.lineTo(cx, cy + s * 0.5)
+		path.lineTo(cx + s, cy - s * 0.5)
+	else:
+		path.moveTo(cx - s * 0.5, cy - s)
+		path.lineTo(cx + s * 0.5, cy)
+		path.lineTo(cx - s * 0.5, cy + s)
+	painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+	painter.setBrush(Qt.BrushStyle.NoBrush)
+	painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+	painter.drawPath(path)
+
+
+class _ChevronMixin:
+	def paintEvent(self, event):
+		super().paintEvent(event)
+		painter = QPainter(self)
+		try:
+			_drawChevron(self, painter, self.isChecked() or bool(self.property('chevronDown')))
+		finally:
+			painter.end()
+
+
+class GlassHelpButton(GlassPushButton):
+	"""A circular help button with a centred question mark (one per view; never in a toolbar)."""
+
+	def __init__(self, parent=None, *, size='md', glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+		super().__init__('?', parent, glass=glass, radius=radius, squircle=squircle, size=size, shape='circle', **kwargs)
+		side = max(MIN_HIT_TARGET, int(round(motion.sizeTokens(size)[0])))
+		self.setFixedSize(side, side)
+		self.setToolTip('Help')
+		self.setAccessibleName('Help')
+
+
+class GlassDisclosureButton(_ChevronMixin, GlassToolButton):
+	"""A bare disclosure chevron with no button backing; check it to point the chevron down."""
+
+	def __init__(self, parent=None, *, size='mini', glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+		super().__init__(parent, glass=glass, radius=radius, squircle=squircle, size=size, buttonStyle='borderless', **kwargs)
+		self.setCheckable(True)
+		side = max(MIN_HIT_TARGET, int(round(motion.sizeTokens(size)[0])))
+		self.setFixedSize(side, side)
+		self.setAccessibleName('Disclosure')
+
+
+class GlassPushDisclosureButton(_ChevronMixin, GlassPushButton):
+	"""A rounded-square push disclosure button with a centred chevron; check it to point down."""
+
+	def __init__(self, parent=None, *, size='sm', glass=DEFAULT_GLASS, radius=None, squircle=None, **kwargs):
+		super().__init__('', parent, glass=glass, radius=radius, squircle=squircle, size=size, shape='rounded',
+						 bezelStyle='pushDisclosure', **kwargs)
+		self.setCheckable(True)
+		side = max(MIN_HIT_TARGET, int(round(motion.sizeTokens(size)[0])))
+		self.setFixedSize(side, side)
+		self.setAccessibleName('Expand')
+
+
+class GlassCircularButton(GlassPushButton):
+	"""A circular action button for a single symbol or short value; stays square as its size changes."""
+
+	def __init__(self, *args, size='md', **kwargs):
+		kwargs.setdefault('shape', 'circle')
+		kwargs['size'] = size
+		super().__init__(*args, **kwargs)
+		self._syncCircleSize()
+
+	def _syncCircleSize(self):
+		side = max(MIN_HIT_TARGET, int(round(motion.sizeTokens(self._sizeSpec)[0])))
+		self.setFixedSize(side, side)
+
+	def setSize(self, size):
+		super().setSize(size)
+		if hasattr(self, '_sizeSpec'):
+			self._syncCircleSize()
+		return self
+
+
+class GlassSmallSquarePair(QWidget):
+	"""A compact pair of outlined square buttons (plus/minus by default) for increment and decrement actions."""
+
+	def __init__(self, parent=None, *, first='+', second='−', glass=DEFAULT_GLASS, spacing=2, **kwargs):
+		super().__init__(parent)
+		layout = QHBoxLayout(self)
+		layout.setContentsMargins(0, 0, 0, 0)
+		layout.setSpacing(int(spacing))
+		self.firstButton = GlassPushButton(str(first), self, glass=glass, size='mini', shape='rounded-4',
+											bezelStyle='smallSquare', **kwargs)
+		self.secondButton = GlassPushButton(str(second), self, glass=glass, size='mini', shape='rounded-4',
+											bezelStyle='smallSquare', **kwargs)
+		self.plusButton = self.firstButton
+		self.minusButton = self.secondButton
+		for button in (self.firstButton, self.secondButton):
+			button.setFixedSize(MIN_HIT_TARGET, MIN_HIT_TARGET)
+			layout.addWidget(button)
+		self.firstButton.setAccessibleName('Increase' if str(first) == '+' else (str(first) or 'Button'))
+		self.secondButton.setAccessibleName('Decrease' if str(second) in ('−', '-') else (str(second) or 'Button'))
+		self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+	def sizeHint(self) -> QSize:
+		return QSize(MIN_HIT_TARGET * 2 + 2, MIN_HIT_TARGET)
+
+
+class GlassFlexiblePushButton(GlassPushButton):
+	"""A push button sized for a multi-line label (text separated by newlines or wrapped at its width)."""
+
+	def __init__(self, text='', parent=None, **kwargs):
+		kwargs.setdefault('shape', 'rounded')
+		super().__init__(str(text), parent, **kwargs)
+
+	def _lines(self):
+		lines = str(self.text()).split('\n')
+		return lines or ['']
+
+	def _multilineMetrics(self):
+		height, pad, _ = motion.sizeTokens(self._sizeSpec)
+		metrics = QFontMetrics(self.font())
+		lines = self._lines()
+		text_width = max((metrics.horizontalAdvance(line) for line in lines), default=0)
+		vpad = max(10.0, pad * 0.7)
+		need_height = int(round(metrics.lineSpacing() * len(lines) + vpad * 2))
+		if self._sizeSpec is not None:
+			need_height = max(need_height, int(round(height)))
+		need_width = int(round(text_width + pad * 2))
+		return need_width, need_height
+
+	def sizeHint(self) -> QSize:
+		super_hint = super().sizeHint()
+		width, height = self._multilineMetrics()
+		return QSize(max(super_hint.width(), width), max(super_hint.height(), height))
+
+	def minimumSizeHint(self) -> QSize:
+		return self.sizeHint()
+
+	def setSize(self, size):
+		super().setSize(size)
+		width, height = self._multilineMetrics()
+		self.setMinimumHeight(height)
+		self.setMaximumHeight(16777215)
+		self.updateGeometry()
+		return self
+
+	def _drawCustomLabel(self, option, painter) -> bool:
+		if '\n' not in str(self.text()):
+			return False
+		painter.save()
+		try:
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+			painter.setFont(option.font if hasattr(option, 'font') else self.font())
+			color = self.palette().color(QPalette.ColorRole.ButtonText)
+			if not self.isEnabled():
+				color.setAlphaF(color.alphaF() * 0.55)
+			if self._effectiveProminence() == 'primary' or self._effectiveButtonStyle().casefold() == 'filled':
+				color = QColor(255, 255, 255) if self.isEnabled() else QColor(255, 255, 255, 140)
+			painter.setPen(color)
+			metrics = QFontMetrics(self.font())
+			lines = self._lines()
+			total = metrics.lineSpacing() * len(lines)
+			top = (self.height() - total) / 2.0
+			shift, opacity = self._labelShift()
+			painter.setOpacity(painter.opacity() * opacity)
+			for i, line in enumerate(lines):
+				line_rect = QRectF(shift, top + i * metrics.lineSpacing(), self.width(), metrics.lineSpacing())
+				painter.drawText(line_rect, int(Qt.AlignmentFlag.AlignCenter), line)
+		finally:
+			painter.restore()
+		return True
+
+
+class GlassButtonCluster(_GlassMixin, QFrame):
+	"""A cluster of buttons sharing one glass capsule (toolbar item groups, floating action clusters)."""
+
+	def __init__(self, parent=None, buttons=None, glass=DEFAULT_GLASS, radius=None, squircle=None, *,
+				 spacing=2, padding=3, buttonStyle='plain'):
+		super().__init__(parent)
+		self.setFrameShape(QFrame.Shape.NoFrame)
+		self._buttons = []
+		self._buttonStyle = buttonStyle
+		self._layout = QHBoxLayout(self)
+		self._layout.setContentsMargins(int(padding), int(padding), int(padding), int(padding))
+		self._layout.setSpacing(int(spacing))
+		self.configureGlass(glass, radius, squircle)
+		for button in buttons or []:
+			self.addButton(button)
+		self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+
+	def _prepareButton(self, button):
+		button.setProperty('clusterItem', True)
+		if isinstance(button, _ButtonMixin):
+			button.setButtonStyle(self._buttonStyle)
+		return button
+
+	def addButton(self, button=None, *, text='', icon=None, tooltip='', checkable=False):
+		"""Add an existing button/widget, or create a flat toolbar button on the cluster face."""
+		if isinstance(button, QWidget):
+			widget = button
+			if isinstance(widget, _ButtonMixin):
+				self._prepareButton(widget)
+		else:
+			widget = GlassToolButton(self)
+			if isinstance(button, str) and button and not text:
+				text = button
+			if icon is not None:
+				widget.setIcon(icon)
+			if text:
+				widget.setText(str(text))
+			if icon is not None and text:
+				widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+			elif icon is not None:
+				widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+			else:
+				widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+			if checkable:
+				widget.setCheckable(True)
+			if tooltip:
+				widget.setToolTip(str(tooltip))
+			self._prepareButton(widget)
+		if widget.parentWidget() is not self:
+			widget.setParent(self)
+		self._layout.addWidget(widget)
+		if widget not in self._buttons:
+			self._buttons.append(widget)
+		return widget
+
+	def addWidget(self, widget):
+		return self.addButton(widget)
+
+	def buttons(self) -> list:
+		return list(self._buttons)
+
+	def sizeHint(self) -> QSize:
+		return self._layout.sizeHint()
 
 
 class GlassLineEdit(_PressGlassMixin, QLineEdit):
@@ -1698,6 +2088,8 @@ class GlassToolBar(_GlassMixin, QToolBar):
 
 	def _styleToolButton(self, child):
 		if isinstance(child, QToolButton):
+			if child.property('clusterItem'):
+				return
 			if child.property('glass') in (None, False, '', 'off', 'none', 'false'):
 				child.setProperty('glass', _glassValue(self.property('glass')))
 				raw_radius = self.property('glassRadius')
@@ -1752,6 +2144,31 @@ class GlassToolBar(_GlassMixin, QToolBar):
 		spacer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 		self.addWidget(spacer)
 		return spacer
+
+	def addButtonGroup(self, buttons=None, **kwargs) -> GlassButtonCluster:
+		"""Add a group of toolbar buttons sharing one glass capsule; returns the `GlassButtonCluster`."""
+		glass = _glassValue(self.property('glass'))
+		if glass in (None, False, '', 'off', 'none', 'false'):
+			glass = DEFAULT_GLASS
+		cluster = GlassButtonCluster(self, buttons=buttons, glass=glass, **kwargs)
+		self.addWidget(cluster)
+		return cluster
+
+	def addLabel(self, text: str = '', role_name: str = 'secondaryLabel') -> QLabel:
+		"""Add a plain, unglassed text label (toolbar status/title copy sits on the bar, not on glass)."""
+		label = QLabel(str(text), self)
+		font = QFont(label.font())
+		font.setPixelSize(12)
+		font.setWeight(QFont.Weight.Medium)
+		label.setFont(font)
+		label.setProperty('glass', None)
+		color = _role(role_name, _isDark(self))
+		palette = label.palette()
+		for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+			palette.setColor(part, color)
+		label.setPalette(palette)
+		self.addWidget(label)
+		return label
 
 	def _stepFocus(self, current: QToolButton, key) -> bool:
 		buttons = self._toolButtons()
