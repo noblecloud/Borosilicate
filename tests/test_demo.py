@@ -371,7 +371,10 @@ def test_wallpaper_studio_palette_and_texture():
 
 
 def test_ui_font_is_installed(app, window):
-	assert app.font().family() in QFontDatabase.families()
+	families = QFontDatabase.families()
+	if not families:
+		pytest.skip('this Qt platform reports no font families')
+	assert app.font().family() in families
 
 
 @pytest.mark.parametrize('dark', [False, True])
