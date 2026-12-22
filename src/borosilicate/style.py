@@ -874,10 +874,21 @@ class GlassStyle(QProxyStyle):
 		dark = _isDark(widget)
 		rad = max(0.0, min(radius - 0.5, r.width() / 2.0, r.height() / 2.0))
 		grad = QLinearGradient(r.topLeft(), r.bottomLeft())
+		if not dark:
+			# A cool keyline gives light glass a clean silhouette over pale cards; the white top rim then reads as specular.
+			key = QColor(38, 48, 62)
+			key.setAlphaF(0.14 * max(0.0, float(strength)))
+			path = roundedPath(r, rad, self._squircle(widget) if squircle is None else squircle)
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(key, 1.0))
+			painter.drawPath(path)
+			painter.restore()
 		if dark:
 			top, mid, low = QColor(255, 255, 255, 96), QColor(255, 255, 255, 20), QColor(255, 255, 255, 34)
 		else:
-			top, mid, low = QColor(255, 255, 255, 235), QColor(255, 255, 255, 40), QColor(0, 0, 0, 26)
+			top, mid, low = QColor(255, 255, 255, 250), QColor(255, 255, 255, 60), QColor(38, 48, 62, 52)
 		for stop, color in ((0.0, top), (0.45, mid), (1.0, low)):
 			color = QColor(color)
 			color.setAlphaF(color.alphaF() * strength)

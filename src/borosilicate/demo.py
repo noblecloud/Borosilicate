@@ -50,12 +50,12 @@ UI_FONTS = ('Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Noto 
 
 #: Demo card/field glass: the kit's regular/dark materials with the middle colour split turned down so pale backdrops
 #: never produce pastel banding in a card bevel.
-DEMO_GLASS_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.109162, 'blur': 0.008, 'depth': 0.20,
-                    'bend': 0.70, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.10, 'haze': 0.16, 'shine': 0.62}
+DEMO_GLASS_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#f2f7ff', 'tint-amount': 0.52, 'blur': 0.012, 'depth': 0.26,
+                    'bend': 0.90, 'dispersion': 0.08, 'middle-dispersion': 0.12, 'saturate': 1.05, 'haze': 0.05, 'shine': 1.50}
 DEMO_GLASS_DARK = {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116, 'depth': 0.22,
                    'bend': 0.80, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.15, 'haze': 0.36, 'shine': 0.44}
-DEMO_FIELD_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.14, 'blur': 0.008, 'depth': 0.18,
-                    'bend': 0.75, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.20, 'haze': 0.14, 'shine': 0.80}
+DEMO_FIELD_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#f2f7ff', 'tint-amount': 0.42, 'blur': 0.010, 'depth': 0.20,
+                    'bend': 0.82, 'dispersion': 0.08, 'middle-dispersion': 0.12, 'saturate': 1.05, 'haze': 0.06, 'shine': 1.15}
 
 #: (key, title, subtitle) for each section, in sidebar order.
 SECTIONS = (
@@ -150,12 +150,12 @@ def generate_wallpaper(w, h, dark):
 	"""A clean studio backdrop as a 2x QImage: gradient, two low glows, a drafting grid, three arcs, a wordmark and a vignette."""
 	w, h = max(16, int(w)), max(16, int(h))
 	image = QImage(w * 2, h * 2, QImage.Format.Format_ARGB32_Premultiplied)
-	image.fill(QColor('#0b0d10') if dark else QColor('#e8e1d5'))
+	image.fill(QColor('#0b0d10') if dark else QColor('#eae4d9'))
 	painter = QPainter(image)
 	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.TextAntialiasing)
 	painter.scale(2, 2)
 	gradient = QLinearGradient(0, 0, 0, h)
-	stops = [(0.0, '#0b0d10'), (0.55, '#0e1116'), (1.0, '#12161c')] if dark else [(0.0, '#e8e1d5'), (0.55, '#e0d8ca'), (1.0, '#d8cfbf')]
+	stops = [(0.0, '#0b0d10'), (0.55, '#0e1116'), (1.0, '#12161c')] if dark else [(0.0, '#ebe5da'), (0.55, '#e3dcd0'), (1.0, '#d9d2c5')]
 	for stop, color in stops:
 		gradient.setColorAt(stop, QColor(color))
 	painter.fillRect(QRectF(0, 0, w, h), gradient)
@@ -163,11 +163,11 @@ def generate_wallpaper(w, h, dark):
 		_glow(painter, w * 0.14, h * 0.10, max(w, h) * 0.64, '#2f7f9c', 0.18)
 		_glow(painter, w * 0.88, h * 0.92, max(w, h) * 0.58, '#b0703f', 0.14)
 	else:
-		_glow(painter, w * 0.12, h * 0.08, max(w, h) * 0.68, '#bcd2d8', 0.28)
-		_glow(painter, w * 0.90, h * 0.94, max(w, h) * 0.60, '#cdd3bf', 0.26)
+		_glow(painter, w * 0.12, h * 0.08, max(w, h) * 0.68, '#c6d8e8', 0.28)
+		_glow(painter, w * 0.90, h * 0.94, max(w, h) * 0.60, '#d8d0c2', 0.24)
 	# clean drafting grid: 16 px minor lines, stronger 80 px majors
 	minor, major_every = 16.0, 5
-	ink = QColor(255, 255, 255) if dark else QColor(20, 24, 28)
+	ink = QColor(255, 255, 255) if dark else QColor(24, 30, 40)
 	minor_color = _rgba(ink, 0.075 if dark else 0.075)
 	major_color = _rgba(ink, 0.14 if dark else 0.14)
 	pen_minor = QPen(minor_color, 0.5)
@@ -207,7 +207,7 @@ def generate_wallpaper(w, h, dark):
 	vignette = QRadialGradient(QPointF(w * 0.5, h * 0.46), max(w, h) * 0.80)
 	vignette.setColorAt(0.0, QColor(0, 0, 0, 0))
 	vignette.setColorAt(0.58, QColor(0, 0, 0, 0))
-	vignette.setColorAt(1.0, QColor(0, 0, 0, 90) if dark else QColor(50, 42, 32, 28))
+	vignette.setColorAt(1.0, QColor(0, 0, 0, 90) if dark else QColor(36, 44, 58, 24))
 	painter.setPen(Qt.PenStyle.NoPen)
 	painter.setBrush(vignette)
 	painter.drawRect(QRectF(0, 0, w, h))
@@ -384,6 +384,11 @@ class LabPage(QWidget):
 			spec['depth'] = float(entry['depth'])
 		if entry.get('tint') is not None:
 			spec['tint-amount'] = float(entry['tint'])
+		if not getattr(self, 'dark', False):
+			# Pale panes need a little more body over the light studio paper; dark keeps the transparent looks.
+			spec.setdefault('tint', '#ffffff')
+			spec['tint-amount'] = max(float(spec.get('tint-amount', 0.0)), 0.20)
+			spec['shine'] = max(float(spec.get('shine', 1.0)), 1.10)
 		return spec
 
 	def _create_panes(self):
