@@ -117,7 +117,7 @@ uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unuse
 uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
 uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
 uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
-uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
+uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share; spectral split share; bevel gather
 uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
 uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
 uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
@@ -256,6 +256,7 @@ void main() {
     float bend = min(uLens.y, 1.0);
     float u = 1.0 - x;
     float pull = bend * depth * snell(x);
+    if (uRimDisp.w > 0.0) pull -= uRimDisp.w * bend * depth * x * sin(3.14159265358979 * x);
     float zoom = max(0.25, uLens.z);
     float dispersion = uSplit.x;
     // blur: the base amount, plus `blur-rim` more toward the rim (the soft sample is then mixed in there too)
@@ -283,6 +284,27 @@ void main() {
         }
         v = vibrant(v, uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
+    }
+    if (uRimDisp.z > 0.0) {
+        // full-lens spectral split: seven triangularly weighted R/G/B taps across the pane, faded in by frost
+        float splitMag = uRimDisp.z * shortSide;
+        float splitMix = smoothstep(0.0, 0.35, x);
+        vec2 base = uCard.xy + half_ + f / zoom - o * pull;
+        vec2 rdir = f / max(length(f), 1e-6);
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec2 sp = base + rdir * (s * splitMag);
+            vec3 samp = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * blurW, softLod), softMix);
+            if (uDepthA.x > 0.0 && depthEff > 0.0) {
+                vec3 sd = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * deepW, deepLod), softMix);
+                samp = mix(samp, sd, depthEff);
+            }
+            samp = vibrant(samp, uExtra.z);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, splitMix);
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);
@@ -604,7 +626,7 @@ uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unuse
 uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
 uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
 uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
-uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
+uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share; spectral split share; bevel gather
 uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
 uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
 uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
@@ -807,6 +829,7 @@ void main() {
     float bend = min(uLens.y, 1.0);
     float u = 1.0 - x;
     float pull = bend * depth * snell(x);
+    if (uRimDisp.w > 0.0) pull -= uRimDisp.w * bend * depth * x * sin(3.14159265358979 * x);
     float zoom = max(0.25, uLens.z);
     float dispersion = uSplit.x;
     float rimW = exp(min(sdfN, 0.0) / max(1.0, uExtra.y * shortSide));
@@ -835,6 +858,27 @@ void main() {
         }
         v = vibrant(v, uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
+    }
+    if (uRimDisp.z > 0.0) {
+        // full-lens spectral split: seven triangularly weighted R/G/B taps across the pane, faded in by frost
+        float splitMag = uRimDisp.z * shortSide;
+        float splitMix = smoothstep(0.0, 0.35, x);
+        vec2 base = cen + f / zoom - o * pull;
+        vec2 rdir = f / max(length(f), 1e-6);
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec2 sp = base + rdir * (s * splitMag);
+            vec3 samp = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * blurW, softLod), softMix);
+            if (uDepthA.x > 0.0 && depthEff > 0.0) {
+                vec3 sd = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * deepW, deepLod), softMix);
+                samp = mix(samp, sd, depthEff);
+            }
+            samp = vibrant(samp, uExtra.z);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, splitMix);
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);
@@ -1024,7 +1068,8 @@ def _set_layers(p, s, *, rim_dispersion=True, highlight_angle=True):
 		p.setUniformValue(loc('uDepthB'), float(k3), float(w0), float(w1), float(w2))
 		p.setUniformValue(loc('uDepthC'), float(w3), 0.0, 0.0, 0.0)
 	if rim_dispersion and loc('uRimDisp') >= 0:
-		p.setUniformValue(loc('uRimDisp'), float(s.rimDispersion), float(s.rimDispersionWidth), 0.0, 0.0)
+		p.setUniformValue(loc('uRimDisp'), float(s.rimDispersion), float(s.rimDispersionWidth),
+		                  float(s.spectralSplit), float(s.bevelGather))
 	if highlight_angle and loc('uHighlightAngle') >= 0:
 		if s.highlightAngle is not None:
 			dx, dy = math.cos(float(s.highlightAngle)), math.sin(float(s.highlightAngle))

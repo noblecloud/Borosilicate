@@ -20,7 +20,7 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uDepthA;     // depth blur: radius share, knot 0, knot 1, knot 2
     vec4 uDepthB;     // depth blur: knot 3, width 0, width 1, width 2
     vec4 uDepthC;     // depth blur: width 3, unused, unused, unused
-    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share, unused, unused
+    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share; spectral split share; bevel gather
     vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
@@ -205,6 +205,7 @@ void main() {
     float bend = min(gu.uLens.y, 1.0);
     float u = 1.0 - x;
     float pull = bend * depth * snell(x);
+    if (gu.uRimDisp.w > 0.0) pull -= gu.uRimDisp.w * bend * depth * x * sin(3.14159265358979 * x);
     float zoom = max(0.25, gu.uLens.z);
     float dispersion = gu.uSplit.x;
     // blur: the base amount, plus `blur-rim` more toward the rim (the soft sample is then mixed in there too)
@@ -232,6 +233,27 @@ void main() {
         }
         v = vibrant(v, gu.uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
+    }
+    if (gu.uRimDisp.z > 0.0) {
+        // full-lens spectral split: seven triangularly weighted R/G/B taps across the pane, faded in by frost
+        float splitMag = gu.uRimDisp.z * shortSide;
+        float splitMix = smoothstep(0.0, 0.35, x);
+        vec2 base = gu.uCard.xy + half_ + f / zoom - o * pull;
+        vec2 rdir = f / max(length(f), 1e-6);
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec2 sp = base + rdir * (s * splitMag);
+            vec3 samp = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * blurW, softLod), softMix);
+            if (gu.uDepthA.x > 0.0 && depthEff > 0.0) {
+                vec3 sd = mix(groundAt(sp, 0.0), blur13(sp, 0.5 * deepW, deepLod), softMix);
+                samp = mix(samp, sd, depthEff);
+            }
+            samp = vibrant(samp, gu.uExtra.z);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, splitMix);
     }
     float grey = dot(shown, LUMA);
     shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);

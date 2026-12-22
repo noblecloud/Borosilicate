@@ -110,7 +110,7 @@ def _snellTable(style):
 
 
 def _pack_layers(buf, base, s):
-	"""Pack the opt-in shadow, depth-blur, rim-dispersion and highlight-angle layers from a Glass style."""
+	"""Pack the opt-in shadow, depth-blur, rim-dispersion, spectral-split, bevel-gather and highlight-angle layers from a Glass style."""
 	ox, oy = s.shadowOffset
 	_pack_vec4(buf, base, 'uShadow', (ox, oy + s.shadowHeight, s.shadowSize, s.shadowAlpha))
 	rx, ry = s.ringShadowOffset
@@ -121,7 +121,7 @@ def _pack_layers(buf, base, s):
 	_pack_vec4(buf, base, 'uDepthA', (s.depthBlur, k0, k1, k2))
 	_pack_vec4(buf, base, 'uDepthB', (k3, w0, w1, w2))
 	_pack_vec4(buf, base, 'uDepthC', (w3, 0.0, 0.0, 0.0))
-	_pack_vec4(buf, base, 'uRimDisp', (s.rimDispersion, s.rimDispersionWidth, 0.0, 0.0))
+	_pack_vec4(buf, base, 'uRimDisp', (s.rimDispersion, s.rimDispersionWidth, s.spectralSplit, s.bevelGather))
 	if s.highlightAngle is not None:
 		dx, dy = math.cos(float(s.highlightAngle)), math.sin(float(s.highlightAngle))
 		use = 1.0

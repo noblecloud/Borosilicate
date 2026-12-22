@@ -214,6 +214,12 @@ with `grabFramebuffer()` under `WA_DontShowOnScreen`. Counts come from `GpuGroun
   retained captures and recaptures at the new size (all exercised by the non-activating OpenGL capture tests).
 - No OpenGL frame-time speedup is claimed from these runs; the measured saving is the capture and texel counts.
 
+## Spectral split and bevel gather
+
+The opt-in `spectral-split` and `bevel-gather` layers share the existing uniform block: their strengths are packed in
+the spare `uRimDisp.z` and `uRimDisp.w` components, so `UNIFORM_BLOCK_SIZE` stays 5792 and the `uRimDisp` offset stays
+320. All shader UBO blocks and `.qsb` packs match the same layout.
+
 ## Adaptive readability on the GPU tiers
 
 Adaptive readability is opt-in (`adaptive=True`, off by default) and default rendering is unchanged: with no look

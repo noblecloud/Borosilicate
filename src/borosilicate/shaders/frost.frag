@@ -20,7 +20,7 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uDepthA;     // depth blur: radius share, knot 0, knot 1, knot 2
     vec4 uDepthB;     // depth blur: knot 3, width 0, width 1, width 2
     vec4 uDepthC;     // depth blur: width 3, unused, unused, unused
-    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share, unused, unused
+    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share; spectral split share; bevel gather
     vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)

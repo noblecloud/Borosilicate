@@ -195,6 +195,8 @@ class Glass:
 	depthBlurWidths: tuple[float, float, float, float] = (0.25, 0.6, 0.9, 1.0)    # active share of depthBlur at each knot
 	rimDispersion: float = 0.0                                # rim-only 7-tap fringe displacement, share of the short side (0 off)
 	rimDispersionWidth: float = 0.05                          # rim-only dispersion band width, share of the short side
+	spectralSplit: float = 0.0                                # opt-in full-lens 7-tap spectral split displacement, share of the short side (0 off)
+	bevelGather: float = 0.0                                  # opt-in bevel gather strength, 0..1 (0 off)
 
 	@property
 	def ringShadowBlurRadius(self) -> float:
@@ -213,10 +215,11 @@ class Glass:
 		        or (self.blurFill > 0.0 and (self.blurFillLighten > 0.0 or self.blurFillDarken > 0.0 or self.blurFillNormal > 0.0))
 		        or self.highlightAmount > 0.0
 		        or self.shadowAlpha > 0.0 or self.ringShadowAlpha > 0.0
-		        or self.depthBlur > 0.0 or self.rimDispersion > 0.0)
+		        or self.depthBlur > 0.0 or self.rimDispersion > 0.0
+		        or self.spectralSplit > 0.0 or self.bevelGather > 0.0)
 
 	def key(self) -> tuple:
-		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias, self.highlightAngle, self.shadowOffset, self.shadowSize, self.shadowHeight, self.shadowAlpha, self.ringShadowWidth, self.ringShadowBlur, self.ringShadowOffset, self.ringShadowAlpha, self.ringShadowMask, self.depthBlur, self.depthBlurKnots, self.depthBlurWidths, self.rimDispersion, self.rimDispersionWidth)
+		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias, self.highlightAngle, self.shadowOffset, self.shadowSize, self.shadowHeight, self.shadowAlpha, self.ringShadowWidth, self.ringShadowBlur, self.ringShadowOffset, self.ringShadowAlpha, self.ringShadowMask, self.depthBlur, self.depthBlurKnots, self.depthBlurWidths, self.rimDispersion, self.rimDispersionWidth, self.spectralSplit, self.bevelGather)
 
 
 SNELL_INDEX = 1.5   # glass
@@ -481,7 +484,7 @@ KNOWN_KEYS = ('style', 'look', 'tint', 'tint-amount', 'blur', 'refraction', 'shi
               'ring-shadow-width', 'ring-shadow-blur', 'ring-shadow-blur-radius', 'ring-shadow-offset',
               'ring-shadow-alpha', 'ring-shadow-opacity', 'ring-shadow-mask',
               'depth-blur', 'depth-blur-knots', 'depth-blur-widths', 'depth-blur-distances', 'depth-blur-alphas',
-              'rim-dispersion', 'rim-dispersion-width')
+              'rim-dispersion', 'rim-dispersion-width', 'spectral-split', 'bevel-gather')
 KNOWN_LOOKS = ('thin',)
 
 
@@ -603,12 +606,17 @@ def decode(value: Any) -> Glass | None:
 			('ring-shadow-width', 'ringShadowWidth'), ('ring-shadow-blur', 'ringShadowBlur'),
 			('ring-shadow-blur-radius', 'ringShadowBlur'),
 			('depth-blur', 'depthBlur'), ('rim-dispersion', 'rimDispersion'),
-			('rim-dispersion-width', 'rimDispersionWidth')):
+			('rim-dispersion-width', 'rimDispersionWidth'), ('spectral-split', 'spectralSplit')):
 		if key in value:
 			number = float(value[key])
 			if not math.isfinite(number) or number < 0:
 				raise ValueError(f'glass {key} must be a finite number zero or more, not {value[key]!r}')
 			fields[name] = number
+	if 'bevel-gather' in value:
+		number = float(value['bevel-gather'])
+		if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+			raise ValueError(f'glass bevel-gather must be a finite number between 0 and 1, not {value["bevel-gather"]!r}')
+		fields['bevelGather'] = number
 	for key, name in (('shadow-alpha', 'shadowAlpha'), ('ring-shadow-alpha', 'ringShadowAlpha'),
 			('ring-shadow-opacity', 'ringShadowAlpha')):
 		if key in value:
@@ -1074,7 +1082,13 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 			return fast
 	# How far in the ground is drawn: a ray straight down through the squircle bevel, bent by Snell's law
 	# (`snellProfile`), scaled by `bend`. The corners need no boost: the profile already bends them from both sides.
-	pull = min(glass.bend, 1.0) * depth * np.interp(x, np.linspace(0, 1, SNELL_LUT), edgeTable(glass.edge)).astype(np.float32)
+	bend = min(float(glass.bend), 1.0)
+	pull = bend * depth * np.interp(x, np.linspace(0, 1, SNELL_LUT), edgeTable(glass.edge)).astype(np.float32)
+	if glass.bevelGather > 0.0:
+		# Opt-in bevel gather: a narrow band whose sine bump pulls the sampled backdrop inward, opposite the
+		# Snell bevel's outward pull, and composes with it instead of replacing it.
+		gather = float(glass.bevelGather) * bend * depth * x * np.sin(np.pi * x)
+		pull = pull - gather
 	channels = []
 	# The bevel is the clear part of the pane and the flat middle is the frosted part: the magnified ground inside the
 	# bevel is read from the sharp picture, and the frost fades in as the surface flattens out. Sampling the blurred
@@ -1101,6 +1115,41 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		               uv_red=np.stack([uvs[0][0], uvs[0][1], np.zeros_like(uvs[0][0])], -1),
 		               uv_green=np.stack([uvs[1][0], uvs[1][1], np.zeros_like(uvs[1][0])], -1),
 		               uv_blue=np.stack([uvs[2][0], uvs[2][1], np.zeros_like(uvs[2][0])], -1))
+	if glass.spectralSplit > 0.0:
+		# Opt-in full-lens spectral split: seven triangularly weighted R/G/B taps across the whole lens, faded
+		# in by the pane's frost weight so clear regions stay a single tap.
+		mag = float(glass.spectralSplit) * short
+		t_split = np.clip(x / 0.35, 0.0, 1.0)
+		split_mix = t_split * t_split * (3.0 - 2.0 * t_split)
+		base_x = pad + w / 2 + fx / zoom - .5 - ox * pull
+		base_y = pad + h / 2 + fy / zoom - .5 - oy * pull
+		r_len = np.maximum(np.hypot(fx, fy), 1e-6)
+		dir_x, dir_y = fx / r_len, fy / r_len
+		planes = [np.ascontiguousarray(big[..., c]) for c in range(3)]
+		soft_planes = [np.ascontiguousarray(soft[..., c]) for c in range(3)]
+		deep_planes = [np.ascontiguousarray(deep[..., c]) for c in range(3)] if deep is not None else None
+		acc_r = np.zeros((h, w), np.float32)
+		acc_g = np.zeros((h, w), np.float32)
+		acc_b = np.zeros((h, w), np.float32)
+		for tap in range(-3, 4):
+			s = tap / 3.0
+			sx, sy = base_x + s * dir_x * mag, base_y + s * dir_y * mag
+			taps = _taps(big.shape[:2], sx, sy)
+			rgb = []
+			for c in range(3):
+				sharp = _gather(planes[c], taps)
+				fuzzy = _gather(soft_planes[c], taps)
+				if deep_planes is not None:
+					fuzzy_deep = _gather(deep_planes[c], taps)
+					fuzzy = fuzzy * (1.0 - eff) + fuzzy_deep * eff
+				rgb.append(sharp * (1 - frost) + fuzzy * frost)
+			if s > 0.0:
+				acc_r += s * rgb[0]
+			if s < 0.0:
+				acc_b += (-s) * rgb[2]
+			acc_g += (1.0 - abs(s)) * rgb[1]
+		disp = np.stack([acc_r * 0.5, acc_g / 3.0, acc_b * 0.5], axis=-1)
+		out = out * (1.0 - split_mix[..., None]) + disp * split_mix[..., None]
 	grey = (out @ np.array((.2126, .7152, .0722), np.float32))[..., None]
 	out = np.clip(grey + (out - grey) * glass.saturate, 0, 1)
 	if glass.blurFill > 0.0 and (glass.blurFillLighten > 0.0 or glass.blurFillDarken > 0.0 or glass.blurFillNormal > 0.0):

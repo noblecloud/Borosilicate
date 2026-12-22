@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Vetrino optical borrows (opt-in, default output unchanged): add `spectral-split` (`Glass.spectralSplit`, default 0)
+  as a full-lens, frost-aware 7-tap triangular RGB spectral split that falls back to a single tap in clear regions, and
+  `bevel-gather` (`Glass.bevelGather`, 0..1, default 0) as a narrow sine gather term over the bevel band composed with
+  the Snell bevel and pulling the sampled backdrop inward. Both are implemented on the CPU liquid path and on the
+  OpenGL and RHI glass/group shaders, packed in the spare `uRimDisp.z`/`uRimDisp.w` components so the 5792-byte UBO
+  layout is unchanged, with rebuilt `.qsb` packs. Add decode/validation, default byte-identical rendering,
+  CPU pixel/parameter sweeps, UBO packing/parity and GPU parity cases; document in `docs/styles.md` and
+  `docs/performance.md`.
 - Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
   sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
   small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`

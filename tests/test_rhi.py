@@ -695,6 +695,23 @@ def test_rhi_and_opengl_tiers_agree(app):
 	assert d_cross < 4.0, f'RHI/OpenGL mean difference {d_cross:.2f}/255'
 
 
+def test_gpu_parity_vetrino_optics_merged_group(app):
+	_need_rhi(app)
+	_need_gl()
+	style = {'style': 'liquid', 'look': 'thin', 'spectral-split': 0.06, 'bevel-gather': 0.6}
+	panes = [(QRectF(60, 50, 150, 110), style, 30, True), (QRectF(190, 70, 150, 110), style, 30, True)]
+	cpu, _, _ = _render(app, panes, gpu=False)
+	for tier in ('rhi', 'opengl'):
+		got, used, failure = _render(app, panes, gpu=True, tier=tier, merge=True)
+		if used != tier:
+			pytest.skip(f'{tier} tier could not start: {failure or "unknown"}')
+		diff = float(np.abs(cpu - got).mean())
+		if diff >= 4.0:
+			save_parity(f'vetrino_optics_{tier}', cpu, rhi=got if tier == 'rhi' else None,
+			            opengl=got if tier == 'opengl' else None)
+		assert diff < 4.0, f'{tier}/CPU mean difference {diff:.2f}/255 (vetrino merged group)'
+
+
 def test_gpu_parity_remaining_material_layers(app):
 	_need_rhi(app)
 	_need_gl()
@@ -706,6 +723,8 @@ def test_gpu_parity_remaining_material_layers(app):
 		('depth_blur', {'style': 'liquid', 'look': 'thin', 'depth-blur': 0.12}),
 		('rim_dispersion', {'style': 'liquid', 'look': 'thin', 'rim-dispersion': 0.06,
 		                    'rim-dispersion-width': 0.08}),
+		('spectral_split', {'style': 'liquid', 'look': 'thin', 'spectral-split': 0.06}),
+		('bevel_gather', {'style': 'liquid', 'look': 'thin', 'bevel-gather': 0.6}),
 		('highlight_angle', {'style': 'liquid', 'look': 'thin', 'highlight-amount': 0.5,
 		                     'highlight-spread': 2.094395102393195, 'highlight-height': 0.5,
 		                     'highlight-offset': -0.5, 'highlight-angle': 0.6}),

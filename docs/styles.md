@@ -119,10 +119,12 @@ noted in the last column.
 | `depth-blur-widths` | `depthBlurWidths` | four floats | `(0.25, 0.6, 0.9, 1.0)` | Active share of `depth-blur` at each knot (0 to 1). |
 | `rim-dispersion` | `rimDispersion` | float | 0.0 | Opt-in rim-only 7-tap dispersion displacement, share of the short side; 0 off. |
 | `rim-dispersion-width` | `rimDispersionWidth` | float | 0.05 | Width of the rim-only dispersion edge band, share of the short side. |
+| `spectral-split` | `spectralSplit` | float | 0.0 | Opt-in full-lens 7-tap spectral split displacement, share of the short side; 0 off. Blended in by the pane's frost weight, so clear regions stay a single tap. |
+| `bevel-gather` | `bevelGather` | float | 0.0 | Opt-in bevel gather strength, 0 to 1; 0 off. A narrow sine bump over the bevel band that pulls the sampled backdrop inward, composed with the Snell bevel. |
 
 Every numeric key must be a number that is zero or more, except `highlight-offset`, `highlight-bias` and
-`highlight-angle`, which accept any finite number (negative included). `shadow-alpha` and `ring-shadow-alpha` are
-opacities from 0 to 1. A negative value for the others raises `ValueError`. A non-number raises whatever `float()`
+`highlight-angle`, which accept any finite number (negative included). `shadow-alpha`, `ring-shadow-alpha` and
+`bevel-gather` are in 0 to 1. A negative value for the others raises `ValueError`. A non-number raises whatever `float()`
 raises. `blur-rim` and `blur-falloff` also act on frost on the GPU. `vibrancy` also acts on frost. `light` must be a
 pair of finite numbers; `shadow-offset`, `ring-shadow-offset` and `depth-blur-knots`/`depth-blur-widths` must be
 finite numbers (the knots strictly increasing); `color` and `face-fill` take the same formats as `tint`.
@@ -138,15 +140,21 @@ outside the pane and an analytic ring-shadow band inside or across the rim. Beca
 CPU face and the GPU draw region expand by `shadowPad(glass, short)` (and the RHI scissor/capture footprint grows
 to match). `depth-blur` adds a four-knot piecewise-linear extra blur from rim to interior, layered over `blur-rim` and
 `blur-falloff` (see `depth-blur-knots`/`depth-blur-widths`). `rim-dispersion` adds a 7-tap triangular RGB fringe only in
-the rim edge band, on top of the bulk per-channel dispersion rather than replacing it.
+the rim edge band, on top of the bulk per-channel dispersion rather than replacing it. `spectral-split` adds a full-lens
+7-tap triangular RGB split whose strength is a share of the short side; it is blended in by the pane's frost weight
+(`smoothstep` over the bevel height), so clear areas fall back to a single tap while the frosted middle splits.
+`bevel-gather` adds a gather term over the bevel band, `strength * bend * depth * x * sin(pi * x)` along the bevel
+height `x` (0 at the rim, 1 at its inner edge), composing with the Snell pull rather than replacing it; it pulls the
+sampled backdrop inward, opposite the normal bevel pull, and leaves the flat middle untouched. `spectral-split` and
+`bevel-gather` are liquid-only. Both default to 0, which renders byte-identically to a style without them.
 
 ### Which keys each tier reads
 
 - CPU frost: `tint`, `tint-amount`, `blur`, `shine`, `depth-blur*`, the `shadow-*`/`ring-shadow-*` layers, and the
   `face-*` layers.
 - CPU liquid: everything above except the GPU-only keys (`refraction` only feeds `bend` in `decode`), including
-  `face-*`, `blur-fill*`, `highlight-*` (with `highlight-angle`), `depth-blur*`, `rim-dispersion*`, `shadow-*` and
-  `ring-shadow-*`.
+  `face-*`, `blur-fill*`, `highlight-*` (with `highlight-angle`), `depth-blur*`, `rim-dispersion*`, `spectral-split`,
+  `bevel-gather`, `shadow-*` and `ring-shadow-*`.
 - GPU liquid: everything except `refraction`.
 - GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`, `depth-blur*`,
   `shadow-*`, `ring-shadow-*`, and `face-*`.
@@ -178,6 +186,12 @@ Strong colour fringes:
 
 ```python
 {'style': 'liquid', 'look': 'thin', 'dispersion': 1.2, 'middle-dispersion': 3.0}
+```
+
+A full-lens spectral split and inward bevel gather:
+
+```python
+{'style': 'liquid', 'look': 'thin', 'spectral-split': 0.06, 'bevel-gather': 0.6}
 ```
 
 A milky pane that refracts less:
