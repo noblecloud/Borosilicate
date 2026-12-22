@@ -273,7 +273,9 @@ launch.
 - **Limits**: 8 members per pass (larger groups chunk in stacking order and warn); frost cards and CPU faces never
   merge; a group uses the first member's lens/tint/Snell and the smallest member's short side for depth (a large
   card's bevel thins when a small card joins); the rim normal uses the merged field gradient rather than the
-  single-card corner normal; no baked SDF cache; each group still copies/mips the whole viewport; the per-member
+  single-card corner normal; no baked SDF cache; each group copies/mips the whole viewport (since changed on the RHI
+  tier: merged groups read a retained region capture, see [performance.md](performance.md#retained-group-capture-rhi-tier));
+  the per-member
   squircle-normalisation branch runs for the whole group when any member is squircle.
 
 ## Frame times: ours vs Apple's (macOS, Apple silicon, 2026-12-18)

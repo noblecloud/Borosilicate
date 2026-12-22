@@ -3,14 +3,14 @@ layout(location = 0) out vec2 vPx;
 layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uView;       // xy: framebuffer size (device px), z: 1 when NDC y points down
     vec4 uCard;       // left, top, width, height (device px)
-    vec4 uShape;      // corner radius (device px), squircle 0/1, unused, unused
-    vec4 uLens;       // depth share, bend, zoom, highlight colour bias
+    vec4 uShape;      // glass/frost: corner radius (device px), squircle 0/1; group: capture rect origin xy, inverse size zw; capture: source viewport size xy, box taps z
+    vec4 uLens;       // depth share, bend, zoom, group capture scale
     vec4 uSplit;      // dispersion, middle dispersion, saturate, blur share
     vec4 uTint;       // rgb, amount
     vec4 uLook;       // haze, shine, light x, light y
     vec4 uExtra;      // blur-rim, blur-falloff, vibrancy, edge-bleed
     vec4 uFill;       // fill rim colour rgb, amount
-    vec4 uFrost;      // blur share of the short side, shine, rim gain, unused
+    vec4 uFrost;      // blur share of the short side, shine, rim gain, highlight colour bias
     vec4 uFace;       // face transfer: white, black, saturation, fill alpha
     vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
     vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal

@@ -9,7 +9,7 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uLook;       // haze, shine, light x, light y
     vec4 uExtra;      // blur-rim, blur-falloff, vibrancy, edge-bleed
     vec4 uFill;       // fill rim colour rgb, amount
-    vec4 uFrost;      // blur share of the short side, shine, rim gain, unused
+    vec4 uFrost;      // blur share of the short side, shine, rim gain, highlight colour bias
     vec4 uFace;       // face transfer: white, black, saturation, fill alpha
     vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
     vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal

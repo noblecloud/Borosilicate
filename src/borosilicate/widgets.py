@@ -183,13 +183,16 @@ class GlassView(QWidget):
 			pane's tone, veil and dim; off by default, so default rendering is unchanged. Pane tone is exposed as
 			`pane.tone`; `adaptiveTone(rect)` resolves the tone for any rectangle. Live GPU readback is not
 			implemented in v1.
+		capture_scale: merged-group backdrop capture resolution on the RHI tier: `'full'` (default, device
+			resolution), `'auto'` (the perceptual chooser picks a coarser bucket when the group's blur hides the
+			difference) or a fixed scale in (0, 1]. See `borosilicate.capture`.
 	"""
 
 	paneMoved = Signal(object)
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, merge: bool = False,
 	             merge_distance: float = 80.0, interactive: bool = True, gpu_tier: str | None = None,
-	             adaptive: bool = False, telemetry=None):
+	             adaptive: bool = False, telemetry=None, capture_scale: float | str = 'full'):
 		super().__init__(parent)
 		self._telemetry = _telemetry.resolve_telemetry(telemetry)
 		self._panes: list[GlassPane] = []
@@ -211,6 +214,7 @@ class GlassView(QWidget):
 		self._interactive = bool(interactive)
 		self._merge = bool(merge)
 		self._mergeDistance = float(merge_distance)
+		self._captureScale = self._normaliseCaptureScale(capture_scale)
 		self._use_gpu = bool(use_gpu)
 		self._gpu_tier_request = gpu_tier
 		self._gpu_tier = 'cpu'
@@ -318,6 +322,12 @@ class GlassView(QWidget):
 		except Exception:
 			return False
 
+	@staticmethod
+	def _normaliseCaptureScale(value):
+		"""Validate a merged-group capture scale the same way the RHI tier does: `'full'`, `'auto'` or a scale in (0, 1]."""
+		from .rhi import RhiGround
+		return RhiGround._normaliseCaptureScale(value)
+
 	def _makeGl(self):
 		from .gpu import GpuGround
 		image = self._buildBackdrop()
@@ -351,6 +361,7 @@ class GlassView(QWidget):
 			view.merge = self._merge
 			view.mergeDistance = self._mergeDistance
 			view._telemetry = self._telemetry
+			view.captureScale = self._captureScale
 			view.failed.connect(self._rhiFailed, Qt.ConnectionType.QueuedConnection)
 			view.lower()
 			view.show()
@@ -623,6 +634,8 @@ class GlassView(QWidget):
 			self._gl.setImage(image)
 			self._gl.merge = self._merge
 			self._gl.mergeDistance = self._mergeDistance
+			if hasattr(self._gl, 'captureScale'):
+				self._gl.captureScale = self._captureScale
 			self._gl.update()
 		else:
 			self._cpuGround = imageToArray(image)
@@ -634,6 +647,8 @@ class GlassView(QWidget):
 				self._resolvePaneAdaptation()
 			self._gl.merge = self._merge
 			self._gl.mergeDistance = self._mergeDistance
+			if hasattr(self._gl, 'captureScale'):
+				self._gl.captureScale = self._captureScale
 			self._gl.update()
 		self.update()
 
@@ -986,6 +1001,15 @@ class GlassView(QWidget):
 
 	mergeDistance = Property(float, _getMergeDistance, _setMergeDistance)
 
+	def _getCaptureScale(self):
+		return self._captureScale
+
+	def _setCaptureScale(self, value):
+		self._captureScale = self._normaliseCaptureScale(value)
+		self._changed()
+
+	captureScale = Property(object, _getCaptureScale, _setCaptureScale)
+
 	def _getInteractive(self) -> bool:
 		return self._interactive
 
@@ -1104,6 +1128,7 @@ class GlassSurface(GlassView):
 
 	def __init__(self, backdrop=None, parent=None, *, use_gpu: bool = True, gpu_tier: str | None = None,
 	             merge: bool = False, merge_distance: float = 80.0, interactive: bool = False,
-	             adaptive: bool = False, telemetry=None):
+	             adaptive: bool = False, telemetry=None, capture_scale: float | str = 'full'):
 		super().__init__(backdrop, parent, use_gpu=use_gpu, merge=merge, merge_distance=merge_distance,
-		                 interactive=interactive, gpu_tier=gpu_tier, adaptive=adaptive, telemetry=telemetry)
+		                 interactive=interactive, gpu_tier=gpu_tier, adaptive=adaptive, telemetry=telemetry,
+		                 capture_scale=capture_scale)

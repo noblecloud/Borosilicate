@@ -107,6 +107,82 @@ the counters. Histories are bounded (`max_samples`, default 240).
 - Merging draws a group of panes in one pass, which does less work than one pass per pane when several panes sit close
   together.
 
+## Retained group capture (RHI tier)
+
+Merged groups on the RHI tier (`QRhiWidget`) no longer copy the whole viewport once per group every frame. Each
+merged group asks for a capture of the scene region it reads: the group's bounding box grown by everything its
+shader can sample (the smooth-min scissor margin, the Snell pull with dispersion, the zoom term, the blur disc with
+room for its coarse mip taps, and the edge bleed). Requests that read the same scene state at the same capture
+scale are served by one capture covering the union of their regions.
+
+A capture is keyed by the state that feeds it: the viewport size, the backdrop image, the capture rect and scale,
+and a digest of every draw below the capture point whose footprint overlaps the region (its geometry, radius,
+corners and style, or its face image). The capture texture and its mip chain are kept in a small LRU cache
+(`RhiGround.captureCacheSize`, default 4 entries) and reused while that key is unchanged:
+
+- a static frame, or one where only the group's own panes move, recaptures nothing;
+- a group above a draw that changed keeps its capture; a group whose region the draw reaches recaptures, and groups
+  that no longer share state split into separate captures;
+- a new backdrop, a changed style or geometry that changes the region, and a resize drop the old capture;
+- the cache never evicts a capture the current frame is using, so it can briefly hold more than its capacity.
+
+The capture pass (`shaders/capture.frag`) copies the rect into a render-target texture with generated mipmaps, box
+filtered with 1, 2, 3 or 4 taps per axis; the group shader maps device pixels through the capture rect (`uShape`) and
+shifts its blur's mip level by the capture scale (`uLens.w`). `RhiGround.frameCaptures` and `captureTotals` record
+the captures, reuses and captured texels per frame. The OpenGL fallback (`borosilicate.gpu`) and the CPU tiers are
+unchanged: the fallback still copies the full viewport once per group per frame.
+
+### Capture scale
+
+`borosilicate.capture` holds the Qt-free capture-scale chooser. `chooseCaptureScale(blur_radius, ...)` returns the
+lowest scale in a fixed bucket set (0.125, 0.25, 0.5, or with 1/3 at a pixel length of a third or less) whose
+Gaussian attenuation `exp(-pi^2 r^2 b^2 / 4)` keeps high-frequency leakage at or under 0.05, falling back to the
+finest bucket. `gaussianLeak` also takes a second blur-fill sample and a face-fill opacity.
+
+`GlassView(capture_scale=...)` (also `GlassSurface`, `RhiGround.captureScale`) selects the capture resolution:
+
+- `'full'` (default): device resolution, unchanged look.
+- `'auto'`: `glassCaptureScale` picks a bucket for the group's style. The renderer's safe mode adds device
+  resolution as the last candidate and keeps a pane whose bevel still reads the backdrop sharply (`blur-rim` under
+  1) at full resolution, because the leak bound only covers the sample the pane blurs. With the shipped materials
+  (blur 0.008 to 0.014) auto therefore stays at full resolution; a liquid style with a wide blur and `blur-rim: 1`
+  is captured coarser.
+- a number in (0, 1]: a fixed capture scale for the merged groups.
+
+### Measurements
+
+Method: a `QRhiWidget` (`RhiGround`, Metal on an Apple silicon Mac, 2x) with a 600 x 400 logical viewport (1200 x
+800 device pixels), four merged groups of three thin liquid panes each, one single liquid pane and one frost pane, a
+high-frequency backdrop, rendered with `grabFramebuffer()` under `WA_DontShowOnScreen` (no window shown). Counts come
+from `RhiGround.frameCaptures` and `captureTotals`, one entry per rendered frame; "before" is one full-viewport copy
+and mip generation per group per frame, as the base commit did.
+
+| case (per frame) | before: copies, texels, mip gens | after: captures (texels) | after: reused (texels) |
+|---|---|---|---|
+| static frame, 4 groups | 4, 3,840,000, 4 | 0 | 1 shared capture, 804,864 |
+| a group's own pane moving | 4, 3,840,000, 4 | 0 | 804,864 |
+| backdrop changing every frame | 4, 3,840,000, 4 | 1, 804,864 | 0 |
+| first frame (cold cache) | 4, 3,840,000, 4 | 1, 804,864 | 0 |
+
+- One shared capture serves all four groups: the union of their regions is 804,864 texels, 21% of the 3,840,000
+  texels four full-viewport copies cost, and 84% of one viewport.
+- With two groups and a card below one of them moving by 1 px each frame (1200 x 800): over 8 frames the affected
+  group captured 8 times and the other group reused its capture 8 times, 979,968 texels captured against 15,360,000
+  for per-group full-viewport copies.
+- Capture scale `'auto'`: a thin liquid group chooses full resolution, recaptures nothing and renders pixel-identical
+  output. A liquid style with `blur: 0.08, blur-rim: 1.0` chooses 0.125: 13,500 texels against 864,000 at full
+  resolution (64x fewer), mean absolute pixel difference 0.67/255, maximum 22/255, 1.8% of pixels over 8/255. An
+  explicit `capture_scale=0.5` on thin `liquid` panes softens the refracted bevel: mean difference 1.58/255, 13.7% of
+  pixels over 8/255, which is why full resolution is the default and `'auto'` refuses to downscale sharp-sampled
+  panes.
+- Pixel parity: with full-resolution region capture the frame matches the previous per-group full-viewport copy to a
+  mean absolute difference of 0.0002/255 (maximum 1/255) on the bench scene, and 0.0/255 (maximum 1/255) with a card
+  below a group moving every frame. The CPU/RHI and RHI/OpenGL parity tests pass.
+- Timing: `grabFramebuffer()` wall time was dominated by the readback and jittered by 1-2 ms between identical runs
+  (three runs of 60 frames: before static median 4.43 to 8.27 ms, after 4.35 to 6.14 ms; moving-pane before 3.78 to
+  4.87 ms, after 4.41 to 6.09 ms). No frame-time speedup is claimed from these runs; the capture and texel counts
+  above are the measured saving.
+
 ## Numbers from the research notes
 
 [glass-merge.md](glass-merge.md) records frame times for the GPU tier, with their context: a 1180 x 820 playground
