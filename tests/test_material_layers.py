@@ -328,11 +328,12 @@ def test_separate_highlight_angle_cpu():
 
 def test_shader_ubo_blocks_identical_and_new_uniforms_present():
 	import re
+	from pathlib import Path
 	names = ['glass.vert', 'ground.frag', 'glass.frag', 'group.frag', 'frost.frag', 'image.frag', 'capture.frag']
 	blocks = []
 	for name in names:
-		text = (model.__file__.rsplit('/', 2)[0] + '/borosilicate/shaders/' + name)
-		source = open(text).read()
+		text = Path(model.__file__).resolve().parent / 'shaders' / name
+		source = text.read_text()
 		match = re.search(r'layout\(std140, binding = 0\) uniform GlassUniforms \{(.*?)\} gu;', source, re.S)
 		assert match, name
 		lines = [re.sub(r'//.*', '', line).strip() for line in match.group(1).splitlines()]
