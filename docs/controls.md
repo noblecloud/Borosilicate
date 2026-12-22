@@ -75,11 +75,13 @@ Neutral material tokens are `regular`, `clear`, `field` and `dark` (`borosilicat
 size-scaled values: refraction height `min(20, radius / 2)`, refraction amount `-min(60, radius)` regular (clear is
 `-60`), bleed `0.7 * radius`, blur 5 px regular/field and 8.611111 px clear, blur opacity 0.4/0.55/0.8 by size, the face matrix and fill
 alpha 0.109162 light (dark white 1.125, black 0.08, saturation 1.3, near-black fill), the face luminance cap
-(`faceMaxLuminance`: 0.94 light regular/field, 0 clear, and 0.6 down to 0.35 for dark across 64..160 px corners), and the highlight height, angle,
-spread and amount (75 degrees and 0.4 for clear). The presets are model specs usable wherever a glass spec is
-accepted, including GPU panes; fields use `field`, while buttons, switches, sliders and surfaces accept any preset.
-`materials.glass(name, radius=32.0, dark=None)` returns an opt-in `Glass` preset seeded from those tokens, turning on
-the face transfer/fill/luminance cap, blur-fill and directional highlight layers (see
+(`faceMaxLuminance`: 0.94 light regular/field, 0 clear, and 0.6 down to 0.35 for dark across 64..160 px corners), the highlight height, angle,
+spread and amount (75 degrees and 0.4 for clear), and the shadow/ring-shadow values (`shadowSize` 62.5 and `shadowHeight`
+40 for clear, `ringShadowWidth` 4, `ringShadowBlurRadius` 5, `ringShadowOffset` 8, ring mask 0 for clear and 1 otherwise).
+The presets are model specs usable wherever a glass spec is accepted, including GPU panes; fields use `field`, while
+buttons, switches, sliders and surfaces accept any preset. `materials.glass(name, radius=32.0, dark=None)` returns an
+opt-in `Glass` preset seeded from those tokens, turning on the face transfer/fill/luminance cap, blur-fill,
+directional highlight (including its explicit angle), drop shadow and ring shadow layers (see
 [Glass styles](styles.md#spec-keys-and-glass-fields)); the plain material presets keep their existing look.
 
 ## Colour and appearance

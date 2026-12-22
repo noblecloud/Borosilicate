@@ -367,6 +367,7 @@ def opDescriptor(op, dpr, group_scale=None):
 	face image); the footprint is the rect the draw is scissored to. Equal descriptors for the
 	ops below a capture mean the same scene pixels, so a retained capture stays valid.
 	"""
+	from . import model
 	group, card = op
 	if group is not None:
 		rects = tuple(tuple(r) for r in group['rects'])
@@ -374,7 +375,8 @@ def opDescriptor(op, dpr, group_scale=None):
 		pairs = tuple(sorted((a, b, round(k, 6)) for (a, b), k in group.get('pairs', {}).items()))
 		style = group['members'][0].style
 		desc = ('group', style.key(), rects, members, round(group['k'], 6), pairs, group_scale)
-		margin = math.ceil(group['k'] * 0.25) + 4
+		short = float(min(min(r[2], r[3]) for r in rects))
+		margin = math.ceil(group['k'] * 0.25) + 4 + model.shadowPad(style, short)
 		x0 = min(r[0] for r in rects) - margin
 		y0 = min(r[1] for r in rects) - margin
 		x1 = max(r[0] + r[2] for r in rects) + margin
@@ -386,7 +388,8 @@ def opDescriptor(op, dpr, group_scale=None):
 		desc = ('image', rect, face.cacheKey(), face.width(), face.height())
 	else:
 		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key())
-	return repr(desc).encode('utf-8'), (rect[0] - 3, rect[1] - 3, rect[2] + 6, rect[3] + 6)
+	pad = float(model.shadowPad(card.style, min(rect[2], rect[3]))) if face is None or hasattr(card, 'gl') else 0.0
+	return repr(desc).encode('utf-8'), (rect[0] - 3 - pad, rect[1] - 3 - pad, rect[2] + 6 + 2 * pad, rect[3] + 6 + 2 * pad)
 
 
 def planGroupCaptures(ops, base, vw: int, vh: int, dpr: float, *, capture_scale='full'):

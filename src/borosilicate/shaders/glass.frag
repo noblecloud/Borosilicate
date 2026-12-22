@@ -14,6 +14,14 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
     vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal
     vec4 uHighlight;  // directional rim amount, spread (radians), height, offset
+    vec4 uShadow;     // drop shadow: offset x, offset y, size share, alpha
+    vec4 uRing;       // ring shadow: width share, blur share, offset x, offset y
+    vec4 uRingAlpha;  // ring shadow: alpha, mask (1 inside), unused, unused
+    vec4 uDepthA;     // depth blur: radius share, knot 0, knot 1, knot 2
+    vec4 uDepthB;     // depth blur: knot 3, width 0, width 1, width 2
+    vec4 uDepthC;     // depth blur: width 3, unused, unused, unused
+    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share, unused, unused
+    vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
     int uCount;       // members in a merged group (1..8)
@@ -90,6 +98,22 @@ float snell(float x) {
     return mix(gu.uSnell[i], gu.uSnell[i + 1], t - float(i));
 }
 
+float gaussianShadowFalloff(float z) {
+    float c = clamp(z, -2.0, 2.0);
+    float z2 = c * c;
+    float poly = (((-0.0005269 * z2 + 0.0076296) * z2 - 0.0482727) * z2 + 0.1836938) * z2 - 0.565899;
+    return clamp(0.5 + c * poly, 0.0, 1.0);
+}
+
+float depthBlurWidth(float d) {
+    float k0 = gu.uDepthA.y, k1 = gu.uDepthA.z, k2 = gu.uDepthA.w, k3 = gu.uDepthB.x;
+    float w0 = gu.uDepthB.y, w1 = gu.uDepthB.z, w2 = gu.uDepthB.w, w3 = gu.uDepthC.x;
+    float r0 = clamp((d - k0) / max(k1 - k0, 1e-6), 0.0, 1.0);
+    float r1 = clamp((d - k1) / max(k2 - k1, 1e-6), 0.0, 1.0);
+    float r2 = clamp((d - k2) / max(k3 - k2, 1e-6), 0.0, 1.0);
+    return w0 - (w0 - w1) * r0 - (w1 - w2) * r1 - (w2 - w3) * r2;
+}
+
 void main() {
     vec2 px = vPx;
     vec2 half_ = gu.uCard.zw * 0.5;
@@ -99,7 +123,30 @@ void main() {
     float sharpRad = gu.uShape.y > 0.5 ? min(rad * 1.25, shortSide * 0.5) : rad;
     float sdf = boxDistance(f, half_, sharpRad, gu.uShape.y);
     float cover = clamp(0.5 - sdf, 0.0, 1.0);
-    if (cover <= 0.0) discard;
+    float shadowA = 0.0;
+    float ringW = 0.0;
+    if (gu.uShadow.w > 0.0) {
+        vec2 shOff = vec2(gu.uShadow.x, gu.uShadow.y) * shortSide;
+        float shSdf = boxDistance(f - shOff, half_, sharpRad, gu.uShape.y);
+        float sizePx = max(gu.uShadow.z * shortSide, 0.5);
+        shadowA = clamp(gu.uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
+    }
+    if (gu.uRingAlpha.x > 0.0) {
+        vec2 rOff = vec2(gu.uRing.z, gu.uRing.w) * shortSide;
+        float rSdf = boxDistance(f - rOff, half_, sharpRad, gu.uShape.y);
+        float blurPx = max(gu.uRing.y * shortSide, 0.5);
+        float r0 = rSdf / blurPx;
+        float r1 = r0 + gu.uRing.x * shortSide / blurPx;
+        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
+        ringW = clamp(gu.uRingAlpha.x * band, 0.0, 1.0);
+    }
+    if (cover <= 0.0) {
+        float ext = shadowA;
+        if (gu.uRingAlpha.x > 0.0 && gu.uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
+        if (ext <= 0.0) discard;
+        color = vec4(0.0, 0.0, 0.0, ext);
+        return;
+    }
     // The squircle's norm is not a distance (its gradient is 0.84 long on the diagonal), so the rim bands, which
     // are written in px from the edge, grow in the corners. Dividing by the gradient's length makes them even.
     float sdfN = sdf;
@@ -134,6 +181,10 @@ void main() {
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * gu.uExtra.x * 0.05 * shortSide * rimW);
     float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(gu.uExtra.x, 1.0) * rimW);
+    float depthEff = depthBlurWidth(max(-sdfN, 0.0) / shortSide);
+    float deepBoxR = max(1.0, floor((gu.uSplit.w + gu.uDepthA.x) * shortSide * 0.5));
+    float deepW = 2.0 * (1.4142 * sqrt(deepBoxR * (deepBoxR + 1.0)) + 0.5 * gu.uExtra.x * 0.05 * shortSide * rimW);
+    float deepLod = max(0.0, log2(0.5 * deepW) - 1.0);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
         float k = 1.0 - float(c);
@@ -141,6 +192,10 @@ void main() {
         float reach = pull * (1.0 + 0.08 * dispersion * k * (1.0 - into));
         vec2 s = gu.uCard.xy + half_ + f / zk - o * reach;
         vec3 v = mix(groundAt(s, 0.0), blur13(s, 0.5 * blurW, softLod), softMix);
+        if (gu.uDepthA.x > 0.0 && depthEff > 0.0) {
+            vec3 vd = mix(groundAt(s, 0.0), blur13(s, 0.5 * deepW, deepLod), softMix);
+            v = mix(v, vd, depthEff);
+        }
         v = vibrant(v, gu.uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
@@ -175,6 +230,21 @@ void main() {
     vec2 light = normalize(gu.uLook.zw);
     float side = dot(f, light) / (0.5 * length(gu.uCard.zw));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
+    if (gu.uRimDisp.x > 0.0) {
+        // rim-only 7-tap dispersion: a foreground band at the edge, not a replacement for bulk dispersion
+        float bandW = max(gu.uRimDisp.y * shortSide, 1.0);
+        float edge = clamp(1.0 + min(sdfN, 0.0) / bandW, 0.0, 1.0);
+        float mag = gu.uRimDisp.x * shortSide * edge;
+        vec2 base = gu.uCard.xy + half_ + f / zoom - o * pull;
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec3 samp = groundAt(base + o * (s * mag), 0.0);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, edge);
+    }
     if (gu.uExtra.w > 0.0) {
         // edge bleed: the backdrop just outside the pane (not bent) seeps into the rim
         float out_ = 0.03 * shortSide + 3.0;
@@ -208,7 +278,7 @@ void main() {
             float bandW = max(1.0, 0.03 * gu.uHighlight.z * shortSide);
             float d = sdfN - gu.uHighlight.w * bandW;
             float band = exp(min(d, 0.0) / bandW);
-            float align = dot(o, light);
+            float align = dot(o, gu.uHighlightAngle.z > 0.5 ? gu.uHighlightAngle.xy : light);
             float spread = cos(gu.uHighlight.y);
             float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
             float amountFactor = 1.0 / max(gu.uHighlight.x, 1e-6) - 2.0;
@@ -219,6 +289,10 @@ void main() {
                 shown = clamp((vec3(1.0) + gu.uFrost.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
             }
         }
+    }
+    if (gu.uRingAlpha.x > 0.0) {
+        float rw = clamp(ringW * (gu.uRingAlpha.y > 0.5 ? cover : 1.0), 0.0, 1.0);
+        shown = mix(shown, vec3(0.0), rw);
     }
     color = vec4(shown, cover);
 }

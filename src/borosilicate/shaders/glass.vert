@@ -15,6 +15,14 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uFaceFill;   // face fill rgb, max luminance (0 off)
     vec4 uBlurFill;   // blur fill radius share, lighten, darken, normal
     vec4 uHighlight;  // directional rim amount, spread (radians), height, offset
+    vec4 uShadow;     // drop shadow: offset x, offset y, size share, alpha
+    vec4 uRing;       // ring shadow: width share, blur share, offset x, offset y
+    vec4 uRingAlpha;  // ring shadow: alpha, mask (1 inside), unused, unused
+    vec4 uDepthA;     // depth blur: radius share, knot 0, knot 1, knot 2
+    vec4 uDepthB;     // depth blur: knot 3, width 0, width 1, width 2
+    vec4 uDepthC;     // depth blur: width 3, unused, unused, unused
+    vec4 uRimDisp;    // rim-only dispersion: displacement share, band width share, unused, unused
+    vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
     float uFlip;      // 1: the texture is stored bottom up (OpenGL framebuffer)
     float uShort;     // shortest side of the smallest member (device px)
     int uCount;       // members in a merged group (1..8)

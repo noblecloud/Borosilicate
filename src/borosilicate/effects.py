@@ -215,7 +215,11 @@ class GlassEffect(QGraphicsEffect):
 				"drawing the item itself")
 			ground, key, isSelf = pixmap.toImage(), ('self', pixmap.cacheKey()), True
 		face = self._face(ground, w, h, dpr, key)
-		painter.drawImage(rect, face)
+		if face.width() > w or face.height() > h:
+			spad = (face.width() - w) / (2.0 * dpr)
+			painter.drawImage(QRectF(rect.x() - spad, rect.y() - spad, face.width() / dpr, face.height() / dpr), face)
+		else:
+			painter.drawImage(rect, face)
 		if self._content and not isSelf:
 			painter.drawPixmap(offset, pixmap)
 

@@ -1062,12 +1062,12 @@ class GlassView(QWidget):
 			if adapted is not None and id(pane) in adapted:
 				style = adapted[id(pane)]
 			key = (r.x(), r.y(), r.width(), r.height(), style.key(), pane.radius, pane.squircle, dpr)
+			x = max(0, min(gw - 1, int(round(r.x() * dpr))))
+			y = max(0, min(gh - 1, int(round(r.y() * dpr))))
+			w = max(1, min(gw - x, int(round(r.width() * dpr))))
+			h = max(1, min(gh - y, int(round(r.height() * dpr))))
 			hit = self._cpuCache.get(id(pane))
 			if hit is None or hit[0] != key:
-				x = max(0, min(gw - 1, int(round(r.x() * dpr))))
-				y = max(0, min(gh - 1, int(round(r.y() * dpr))))
-				w = max(1, min(gw - x, int(round(r.width() * dpr))))
-				h = max(1, min(gh - y, int(round(r.height() * dpr))))
 				if tel is not None:
 					with tel.time('cpu.face'):
 						face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, style, pane.squircle)
@@ -1075,7 +1075,9 @@ class GlassView(QWidget):
 					face = model.render(self._cpuGround, x, y, w, h, pane.radius * dpr, style, pane.squircle)
 				hit = (key, arrayToImage(face))
 				self._cpuCache[id(pane)] = hit
-			painter.drawImage(r, hit[1])
+			img = hit[1]
+			spad = model.shadowPad(style, min(w, h)) / dpr if img.width() > w or img.height() > h else 0.0
+			painter.drawImage(QRectF(r.x() - spad, r.y() - spad, img.width() / dpr, img.height() / dpr), img)
 			if redrawn is not None:
 				redrawn.append(getattr(pane, 'name', '') or f'pane-{index}')
 		painter.end()
