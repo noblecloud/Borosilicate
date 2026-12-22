@@ -24,10 +24,8 @@ import os
 import random
 import sys
 
-import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
-                           QPixmap, QRadialGradient)
+from PySide6.QtGui import (QColor, QFont, QFontDatabase, QImage, QLinearGradient, QPainter, QPalette, QPen, QRadialGradient)
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from . import model
@@ -50,6 +48,15 @@ RADIUS_PANEL = 22
 LABEL_COLUMN = 68
 UI_FONTS = ('Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Noto Sans', 'Arial', 'DejaVu Sans', 'Liberation Sans')
 
+#: Demo card/field glass: the kit's regular/dark materials with the middle colour split turned down so pale backdrops
+#: never produce pastel banding in a card bevel.
+DEMO_GLASS_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.109162, 'blur': 0.008, 'depth': 0.20,
+                    'bend': 0.70, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.10, 'haze': 0.16, 'shine': 0.62}
+DEMO_GLASS_DARK = {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116, 'depth': 0.22,
+                   'bend': 0.80, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.15, 'haze': 0.36, 'shine': 0.44}
+DEMO_FIELD_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.14, 'blur': 0.008, 'depth': 0.18,
+                    'bend': 0.75, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.20, 'haze': 0.14, 'shine': 0.80}
+
 #: (key, title, subtitle) for each section, in sidebar order.
 SECTIONS = (
 	('controls', 'Controls', 'Buttons, fields and pickers'),
@@ -69,10 +76,10 @@ HINTS = {
 
 #: The looks the lab offers: name -> (glass spec, radius (None: half the short side), squircle).
 LAB_LOOKS = {
-	'thin': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, 44.0, True),
-	'liquid': ({'style': 'liquid', 'depth': 0.32, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.3, 'tint-amount': 0.14}, 44.0, True),
+	'thin': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.22, 'middle-dispersion': 0.15, 'saturate': 1.12, 'shine': 1.0, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, 44.0, True),
+	'liquid': ({'style': 'liquid', 'depth': 0.32, 'zoom': 1.12, 'dispersion': 0.22, 'middle-dispersion': 0.15, 'saturate': 1.12, 'haze': 0.3, 'tint-amount': 0.14}, 44.0, True),
 	'frost': ({'style': 'frost', 'blur': 0.02, 'tint-amount': 0.12}, 32.0, False),
-	'metaball': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, None, True),
+	'metaball': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.22, 'middle-dispersion': 0.15, 'saturate': 1.12, 'shine': 1.0, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, None, True),
 }
 LAB_LOOK_NAMES = ('Thin', 'Liquid', 'Frost', 'Metaball')
 LAB_LOOK_KEYS = ('thin', 'liquid', 'frost', 'metaball')
@@ -139,141 +146,72 @@ def _glow(painter, cx, cy, radius, color, alpha):
 	painter.drawEllipse(QPointF(cx, cy), radius, radius)
 
 
-def _grain_tile(dark):
-	"""A small deterministic film-grain tile (device pixels): white specks on dark, dark specks on light."""
-	rng = np.random.default_rng(17 if dark else 23)
-	alpha = rng.integers(0, 18 if dark else 11, size=(96, 96), dtype=np.uint8)
-	rgb = np.full((96, 96, 3), 255 if dark else 0, dtype=np.uint8)
-	rgba = np.ascontiguousarray(np.dstack([rgb, alpha]))
-	image = QImage(rgba.data, 96, 96, 96 * 4, QImage.Format.Format_RGBA8888)
-	return image.copy()
-
-
 def generate_wallpaper(w, h, dark):
-	"""A quiet studio backdrop as a 2x QImage: gradient, two low glows, an architectural grid, rings, vignette and grain."""
+	"""A clean studio backdrop as a 2x QImage: gradient, two low glows, a drafting grid, three arcs, a wordmark and a vignette."""
 	w, h = max(16, int(w)), max(16, int(h))
 	image = QImage(w * 2, h * 2, QImage.Format.Format_ARGB32_Premultiplied)
-	image.fill(QColor('#0b0d10') if dark else QColor('#f4f1eb'))
+	image.fill(QColor('#0b0d10') if dark else QColor('#e8e1d5'))
 	painter = QPainter(image)
-	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.TextAntialiasing)
 	painter.scale(2, 2)
 	gradient = QLinearGradient(0, 0, 0, h)
-	stops = [(0.0, '#0b0d10'), (0.55, '#0e1116'), (1.0, '#12161c')] if dark else [(0.0, '#f4f1eb'), (0.55, '#f0ece4'), (1.0, '#ece8e0')]
+	stops = [(0.0, '#0b0d10'), (0.55, '#0e1116'), (1.0, '#12161c')] if dark else [(0.0, '#e8e1d5'), (0.55, '#e0d8ca'), (1.0, '#d8cfbf')]
 	for stop, color in stops:
 		gradient.setColorAt(stop, QColor(color))
 	painter.fillRect(QRectF(0, 0, w, h), gradient)
 	if dark:
-		_glow(painter, w * 0.14, h * 0.10, max(w, h) * 0.64, '#2f7f9c', 0.20)
-		_glow(painter, w * 0.88, h * 0.92, max(w, h) * 0.58, '#b0703f', 0.16)
-		_glow(painter, w * 0.56, h * 0.44, max(w, h) * 0.52, '#3c4b5c', 0.10)
+		_glow(painter, w * 0.14, h * 0.10, max(w, h) * 0.64, '#2f7f9c', 0.18)
+		_glow(painter, w * 0.88, h * 0.92, max(w, h) * 0.58, '#b0703f', 0.14)
 	else:
-		_glow(painter, w * 0.12, h * 0.08, max(w, h) * 0.68, '#c3d6da', 0.45)
-		_glow(painter, w * 0.90, h * 0.94, max(w, h) * 0.60, '#d4d9c7', 0.42)
-		_glow(painter, w * 0.56, h * 0.40, max(w, h) * 0.52, '#ffffff', 0.22)
-	# fine drafting/graph-paper layer: 1 px minor lines every 8 px, stronger major lines every 64 px
-	minor, major = 8.0, 64.0
-	minor_color = QColor(255, 255, 255, 26) if dark else QColor(20, 24, 28, 24)
-	major_color = QColor(255, 255, 255, 46) if dark else QColor(20, 24, 28, 46)
+		_glow(painter, w * 0.12, h * 0.08, max(w, h) * 0.68, '#bcd2d8', 0.28)
+		_glow(painter, w * 0.90, h * 0.94, max(w, h) * 0.60, '#cdd3bf', 0.26)
+	# clean drafting grid: 16 px minor lines, stronger 80 px majors
+	minor, major_every = 16.0, 5
+	ink = QColor(255, 255, 255) if dark else QColor(20, 24, 28)
+	minor_color = _rgba(ink, 0.075 if dark else 0.075)
+	major_color = _rgba(ink, 0.14 if dark else 0.14)
 	pen_minor = QPen(minor_color, 0.5)
 	pen_major = QPen(major_color, 0.75)
-	x = 0.0
-	while x <= w:
-		painter.setPen(pen_major if abs((x / major) - round(x / major)) < 1e-6 else pen_minor)
+	index = 0
+	while index * minor <= w:
+		x = index * minor
+		painter.setPen(pen_major if index % major_every == 0 else pen_minor)
 		painter.drawLine(QPointF(x, 0), QPointF(x, h))
-		x += minor
-	y = 0.0
-	while y <= h:
-		painter.setPen(pen_major if abs((y / major) - round(y / major)) < 1e-6 else pen_minor)
+		index += 1
+	index = 0
+	while index * minor <= h:
+		y = index * minor
+		painter.setPen(pen_major if index % major_every == 0 else pen_minor)
 		painter.drawLine(QPointF(0, y), QPointF(w, y))
-		y += minor
-	# high-frequency patches for the glass to bend: a 45-degree hatch block and a dot-matrix block
-	ink = QColor(255, 255, 255) if dark else QColor(20, 24, 28)
-	hatch = QRectF(w * 0.20, h * 0.10, w * 0.34, h * 0.32)
-	hatch_clip = QPainterPath()
-	hatch_clip.addRoundedRect(hatch, 28, 28)
-	painter.save()
-	painter.setClipPath(hatch_clip)
-	hatch_gradient = QLinearGradient(hatch.left(), 0, hatch.right(), 0)
-	hatch_ink = _rgba(ink, 0.20 if dark else 0.20)
-	hatch_clear = _rgba(ink, 0.0)
-	hatch_gradient.setColorAt(0.0, hatch_clear)
-	hatch_gradient.setColorAt(0.20, hatch_ink)
-	hatch_gradient.setColorAt(0.80, hatch_ink)
-	hatch_gradient.setColorAt(1.0, hatch_clear)
-	painter.setPen(QPen(QBrush(hatch_gradient), 0.5))
-	span = hatch.width() + hatch.height()
-	offset = -hatch.height()
-	while offset <= span:
-		painter.drawLine(QPointF(hatch.left() + offset, hatch.top()), QPointF(hatch.left() + offset + hatch.height(), hatch.bottom()))
-		offset += 8.0
-	painter.restore()
-	dot_patch = QRectF(w * 0.42, h * 0.40, w * 0.34, h * 0.32)
-	painter.save()
-	painter.setPen(Qt.PenStyle.NoPen)
-	dot_ink = 0.42 if dark else 0.38
-	dx = dot_patch.left() + 4.0
-	while dx < dot_patch.right():
-		dy = dot_patch.top() + 4.0
-		while dy < dot_patch.bottom():
-			edge = min(dx - dot_patch.left(), dot_patch.right() - dx, dy - dot_patch.top(), dot_patch.bottom() - dy)
-			fade = max(0.0, min(1.0, edge / 56.0))
-			if fade > 0.02:
-				painter.setBrush(_rgba(ink, dot_ink * fade))
-				painter.drawEllipse(QPointF(dx, dy), 0.9, 0.9)
-			dy += 7.0
-		dx += 7.0
-	painter.restore()
-	# large soft concentric rings, mostly off-canvas, for the glass to bend
+		index += 1
+	# three large thin concentric arcs, mostly off-canvas, for the glass to bend
 	unit = min(w, h) / 800.0
-	for cx, cy, radii, strength in ((w * 0.82, h * 0.14, (170, 270, 390, 530, 690), 0.18),
-	                                (w * 0.06, h * 0.98, (200, 330, 480, 650), 0.14)):
-		for index, radius in enumerate(radii):
+	arcs = ((w * 0.86, h * 0.10, (260, 450, 660), 120.0, 250.0, 0.16),
+	        (w * 0.02, h * 0.98, (300, 530), 280.0, 200.0, 0.12))
+	for cx, cy, radii, start_angle, span, strength in arcs:
+		for radius in radii:
 			r = radius * unit
-			alpha = strength * (1.0 - index * 0.13)
+			rect = QRectF(cx - r, cy - r, r * 2, r * 2)
 			painter.setBrush(Qt.BrushStyle.NoBrush)
-			painter.setPen(QPen(_rgba(ink, alpha * 0.20), 7.0))
-			painter.drawEllipse(QPointF(cx, cy), r, r)
-			painter.setPen(QPen(_rgba(ink, alpha), 0.8))
-			painter.drawEllipse(QPointF(cx, cy), r, r)
-	# quiet oversized typographic marks and coordinate labels, low opacity
-	painter.setPen(_rgba(ink, 0.08 if dark else 0.085))
+			painter.setPen(QPen(_rgba(ink, strength), 0.8))
+			painter.drawArc(rect, int(start_angle * 16), int(span * 16))
+	# oversized quiet wordmark, low opacity
 	word_font = QFont()
 	word_font.setPixelSize(max(48, int(min(w, h) * 0.19)))
 	word_font.setWeight(QFont.Weight.Bold)
 	word_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(4.0, min(w, h) * 0.012))
 	painter.setFont(word_font)
+	painter.setPen(_rgba(ink, 0.05 if dark else 0.055))
 	painter.drawText(QRectF(0, h * 0.38, w, h * 0.24), int(Qt.AlignmentFlag.AlignCenter), 'BOROSILICATE')
-	painter.setPen(_rgba(ink, 0.055 if dark else 0.065))
-	number_font = QFont()
-	number_font.setPixelSize(max(72, int(min(w, h) * 0.30)))
-	number_font.setWeight(QFont.Weight.Bold)
-	number_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.0)
-	painter.setFont(number_font)
-	painter.drawText(QRectF(w * 0.58, h * 0.60, w * 0.38, h * 0.34), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), '1.50')
-	label_font = QFont()
-	label_font.setPixelSize(10)
-	label_font.setWeight(QFont.Weight.Medium)
-	label_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.6)
-	painter.setFont(label_font)
-	painter.setPen(_rgba(ink, 0.28 if dark else 0.30))
-	for text, fx, fy in (('37.7749 N   122.4194 W', 0.03, 0.045), ('REF 1.50   GRID 08 / 64', 0.03, 0.965),
-	                     ('STUDIO / 01', 0.72, 0.045), ('DRAFT 02', 0.72, 0.965)):
-		box = QRectF(w * fx, h * fy - 14, w * 0.30, 20)
-		align = Qt.AlignmentFlag.AlignLeft if fx < 0.5 else Qt.AlignmentFlag.AlignRight
-		painter.drawText(box, int(align | Qt.AlignmentFlag.AlignVCenter), text)
 	# soft vignette
 	vignette = QRadialGradient(QPointF(w * 0.5, h * 0.46), max(w, h) * 0.80)
 	vignette.setColorAt(0.0, QColor(0, 0, 0, 0))
 	vignette.setColorAt(0.58, QColor(0, 0, 0, 0))
-	vignette.setColorAt(1.0, QColor(0, 0, 0, 110) if dark else QColor(60, 52, 40, 24))
+	vignette.setColorAt(1.0, QColor(0, 0, 0, 90) if dark else QColor(50, 42, 32, 28))
 	painter.setPen(Qt.PenStyle.NoPen)
 	painter.setBrush(vignette)
 	painter.drawRect(QRectF(0, 0, w, h))
 	painter.end()
-	# film grain in device pixels so it stays fine at 2x
-	grain = QPainter(image)
-	grain.drawTiledPixmap(image.rect(), QPixmap.fromImage(_grain_tile(dark)))
-	grain.end()
 	return image
 
 
@@ -751,11 +689,11 @@ class DemoWindow(QWidget):
 
 	@property
 	def material(self):
-		return GLASS_DARK if self.dark else GLASS_REGULAR
+		return DEMO_GLASS_DARK if self.dark else DEMO_GLASS_LIGHT
 
 	@property
 	def field(self):
-		return GLASS_DARK if self.dark else GLASS_FIELD
+		return DEMO_GLASS_DARK if self.dark else DEMO_FIELD_LIGHT
 
 	@property
 	def gpu_available(self):
@@ -996,6 +934,8 @@ class DemoWindow(QWidget):
 		combo.setFixedWidth(120)
 		combo.currentTextChanged.connect(lambda text: self.notify(f'Size: {text}'))
 		left.addWidget(form_row(self.dark, 'Fields', name, combo, spacing=SPACE_SM))
+		left.addSpacing(SPACE_XS)
+		left.addWidget(make_label(surface, 'Radii: cards 22 · controls capsule · fields 14\nSpacing: 4 / 8 / 12 / 16 / 24 / 32', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		left.addStretch(1)
 		# toggles and values
 		right.addWidget(self._section_label(surface, 'Toggles & values'))
@@ -1040,9 +980,8 @@ class DemoWindow(QWidget):
 		tabs.setFixedSize(240, 28)
 		tabs.currentChanged.connect(lambda index: self.notify(f'Tab: {tabs.segments()[index]}'))
 		right.addWidget(form_row(self.dark, 'Tabs', tabs))
-		right.addSpacing(SPACE_XS)
-		right.addWidget(make_label(surface, 'Every control is a live Qt widget: click, type, drag and tab through them.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		right.addStretch(1)
+		right.addWidget(make_label(surface, 'Every control is a live Qt widget: click, type, drag and tab through them.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.85))
 		return page
 
 	# --- Containers page ------------------------------------------------------------------------------------------
