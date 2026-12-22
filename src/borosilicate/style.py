@@ -877,7 +877,7 @@ class GlassStyle(QProxyStyle):
 		if dark:
 			top, mid, low = QColor(255, 255, 255, 96), QColor(255, 255, 255, 20), QColor(255, 255, 255, 34)
 		else:
-			top, mid, low = QColor(255, 255, 255, 132), QColor(255, 255, 255, 24), QColor(38, 48, 62, 26)
+			top, mid, low = QColor(255, 255, 255, 186), QColor(255, 255, 255, 34), QColor(38, 48, 62, 42)
 		for stop, color in ((0.0, top), (0.45, mid), (1.0, low)):
 			color = QColor(color)
 			color.setAlphaF(color.alphaF() * strength)

@@ -54,8 +54,7 @@ UI_FONTS = ('Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Noto 
 DEMO_GLASS_LIGHT = {'style': 'frost', 'blur': 0.02, 'tint': '#ffffff', 'tint-amount': 0.20}
 DEMO_GLASS_DARK = {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116, 'depth': 0.22,
                    'bend': 0.80, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.15, 'haze': 0.36, 'shine': 0.44}
-DEMO_FIELD_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#f2f7ff', 'tint-amount': 0.42, 'blur': 0.010, 'depth': 0.20,
-                    'bend': 0.82, 'dispersion': 0.08, 'middle-dispersion': 0.12, 'saturate': 1.05, 'haze': 0.06, 'shine': 1.15}
+DEMO_FIELD_LIGHT = {'style': 'frost', 'blur': 0.02, 'tint': '#ffffff', 'tint-amount': 0.20}
 
 #: (key, title, subtitle) for each section, in sidebar order.
 SECTIONS = (
