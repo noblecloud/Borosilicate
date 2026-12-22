@@ -374,7 +374,8 @@ def opDescriptor(op, dpr, group_scale=None):
 		members = tuple((round(c.radius * dpr, 6), bool(c.squircle)) for c in group['members'])
 		pairs = tuple(sorted((a, b, round(k, 6)) for (a, b), k in group.get('pairs', {}).items()))
 		style = group['members'][0].style
-		desc = ('group', style.key(), rects, members, round(group['k'], 6), pairs, group_scale)
+		desc = ('group', style.key(), getattr(group['members'][0], 'look', None),
+		        getattr(group['members'][0], 'adaptiveKind', 'regular'), rects, members, round(group['k'], 6), pairs, group_scale)
 		short = float(min(min(r[2], r[3]) for r in rects))
 		margin = math.ceil(group['k'] * 0.25) + 4 + model.shadowPad(style, short)
 		x0 = min(r[0] for r in rects) - margin
@@ -387,7 +388,8 @@ def opDescriptor(op, dpr, group_scale=None):
 	if face is not None and not hasattr(card, 'gl'):
 		desc = ('image', rect, face.cacheKey(), face.width(), face.height())
 	else:
-		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key())
+		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key(),
+		        getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
 	pad = float(model.shadowPad(card.style, min(rect[2], rect[3]))) if face is None or hasattr(card, 'gl') else 0.0
 	return repr(desc).encode('utf-8'), (rect[0] - 3 - pad, rect[1] - 3 - pad, rect[2] + 6 + 2 * pad, rect[3] + 6 + 2 * pad)
 

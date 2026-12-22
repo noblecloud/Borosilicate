@@ -8,7 +8,9 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from borosilicate import GlassPushButton, GlassStyle, GlassSurface, GlassView
+import time
+
+from borosilicate import GlassPushButton, GlassStyle, GlassSurface, GlassView, model, readability
 from borosilicate.palette import isDark
 from borosilicate.widgets import imageToArray
 
@@ -259,3 +261,91 @@ def test_view_adaptive_property_toggles_and_clears_panes(app):
 		assert panes[0].tone == 'dark'
 	finally:
 		view.close()
+
+
+def test_live_readings_drive_tone_hold_and_crossfade(app):
+	backdrop = _solid('#f4f4f0')
+	view = GlassView(backdrop, use_gpu=False, adaptive=True)
+	view.resize(240, 140)
+	pane = view.addPane(QRectF(40, 30, 80, 40), {'style': 'liquid', 'look': 'thin'}, radius=14)
+	try:
+		key = (pane.rect.x(), pane.rect.y(), pane.rect.width(), pane.rect.height())
+		bright = readability.BackdropLevels(luma=0.95, contrast=0.0, bright=1.0, detail=0.0)
+		view._onLiveReadings([(id(pane), key, bright)])
+		assert pane.tone == 'light' and pane.look.labels == 0.0
+		dark = readability.BackdropLevels(luma=0.05, contrast=0.0, bright=0.0, detail=0.0)
+		# the tone is held for TONE_HOLD_S before flipping, then cross-fades
+		for _ in range(3):
+			view._adaptClock[id(pane)] = time.perf_counter() - 0.1
+			view._onLiveReadings([(id(pane), key, dark)])
+			assert pane.tone == 'light'
+		view._adaptClock[id(pane)] = time.perf_counter() - 0.1
+		view._onLiveReadings([(id(pane), key, dark)])
+		assert pane.tone == 'dark' and pane.look.labels == pytest.approx(0.2)
+		# stale readings for a moved pane are ignored
+		view._liveLevels.clear()
+		view._onLiveReadings([(id(pane), (0.0, 0.0, 1.0, 1.0), bright)])
+		assert id(pane) not in view._liveLevels
+	finally:
+		view.close()
+
+
+def test_live_readings_group_near_panes_by_area(app):
+	view = GlassView(_solid('#f4f4f0', 300, 120), use_gpu=False, adaptive=True)
+	view.resize(300, 120)
+	left = view.addPane(QRectF(10, 20, 60, 40), {'style': 'liquid', 'look': 'thin'}, radius=14)
+	near = view.addPane(QRectF(75, 20, 60, 40), {'style': 'liquid', 'look': 'thin'}, radius=14)
+	try:
+		def key(pane):
+			r = pane.rect
+			return (r.x(), r.y(), r.width(), r.height())
+		bright = readability.BackdropLevels(luma=0.9, contrast=0.0, bright=1.0, detail=0.0)
+		dark = readability.BackdropLevels(luma=0.1, contrast=0.0, bright=0.0, detail=0.0)
+		view._onLiveReadings([(id(left), key(left), bright), (id(near), key(near), dark)])
+		assert left.levels.luma == pytest.approx(0.5)
+		assert near.levels.luma == pytest.approx(0.5)
+		assert left.tone == near.tone
+	finally:
+		view.close()
+
+
+def test_sync_glass_face_carries_adaptive_look_and_kind(app):
+	view = GlassView(_solid('#f4f4f0'), use_gpu=False, adaptive=True)
+	view.resize(240, 140)
+	child = QWidget(view)
+	child.setGeometry(40, 30, 80, 40)
+
+	class _FakeGl:
+		def __init__(self):
+			self.updates = 0
+
+		def update(self):
+			self.updates += 1
+
+	try:
+		view._gl = _FakeGl()
+		look = readability.AdaptedLook(tone='dark', mix=1.0, labels=1.0, veil=0.25)
+		glass = model.decode({'style': 'liquid', 'look': 'thin'})
+		assert view.syncGlassFace(child, 'panel', QRectF(0, 0, 80, 40), glass, radius=14,
+		                          adaptive=look, adaptive_kind='clear')
+		pane = view._hostFaces[next(iter(view._hostFaces))]['pane']
+		assert pane.look == look and pane.tone == 'dark' and pane.adaptiveKind == 'clear'
+		# hosted control faces are left to the style, not overwritten by the view's pane pass
+		view._resolvePaneAdaptation()
+		assert pane.look == look and pane.adaptiveKind == 'clear'
+		# updating the look reaches the pane and schedules a repaint
+		look2 = readability.AdaptedLook(tone='light', mix=0.0, labels=0.0, veil=0.0)
+		before = view._gl.updates
+		assert view.syncGlassFace(child, 'panel', QRectF(0, 0, 80, 40), glass, radius=14,
+		                          adaptive=look2, adaptive_kind='regular')
+		assert pane.look == look2 and pane.adaptiveKind == 'regular'
+		assert view._gl.updates > before
+	finally:
+		view._gl = None
+		view._hostPruneTimer.stop()
+		view.removeGlassFaces(child)
+		view.close()
+		child.setParent(None)
+		child.deleteLater()
+		view.deleteLater()
+		app.processEvents()

@@ -242,3 +242,41 @@ def test_adapt_glass_applies_tone_veil_and_dim():
 	assert dimmed.tintAmount > glass.tintAmount
 	assert sum(dimmed.tint) < sum(glass.tint)
 	assert r.adapt_glass(None, dark_look) is None
+
+
+def test_adapt_uniforms_pack_regular_and_clear_looks():
+	regular = r.AdaptedLook(tone='dark', mix=0.75, labels=1.0, veil=0.25, shadow_scale=1.5)
+	adapt, extra = r.adapt_uniforms(regular, 'regular', 40.0)
+	assert adapt == pytest.approx((0.75, 1.0, 0.25, 0.0))
+	assert extra == pytest.approx((1.0, 0.0, 0.0, 0.0))
+	clear = r.AdaptedLook(tone='dark', mix=1.0, labels=1.0, dim=0.375, frost=3.0)
+	adapt, extra = r.adapt_uniforms(clear, 'clear', 40.0)
+	assert adapt == pytest.approx((1.0, 1.0, 0.0, 0.375))
+	assert extra == pytest.approx((1.0, 1.0, 3.0 / 40.0, 0.0))
+	# frost is only converted for clear glass and when a short side is known
+	assert r.adapt_uniforms(clear, 'clear', 0.0)[1][2] == 0.0
+	assert r.adapt_uniforms(clear, 'regular', 40.0)[1][2] == 0.0
+	assert r.adapt_uniforms(None) == ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0))
+
+
+def test_adapt_glass_clear_frost_and_short_side():
+	glass = model.decode({'style': 'liquid', 'look': 'thin'})
+	look = r.AdaptedLook(tone='dark', mix=1.0, labels=1.0, dim=0.25, frost=3.0)
+	with_side = r.adapt_glass(glass, look, 'clear', short_side=40.0)
+	assert with_side.blur == pytest.approx(max(glass.blur, 3.0 / 40.0))
+	assert with_side.tintAmount > glass.tintAmount
+	without_side = r.adapt_glass(glass, look, 'clear')
+	assert without_side.blur == pytest.approx(glass.blur)
+	assert without_side.tintAmount == pytest.approx(with_side.tintAmount)
+
+
+def test_levels_from_measure_bytes_decodes_rgba8_texels():
+	raw = bytes([255, 128, 64, 32, 0, 0, 0, 0])
+	levels = r.levels_from_measure_bytes(raw, 2)
+	assert len(levels) == 2
+	assert levels[0].luma == pytest.approx(1.0)
+	assert levels[0].contrast == pytest.approx(128 / 255.0)
+	assert levels[0].bright == pytest.approx(64 / 255.0)
+	assert levels[0].detail == pytest.approx(32 / 255.0)
+	assert levels[1] == r.BackdropLevels()
+	assert r.levels_from_measure_bytes(b'', 0) == []

@@ -30,6 +30,8 @@ layout(std140, binding = 0) uniform GlassUniforms {
     float uK[64];      // per-pair smooth-min width, indexed i * 8 + j
     vec4 uRects[8];    // member: left, top, width, height (device px)
     vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
+    vec4 uAdapt;      // adaptive look: tone mix (0 light, 1 dark), labels (0 dark, 1 light), veil, clear dim
+    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, unused
 } gu;
 layout(binding = 1) uniform sampler2D uGround;
 layout(location = 0) in vec2 vPx;
@@ -111,6 +113,34 @@ float depthBlurWidth(float d) {
 // mip level of about half the box width, so it is smooth and costs nine reads.
 void main() {
     vec2 px = vPx;
+    vec3 tint = gu.uTint.rgb;
+    float tintAmount = gu.uTint.a;
+    float blurShare = gu.uFrost.x;
+    if (gu.uAdaptExtra.x > 0.5) {
+        float toneMix = clamp(gu.uAdapt.x, 0.0, 1.0);
+        float labels = clamp(gu.uAdapt.y, 0.0, 1.0);
+        float veil = clamp(gu.uAdapt.z, 0.0, 1.0);
+        float dim = clamp(gu.uAdapt.w, 0.0, 1.0);
+        vec3 darkTint = vec3(0.055, 0.055, 0.086);
+        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        if (gu.uAdaptExtra.y > 0.5) {
+            if (dim > 0.0) {
+                tint = tint * (1.0 - dim);
+                tintAmount = min(1.0, tintAmount + dim);
+            }
+            blurShare = max(blurShare, gu.uAdaptExtra.z);
+        } else {
+            if (toneMix > 0.0) {
+                tint = mix(tint, darkTint, toneMix);
+                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
+            }
+            if (veil > 0.0) {
+                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+                tint = mix(tint, pole, veil);
+                tintAmount = min(1.0, tintAmount + 0.5 * veil);
+            }
+        }
+    }
     vec2 half_ = gu.uCard.zw * 0.5;
     vec2 f = px - gu.uCard.xy - half_;
     float shortSide = min(gu.uCard.z, gu.uCard.w);
@@ -144,17 +174,17 @@ void main() {
     }
 
     float rimW = exp(min(sdf, 0.0) / max(1.0, gu.uExtra.y * shortSide));
-    float width = max(1.0, 2.0 * gu.uFrost.x * shortSide + 1.0 + gu.uExtra.x * 0.1 * shortSide * rimW);   // the CPU box blur's width, wider toward the rim with blur-rim
+    float width = max(1.0, 2.0 * blurShare * shortSide + 1.0 + gu.uExtra.x * 0.1 * shortSide * rimW);   // the CPU box blur's width, wider toward the rim with blur-rim
     float lod = max(0.0, log2(width) - 2.0);
     vec3 blurred = vibrant(blur13(px, width * 0.35, lod), gu.uExtra.z);
     if (gu.uDepthA.x > 0.0) {
         float eff = depthBlurWidth(max(-sdf, 0.0) / shortSide);
-        float deepWidth = max(1.0, 2.0 * (gu.uFrost.x + gu.uDepthA.x) * shortSide + 1.0 + gu.uExtra.x * 0.1 * shortSide * rimW);
+        float deepWidth = max(1.0, 2.0 * (blurShare + gu.uDepthA.x) * shortSide + 1.0 + gu.uExtra.x * 0.1 * shortSide * rimW);
         float deepLod = max(0.0, log2(deepWidth) - 2.0);
         vec3 deep = vibrant(blur13(px, deepWidth * 0.35, deepLod), gu.uExtra.z);
         blurred = mix(blurred, deep, eff);
     }
-    vec3 outc = mix(blurred, gu.uTint.rgb, gu.uTint.a);
+    vec3 outc = mix(blurred, tint, tintAmount);
     outc = 1.12 * (outc - 0.5) + 0.53;
     if (gu.uFace.x != 1.0 || gu.uFace.y != 0.0 || gu.uFace.z != 1.0 || gu.uFace.w > 0.0) {
         float y = dot(outc, LUMA);

@@ -6,6 +6,7 @@ packing tests run everywhere.
 import os
 import struct
 import sys
+import time
 import types
 
 import numpy as np
@@ -13,11 +14,11 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import QRectF, Qt  # noqa: E402
+from PySide6.QtCore import QRectF, QSize, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from borosilicate import GlassPane, GlassView, capture, model, rhi  # noqa: E402
+from borosilicate import GlassPane, GlassView, capture, model, readability, rhi  # noqa: E402
 from borosilicate.widgets import imageToArray  # noqa: E402
 from gpu_artifacts import save_parity  # noqa: E402
 
@@ -50,7 +51,7 @@ class _Card:
 
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
-	         'image.frag.qsb', 'capture.frag.qsb']
+	         'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb']
 	for name in files:
 		path = rhi.SHADER_DIR / name
 		assert path.is_file(), name
@@ -70,19 +71,21 @@ def test_shader_packs_are_portable():
 
 
 def test_uniform_layout_matches_qsb_reflection():
-	assert rhi.UNIFORM_BLOCK_SIZE == 5760
+	assert rhi.UNIFORM_BLOCK_SIZE == 5792
 	assert rhi.UNIFORM_OFFSETS == {
 		'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
 		'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
 		'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
 		'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368,
-		'uK': 4480, 'uRects': 5504, 'uRadii': 5632,
+		'uK': 4480, 'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776,
 	}
 	# std140 pads scalar array elements to 16 bytes; 257 Snell entries end at uK, 64 K entries at uRects.
 	assert rhi.UNIFORM_OFFSETS['uSnell'] + 257 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uK']
 	assert rhi.UNIFORM_OFFSETS['uK'] + 64 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uRects']
-	assert rhi.UNIFORM_OFFSETS['uRadii'] + 8 * 16 == rhi.UNIFORM_BLOCK_SIZE
+	assert rhi.UNIFORM_OFFSETS['uRadii'] + 8 * 16 == rhi.UNIFORM_OFFSETS['uAdapt']
+	assert rhi.UNIFORM_OFFSETS['uAdapt'] + 16 == rhi.UNIFORM_OFFSETS['uAdaptExtra']
+	assert rhi.UNIFORM_OFFSETS['uAdaptExtra'] + 16 == rhi.UNIFORM_BLOCK_SIZE
 
 
 def _vec4(buf, offset):
@@ -282,6 +285,109 @@ def test_shadow_expands_scissor_footprint_and_capture_rect():
 	_, plain_group_foot = capture.opDescriptor((plain_group, None), 1.0)
 	gpad = model.shadowPad(card.style, 120.0)
 	assert gpad > 0 and group_foot[2] == plain_group_foot[2] + 2 * gpad
+def test_pack_adaptive_uniforms_for_glass_frost_and_group():
+	look = readability.AdaptedLook(tone='dark', mix=0.5, labels=1.0, veil=0.25, shadow_scale=1.5)
+	card = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	card.look = look
+	card.adaptiveKind = 'regular'
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_glass(buf, 0, card, 2.0, W, H, 1.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdapt']) == pytest.approx((0.5, 1.0, 0.25, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((1.0, 0.0, 0.0, 0.0))
+	# a clear look packs its dim and converts its frost sigma to a share of the pane's shorter side
+	clear = readability.AdaptedLook(tone='dark', mix=1.0, labels=1.0, dim=0.375, frost=3.0)
+	frost = _Card(QRectF(5, 6, 50, 40), FROST, radius=12, squircle=False)
+	frost.look = clear
+	frost.adaptiveKind = 'clear'
+	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdapt']) == pytest.approx((1.0, 1.0, 0.0, 0.375))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((1.0, 1.0, 3.0 / 40.0, 0.0))
+	# a group packs its first member's look against the shortest member (device px / dpr)
+	group = {'members': [card, card], 'rects': [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)],
+	         'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdapt']) == pytest.approx((0.5, 1.0, 0.25, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((1.0, 0.0, 0.0, 0.0))
+	# no look packs zeros, so the default render path is unchanged
+	plain = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	rhi.pack_glass(buf, 0, plain, 2.0, W, H, 1.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdapt']) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+
+
+def test_pack_measure_and_decode_pending_readings(app):
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_measure(buf, 0, (10.0, 20.0, 80.0, 40.0), W, H, 0.0, 1.0, 3.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uView']) == pytest.approx((W, H, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((10.0, 20.0, 80.0, 40.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShape']) == pytest.approx((3.0, 0.0, 0.0, 0.0))
+	assert struct.unpack_from('<f', buf, rhi.UNIFORM_OFFSETS['uFlip'])[0] == 1.0
+
+	class _Result:
+		def __init__(self, data, size):
+			self.data = data
+			self.pixelSize = size
+
+	widget = rhi.RhiGround(QImage(16, 16, QImage.Format.Format_RGBA8888), [], 1.0)
+	widget._clock = lambda: 1.0
+	widget._adaptivePending = {
+		'result': _Result(bytes([255, 0, 255, 0, 64, 128, 32, 16]), QSize(2, 1)),
+		'ids': [11, 12], 'rects': [(1.0, 2.0, 3.0, 4.0), (5.0, 6.0, 7.0, 8.0)],
+		'count': 2, 'start': 0.9,
+	}
+	readings = widget._pendingAdaptiveReadings()
+	assert widget._adaptivePending is None
+	assert widget.adaptiveStats['completed'] == 1
+	assert widget.adaptiveStats['lastLatencyMs'] == pytest.approx(100.0, abs=0.01)
+	assert readings[0][0] == 11 and readings[0][1] == (1.0, 2.0, 3.0, 4.0)
+	assert readings[0][2].luma == pytest.approx(1.0) and readings[0][2].bright == pytest.approx(1.0)
+	assert readings[1][2].luma == pytest.approx(64 / 255.0)
+	# a stalled readback is dropped instead of blocking the frame
+	widget._adaptivePending = {
+		'result': _Result(b'', QSize(0, 0)), 'ids': [11], 'rects': [(1.0, 2.0, 3.0, 4.0)],
+		'count': 1, 'start': -5.0,
+	}
+	assert widget._pendingAdaptiveReadings() is None
+	assert widget.adaptiveStats['dropped'] == 1 and widget.adaptiveStats['pending'] == 0
+	widget.deleteLater()
+
+
+def test_all_rhi_shaders_share_one_uniform_block():
+	import re
+	files = sorted((rhi.SHADER_DIR).glob('*.frag')) + sorted((rhi.SHADER_DIR).glob('*.vert'))
+	assert rhi.SHADER_DIR.joinpath('measure.frag') in files
+	field_re = re.compile(r'^\s*(vec4|float|int)\s+(\w+)(\[\d+\])?\s*;')
+	blocks = {}
+	for path in files:
+		source = path.read_text()
+		start = source.index('uniform GlassUniforms {')
+		end = source.index('} gu;', start)
+		fields = []
+		for line in source[start:end].splitlines()[1:]:
+			match = field_re.match(line)
+			if match:
+				fields.append((match.group(1), match.group(2), match.group(3) or ''))
+		blocks[path.name] = fields
+		assert any(name == 'uAdapt' for _t, name, _a in fields), path.name
+		assert any(name == 'uAdaptExtra' for _t, name, _a in fields), path.name
+	first = blocks['glass.frag']
+	for name, fields in blocks.items():
+		assert fields == first, name
+	# the measurement shader samples the 16 x 16 jittered grid the CPU measure_levels uses
+	measure = (rhi.SHADER_DIR / 'measure.frag').read_text()
+	assert 'const int GRID = 16;' in measure and 'step(0.6' in measure and 'uAdaptExtra' in measure
+
+
+def test_merge_key_includes_adaptive_look(app):
+	widget, cards = _rhi_ground([((20, 20, 80, 60), 20), ((110, 30, 70, 60), 20)])
+	card = cards[0]
+	assert widget._mergeKey(card) == widget._mergeKey(cards[1])
+	card.look = readability.AdaptedLook(tone='dark', mix=1.0, labels=1.0)
+	assert widget._mergeKey(card) != widget._mergeKey(cards[1])
+	card.look = None
+	card.adaptiveKind = 'clear'
+	assert widget._mergeKey(card) != widget._mergeKey(cards[1])
+	widget.deleteLater()
 
 
 # --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------
@@ -865,6 +971,89 @@ def test_rhi_group_capture_scale_auto(app):
 		assert s_auto['captures'] == 1
 		assert s_auto['capturedPixels'] * 16 <= s_full['capturedPixels']
 		assert _mean_diff(full, auto) < 4.0
+	finally:
+		widget.close()
+		widget.deleteLater()
+		app.processEvents()
+
+
+# --- adaptive readability on the RHI tier (skipped offscreen) -------------------------------------------------
+
+
+def _adaptive_backdrop(kind):
+	image = QImage(240, 140, QImage.Format.Format_RGBA8888)
+	if kind == 'busy':
+		for y in range(140):
+			for x in range(240):
+				value = 245 if (x + y) % 2 else 12
+				image.setPixelColor(x, y, QColor(value, value, value))
+	else:
+		image.fill(QColor('#f4f4f0' if kind == 'bright' else '#141418'))
+	return image
+
+
+def _render_adaptive(app, backdrop, *, gpu, tier, adaptive=True, pump=10):
+	view = GlassView(backdrop, use_gpu=gpu, gpu_tier=tier, adaptive=adaptive)
+	view.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	view.resize(backdrop.width(), backdrop.height())
+	pane = view.addPane(QRectF(40, 30, 80, 40), STYLE, radius=14)
+	view.show()
+	for _ in range(pump):
+		app.processEvents()
+	image = imageToArray(view.grabImage())
+	info = (pane.tone, pane.look, view.gpu_tier,
+	        dict(view._gl.adaptiveStats) if view._gl is not None and hasattr(view._gl, 'adaptiveStats') else None)
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+	return image, info
+
+
+def test_rhi_adaptive_parity_with_cpu_over_bright_dark_and_busy(app):
+	_need_rhi(app)
+	for kind in ('bright', 'dark', 'busy'):
+		backdrop = _adaptive_backdrop(kind)
+		cpu, cpu_info = _render_adaptive(app, backdrop, gpu=False, tier='cpu')
+		got, gpu_info = _render_adaptive(app, backdrop, gpu=True, tier='rhi')
+		assert gpu_info[2] == 'rhi', gpu_info
+		assert gpu_info[0] == cpu_info[0], kind
+		diff = float(np.abs(cpu - got).mean()) * 255.0
+		if diff >= 4.0:
+			save_parity(f'rhi_adaptive_{kind}', cpu * 255.0, rhi=got * 255.0)
+		assert diff < 4.0, f'RHI/CPU adaptive mean difference {diff:.2f}/255 ({kind})'
+
+
+def test_rhi_adaptive_live_readback_is_bounded_and_throttled(app):
+	_need_rhi(app)
+	backdrop = _adaptive_backdrop('bright')
+	image = backdrop
+	widget = rhi.RhiGround(image, lambda: [], 1.0)
+	widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	widget.resize(image.width(), image.height())
+	card = _Card(QRectF(40, 30, 80, 40), STYLE, radius=14)
+	widget.items = lambda: [card]
+	widget.adaptive = True
+	readings = []
+	widget.adaptiveReadings.connect(lambda items: readings.extend(items))
+	widget.show()
+	try:
+		assert widget.ok, widget.error
+		deadline = time.time() + 2.0
+		while not readings and time.time() < deadline:
+			app.processEvents()
+			widget.grabFramebuffer()
+			app.processEvents()
+			time.sleep(0.005)
+		assert readings, 'no live adaptive reading arrived'
+		pid, rect, levels = readings[0]
+		assert pid == id(card) and rect == (40.0, 30.0, 80.0, 40.0)
+		assert levels.luma > 0.9 and levels.bright == pytest.approx(1.0) and levels.detail < 0.05
+		stats = widget.adaptiveStats
+		assert stats['requests'] >= 1 and stats['completed'] >= 1 and stats['dropped'] == 0
+		assert stats['lastLatencyMs'] >= 0.0
+		assert widget.adaptiveInterval == pytest.approx(0.12)
+		# the measurement texture is small and fixed, never the full viewport
+		assert widget._adaptiveStatsTex.pixelSize() == QSize(64, 1)
 	finally:
 		widget.close()
 		widget.deleteLater()

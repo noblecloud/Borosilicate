@@ -23,15 +23,16 @@ from pathlib import Path
 
 import numpy as np
 
-from PySide6.QtCore import QSize, Signal
+from PySide6.QtCore import QRect, QSize, QTimer, Signal
 from PySide6.QtGui import (QColor, QImage, QShader, QRhi, QRhiBuffer, QRhiDepthStencilClearValue,
-                           QRhiGraphicsPipeline, QRhiSampler, QRhiScissor, QRhiShaderResourceBinding,
+                           QRhiGraphicsPipeline, QRhiReadbackDescription, QRhiReadbackResult, QRhiSampler,
+                           QRhiScissor, QRhiShaderResourceBinding,
                            QRhiShaderStage, QRhiTexture, QRhiTextureCopyDescription,
                            QRhiTextureRenderTarget, QRhiTextureRenderTargetDescription,
                            QRhiVertexInputLayout, QRhiViewport)
 from PySide6.QtWidgets import QRhiWidget
 
-from . import capture, model
+from . import capture, model, readability
 from . import telemetry as _telemetry
 from .gpu import mergeGroups, mergePairs
 
@@ -39,14 +40,14 @@ SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
 #: std140 layout of GlassUniforms, as compiled into the shaders (see the qsb reflection).
 #: Scalars occupy one 16-byte slot each in arrays (std140 array stride rule).
-UNIFORM_BLOCK_SIZE = 5760
+UNIFORM_BLOCK_SIZE = 5792
 UNIFORM_OFFSETS = {
 	'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 	'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
 	'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
 	'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
 	'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368, 'uK': 4480,
-	'uRects': 5504, 'uRadii': 5632,
+	'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776,
 }
 SCALAR_ARRAY_STRIDE = 16
 
@@ -81,6 +82,22 @@ def _pack_strided(buf, base, name, values):
 	off = base + UNIFORM_OFFSETS[name]
 	for i, value in enumerate(values):
 		struct.pack_into('<f', buf, off + i * SCALAR_ARRAY_STRIDE, float(value))
+
+
+def _adaptVectors(card, short_side=None):
+	"""The two adaptive-look vectors for a card (zeros when the card has no look)."""
+	look = getattr(card, 'look', None)
+	kind = getattr(card, 'adaptiveKind', 'regular') or 'regular'
+	if short_side is None:
+		r = card.geometry()
+		short_side = min(r.width(), r.height())
+	return readability.adapt_uniforms(look, kind, short_side)
+
+
+def _pack_adapt(buf, base, card, short_side=None):
+	adapt, extra = _adaptVectors(card, short_side)
+	_pack_vec4(buf, base, 'uAdapt', adapt)
+	_pack_vec4(buf, base, 'uAdaptExtra', extra)
 
 
 def _pack_common(buf, base, vw, vh, ydown, flip):
@@ -145,6 +162,7 @@ def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
 	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
 	_pack_layers(buf, base, s)
+	_pack_adapt(buf, base, card, min(r.width(), r.height()))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 
 
@@ -161,6 +179,7 @@ def pack_frost(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uFace', (s.faceWhite, s.faceBlack, s.faceSaturation, s.faceFillAlpha))
 	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
 	_pack_layers(buf, base, s)
+	_pack_adapt(buf, base, card, min(r.width(), r.height()))
 
 
 def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
@@ -197,6 +216,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
 	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
 	_pack_layers(buf, base, s)
+	_pack_adapt(buf, base, cards[0], short / max(dpr, 1e-6))
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 	_pack_int(buf, base, 'uCount', len(cards))
 	k_arr = np.zeros(64, dtype=np.float32)
@@ -236,6 +256,13 @@ def _card_pad(card, dpr):
 	return int(model.shadowPad(style, min(rect.width(), rect.height()) * dpr))
 
 
+def pack_measure(buf, base, rect, vw, vh, ydown, flip, detail_px):
+	"""Backdrop measurement pass: one texel for a pane rect (device px) over the current scene texture."""
+	_pack_common(buf, base, vw, vh, ydown, flip)
+	_pack_vec4(buf, base, 'uCard', rect)
+	_pack_vec4(buf, base, 'uShape', (float(detail_px), 0.0, 0.0, 0.0))
+
+
 def _card_scissor(rect, dpr, vh, pad=0):
 	pad = int(pad)
 	x, y, w, h = rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr
@@ -265,6 +292,7 @@ class RhiGround(QRhiWidget):
 	"""
 
 	failed = Signal(str)
+	adaptiveReadings = Signal(object)
 
 	def __init__(self, image: QImage, items, scale, *, api: str | None = None):
 		super().__init__()
@@ -324,6 +352,24 @@ class RhiGround(QRhiWidget):
 		self.frameCaptures = collections.deque(maxlen=240)
 		self.captureTotals = {'frames': 0, 'groups': 0, 'plans': 0, 'captures': 0, 'hits': 0,
 		                      'capturedPixels': 0, 'reusedPixels': 0, 'fullPixels': 0}
+		# Adaptive readability: shader-consumed looks per pane and a bounded live measurement pass.
+		self.adaptive = False
+		self.adaptiveLive = True
+		self.adaptiveInterval = 0.12
+		self._adaptiveLast = None
+		self._adaptivePending = None
+		self._adaptivePollScheduled = False
+		self._adaptiveStatsTex = None
+		self._adaptiveStatsRt = None
+		self._adaptiveStatsRp = None
+		self.adaptiveStats = {'requests': 0, 'completed': 0, 'dropped': 0, 'pending': 0, 'lastLatencyMs': 0.0}
+		self._adaptivePollTimer = QTimer(self)
+		self._adaptivePollTimer.setSingleShot(True)
+		self._adaptivePollTimer.setInterval(16)
+		self._adaptivePollTimer.timeout.connect(self._pollAdaptive)
+		self._adaptiveNextTimer = QTimer(self)
+		self._adaptiveNextTimer.setSingleShot(True)
+		self._adaptiveNextTimer.timeout.connect(self.update)
 
 	@staticmethod
 	def available() -> bool:
@@ -343,6 +389,8 @@ class RhiGround(QRhiWidget):
 		self.image = image
 		self._pendingImage = image
 		self._ground_dirty = True
+		self._adaptivePending = None
+		self.adaptiveStats['pending'] = 0
 		self.update()
 
 	@staticmethod
@@ -412,6 +460,13 @@ class RhiGround(QRhiWidget):
 		self._captures = {}
 		self._captureCache.clear()
 		self._capture_rp = None
+		self._adaptivePending = None
+		self._adaptivePollScheduled = False
+		self._adaptivePollTimer.stop()
+		self._adaptiveNextTimer.stop()
+		self._adaptiveStatsTex = None
+		self._adaptiveStatsRt = None
+		self._adaptiveStatsRp = None
 		self._size = None
 		self._ground_dirty = True
 		self._rhi = None
@@ -432,7 +487,7 @@ class RhiGround(QRhiWidget):
 	def _loadShaders(self):
 		self._shaders = {}
 		for name in ('glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb',
-		             'frost.frag.qsb', 'image.frag.qsb', 'capture.frag.qsb'):
+		             'frost.frag.qsb', 'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb'):
 			path = SHADER_DIR / name
 			shader = QShader.fromSerialized(path.read_bytes())
 			if not shader.isValid():
@@ -515,6 +570,68 @@ class RhiGround(QRhiWidget):
 		self._scene_srb = self._makeSrb(self._scene_tex, self._sampler)
 		self._copy_srb = self._makeSrb(self._copy_tex, self._sampler_mip)
 
+	def _buildAdaptiveResources(self):
+		if self._adaptiveStatsTex is not None:
+			return
+		tex = self._newTexture(QSize(64, 1), QRhiTexture.Flag.RenderTarget | QRhiTexture.Flag.UsedAsTransferSource)
+		rt = self._rhi.newTextureRenderTarget(QRhiTextureRenderTargetDescription(tex))
+		rp = rt.newCompatibleRenderPassDescriptor()
+		rt.setRenderPassDescriptor(rp)
+		if not rt.create():
+			raise RuntimeError('could not create RHI adaptive measurement target')
+		self._own(rt)
+		self._own(rp)
+		self._adaptiveStatsTex = tex
+		self._adaptiveStatsRt = rt
+		self._adaptiveStatsRp = rp
+
+	def _measurePipeline(self):
+		pipeline = self._pipelines.get('measure')
+		if pipeline is None:
+			pipeline = self._makePipeline('measure', 'measure.frag.qsb', self._adaptiveStatsRp)
+		return pipeline
+
+	def _pendingAdaptiveReadings(self):
+		pending = self._adaptivePending
+		if pending is None:
+			return None
+		result = pending['result']
+		count = pending['count']
+		try:
+			raw = bytes(result.data)
+			size = result.pixelSize
+			ready = len(raw) >= count * 4 and size.width() >= count and size.height() >= 1
+		except Exception:
+			ready = False
+			raw = b''
+		if ready:
+			levels = readability.levels_from_measure_bytes(raw, count)
+			readings = [(pending['ids'][i], pending['rects'][i], levels[i]) for i in range(count)]
+			latency = (self._clock() - pending['start']) * 1000.0
+			self.adaptiveStats['completed'] += 1
+			self.adaptiveStats['lastLatencyMs'] = latency
+			self.adaptiveStats['pending'] = 0
+			self._adaptivePending = None
+			return readings
+		if self._clock() - pending['start'] > 2.0:
+			self.adaptiveStats['dropped'] += 1
+			self.adaptiveStats['pending'] = 0
+			self._adaptivePending = None
+			return None
+		if not self._adaptivePollScheduled:
+			self._adaptivePollScheduled = True
+			self._adaptivePollTimer.start()
+		return None
+
+	def _pollAdaptive(self):
+		self._adaptivePollScheduled = False
+		self.update()
+
+	def resetAdaptiveStats(self):
+		"""Clear the live readback counters (for tests and benchmarks)."""
+		for key in self.adaptiveStats:
+			self.adaptiveStats[key] = 0.0 if key == 'lastLatencyMs' else 0
+
 	def _buildPipelines(self):
 		self._pipelines = {}
 		scene = self._scene_rp
@@ -554,6 +671,7 @@ class RhiGround(QRhiWidget):
 		self._template_srb = self._makeSrb(self._dummy_tex, self._sampler)
 		self._buildGroundTexture()
 		self._buildSceneResources(size)
+		self._buildAdaptiveResources()
 		self._buildPipelines()
 		self._size = QSize(size)
 
@@ -720,6 +838,12 @@ class RhiGround(QRhiWidget):
 		flip_img = 0.0
 		flip_rt = 1.0 if rhi.isYUpInFramebuffer() else 0.0
 		cards = list(self.items())
+		if not self.adaptive:
+			self._adaptivePending = None
+			self.adaptiveStats['pending'] = 0
+		readings = self._pendingAdaptiveReadings() if self.adaptive else None
+		if readings:
+			self.adaptiveReadings.emit(readings)
 		if active:
 			labels = {id(c): (getattr(c, 'name', '') or f'pane-{i}') for i, c in enumerate(cards)}
 			redrawn = []
@@ -763,7 +887,21 @@ class RhiGround(QRhiWidget):
 			if old is not None:
 				self._destroyCapture(old)
 
-		n_slots = 2 + len(ops) + len(capture_now)
+		measure_cards = []
+		glass_cards = ([c for c in cards if hasattr(c, 'gl') and getattr(c, 'face', None) is None
+		                and not getattr(c, 'hosted', False)]
+		               if self.adaptive and self.adaptiveLive else [])
+		if glass_cards and self._adaptivePending is None:
+			now = self._clock()
+			if self._adaptiveLast is None or now - self._adaptiveLast >= self.adaptiveInterval:
+				measure_cards = glass_cards[:64]
+				self._adaptiveNextTimer.stop()
+			elif not self._adaptiveNextTimer.isActive():
+				remaining = self.adaptiveInterval - (now - self._adaptiveLast)
+				self._adaptiveNextTimer.start(max(1, int(remaining * 1000.0)))
+		else:
+			self._adaptiveNextTimer.stop()
+		n_slots = 2 + len(ops) + len(capture_now) + len(measure_cards)
 		self._ensureCapacity(n_slots)
 		buf = bytearray(n_slots * self._slot_size)
 		slot = 0
@@ -837,6 +975,13 @@ class RhiGround(QRhiWidget):
 		present_slot = slot
 		pack_ground(buf, present_slot * self._slot_size, vw, vh, ydown, flip_rt)
 		slot += 1
+		measure_jobs = []
+		for card in measure_cards:
+			r = card.geometry()
+			rect = (r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr)
+			pack_measure(buf, slot * self._slot_size, rect, vw, vh, ydown, flip_rt, 1.5 * dpr)
+			measure_jobs.append((card, rect, slot))
+			slot += 1
 
 		batch = rhi.nextResourceUpdateBatch()
 		batch.updateDynamicBuffer(self._ubuf, 0, bytes(buf[:slot * self._slot_size]))
@@ -851,6 +996,39 @@ class RhiGround(QRhiWidget):
 		cb.draw(3)
 		cb.endPass()
 		self._pass_open = False
+
+		# Live adaptive measurement over the current scene, throttled and fenced by the readback.
+		if measure_jobs:
+			self._startPass(cb, self._adaptiveStatsRt)
+			cb.setGraphicsPipeline(self._measurePipeline())
+			for index, (card, rect, mslot) in enumerate(measure_jobs):
+				cb.setViewport(QRhiViewport(index, 0, 1, 1))
+				cb.setShaderResources(self._scene_srb, 1, (0, mslot * self._slot_size))
+				cb.draw(3)
+			cb.endPass()
+			self._pass_open = False
+			updates = rhi.nextResourceUpdateBatch()
+			result = QRhiReadbackResult()
+			desc = QRhiReadbackDescription(self._adaptiveStatsTex)
+			desc.setRect(QRect(0, 0, len(measure_jobs), 1))
+			updates.readBackTexture(desc, result)
+			cb.resourceUpdate(updates)
+			now = self._clock()
+			self._adaptiveLast = now
+			self._adaptivePending = {
+				'result': result,
+				'ids': [id(card) for card, _rect, _slot in measure_jobs],
+				'rects': [(card.geometry().x(), card.geometry().y(), card.geometry().width(), card.geometry().height())
+				          for card, _rect, _slot in measure_jobs],
+				'count': len(measure_jobs),
+				'start': now,
+			}
+			self.adaptiveStats['requests'] += 1
+			self.adaptiveStats['pending'] = 1
+			if not self._adaptivePollScheduled:
+				self._adaptivePollScheduled = True
+				self._adaptivePollTimer.start()
+
 
 		# Captures and cards, bottom to top.
 		for job in scene_jobs:
@@ -941,7 +1119,7 @@ class RhiGround(QRhiWidget):
 	def _mergeKey(self, card):
 		if (self.merge and getattr(card, 'face', None) is None and hasattr(card, 'style')
 		        and hasattr(card, 'gl') and card.style.style == 'liquid'):
-			return card.style.key()
+			return (card.style.key(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
 		return None
 
 	def _ops(self, cards, dpr):

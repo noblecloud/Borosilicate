@@ -129,17 +129,34 @@ keeps its previous tone. Small surfaces (shorter side at most 88 px) flip with t
 appearance but still take the veil and shadow adaptation. The state machine eases readings with a 0.29 s time
 constant (0.55 s for clear glass), holds a requested tone for 0.35 s before taking it, and cross-fades over 0.5 s.
 The adapted look is quantised: dim and shadow in 1/128 steps, the veil in 1/64 steps, clear frost in 1.5 px steps.
-In this first version the view and control faces use static backdrop statistics (the backdrop image or the captured
-parent stack) and resolve the look on paint; the temporal hold and fade are available in `readability.step_adapt`
-for callers that drive a live clock.
+By default the view and control faces use static backdrop statistics (the backdrop image or the captured parent
+stack) and resolve the look on paint; the RHI tier additionally measures the current backdrop live (below) and
+advances `readability.step_adapt` with elapsed time. The temporal hold and fade are available to any caller that
+drives a live clock.
 
 What it changes: a resolved tone updates the widget's ink palette and `palette.isDark(widget)` follows it (an explicit
 `dark` material still wins). The glass face follows the tone by cross-fading its tint toward the dark tone, veiling
 toward the opposite pole of the labels over busy detail, and, for `glassAdaptiveKind='clear'`, adding a black dim
-layer over bright content. Panes expose `pane.tone`, `pane.levels` and `pane.look`; `view.adaptiveTone(rect)` and
-`view.adaptiveLevels(rect)` resolve a rectangle over the static backdrop. On GPU tiers the same static-backdrop
-statistics drive pane tones and hosted control ink, but the pane shader does not consume the tone yet and there is
-no live GPU readback in v1; pass a fixed backdrop or call `setAdaptive` on the controls for live content.
+layer over bright content plus frost over dense detail. Panes expose `pane.tone`, `pane.levels` and `pane.look`;
+`view.adaptiveTone(rect)` and `view.adaptiveLevels(rect)` resolve a rectangle over the static backdrop.
+
+GPU tiers consume the same resolved look. The glass, merged-group and frost shaders take two packed uniform vectors
+(`uAdapt`: tone mix, labels, veil, clear dim; `uAdaptExtra`: active flag, clear kind, clear frost blur share) and apply
+the same tint, veil, haze, saturation, dim and frost changes as `readability.adapt_glass`, so adapted panes match the
+CPU tier on both the RHI and OpenGL tiers. Hosted control faces pass the resolved look and kind to their pane, and
+their ink palette follows the resolved tone.
+
+On the RHI tier the backdrop statistics can also be measured live from the current backdrop texture. A throttled
+measurement pass samples each visible pane's rectangle on the same 16 x 16 jittered grid into one RGBA8 texel per
+pane and reads that small fixed texture back asynchronously; at most one readback is in flight, requests are spaced by
+`RhiGround.adaptiveInterval` (0.12 s), a pending readback is polled on a 16 ms timer without blocking the frame and is
+dropped after 2 s if it stalls. Widget timers keep the next request and the completion poll running while the view is
+otherwise idle; completion latency depends on the backend and event loop and is recorded in
+`RhiGround.adaptiveStats['lastLatencyMs']`. Readings advance the same `hear`/`settle`/`step_adapt` state machine with
+the elapsed time, so the tone hold and cross-fade progress in readback steps. The measurement reads the scene after
+the backdrop pass: it follows changes to the backdrop image, but it does not measure panes stacked below a pane. The
+CPU and OpenGL tiers keep the static backdrop path as the deterministic fallback, and static statistics remain the
+fallback on the RHI tier until the first live reading arrives (or when `RhiGround.adaptiveLive` is off).
 
 ## Control behaviour
 

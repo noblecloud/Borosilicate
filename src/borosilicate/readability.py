@@ -33,6 +33,7 @@ __all__ = (
 	'luma', 'measure_levels', 'smoothstep', 'quantise', 'tint_tone', 'is_small', 'initial_adapt',
 	'resolve_tone', 'clear_look', 'meaningful_change', 'hear', 'settle', 'step_adapt', 'combine_levels',
 	'group_rects', 'group_levels', 'adapt_look', 'look_from_state', 'adapt_glass', 'resolve_levels',
+	'adapt_uniforms', 'levels_from_measure_bytes',
 )
 
 LUMA = (0.2126, 0.7152, 0.0722)
@@ -502,9 +503,9 @@ def resolve_levels(state: AdaptState, inp: AdaptInput, levels: BackdropLevels,
                    steps: int = 4, dt: float = 0.1) -> AdaptState:
 	"""Take in a static reading and settle immediately, honouring the tone hold without a frame loop.
 
-	Used by the static-backdrop v1 integration (view panes and control faces), where there is no animation
-	clock: the state machine still runs through `hear`, `settle` and `step_adapt` (reduced motion, so the fade
-	jumps) for enough steps to pass `TONE_HOLD_S`.
+	Used as the deterministic static-backdrop fallback (CPU/OpenGL panes, control faces and initial RHI looks),
+	where there is no animation clock: the state machine still runs through `hear`, `settle` and `step_adapt`
+	(reduced motion, so the fade jumps) for enough steps to pass `TONE_HOLD_S`.
 	"""
 	state = hear(state, inp, levels)
 	state, _ = settle(state, inp, state.heard)
@@ -513,11 +514,43 @@ def resolve_levels(state: AdaptState, inp: AdaptInput, levels: BackdropLevels,
 	return state
 
 
-def adapt_glass(glass, look: AdaptedLook, kind: str = 'regular'):
+def adapt_uniforms(look: AdaptedLook | None, kind: str = 'regular', short_side: float = 0.0
+                   ) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
+	"""Pack an `AdaptedLook` into the two GPU shader uniform vectors.
+
+	`uAdapt` carries (mix, labels, veil, dim) and `uAdaptExtra` carries (active, clear kind, clear frost
+	blur share, unused). The values mirror `adapt_glass` exactly so the shader path and the CPU path
+	agree; a missing look packs zeros (the shader takes the unchanged path). Clear frost is converted
+	from a Gaussian sigma in logical pixels to a share of the pane's shorter side, the unit the shaders'
+	blur uses.
+	"""
+	if look is None:
+		return (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)
+	clear = kind == 'clear'
+	frost_share = 0.0
+	if clear and look.frost > 0.0 and short_side > 0.0:
+		frost_share = float(look.frost) / float(short_side)
+	return ((float(look.mix), float(look.labels), float(look.veil), float(look.dim)),
+	        (1.0, 1.0 if clear else 0.0, frost_share, 0.0))
+
+
+def levels_from_measure_bytes(raw, count: int) -> list[BackdropLevels]:
+	"""Decode `count` RGBA8 measurement texels (luma, contrast, bright, detail) into `BackdropLevels`."""
+	count = max(0, int(count))
+	if count == 0:
+		return []
+	data = np.frombuffer(bytes(raw), dtype=np.uint8, count=count * 4).reshape(count, 4)
+	values = data.astype(np.float64) / 255.0
+	return [BackdropLevels(luma=float(row[0]), contrast=float(row[1]), bright=float(row[2]),
+	                       detail=float(row[3])) for row in values]
+
+
+def adapt_glass(glass, look: AdaptedLook, kind: str = 'regular', short_side: float = 0.0):
 	"""Apply a look's tone veil or dim to a frozen glass spec (a `Glass`-like dataclass).
 
 	Returns `glass` unchanged for a falsy spec. Regular glass cross-fades its tint toward the tone and veils
-	toward the opposite pole of the labels over busy detail; clear glass adds a black dim layer.
+	toward the opposite pole of the labels over busy detail; clear glass adds a black dim layer and, when
+	`short_side` (logical px) is given, enough frost for the clear look's sigma.
 	"""
 	if glass is None or look is None:
 		return glass
@@ -525,6 +558,7 @@ def adapt_glass(glass, look: AdaptedLook, kind: str = 'regular'):
 	amount = float(getattr(glass, 'tintAmount', 0.0))
 	haze = float(getattr(glass, 'haze', 0.0))
 	saturate = float(getattr(glass, 'saturate', 1.0))
+	blur = float(getattr(glass, 'blur', 0.0))
 	dark_tint = np.array([0.055, 0.055, 0.086], dtype=np.float64)
 	light_tint = np.array([0.94, 0.95, 0.97], dtype=np.float64)
 	if kind == 'clear':
@@ -532,6 +566,8 @@ def adapt_glass(glass, look: AdaptedLook, kind: str = 'regular'):
 		if dim > 0.0:
 			tint = tint * (1.0 - dim)
 			amount = min(1.0, amount + dim)
+		if look.frost > 0.0 and short_side > 0.0:
+			blur = max(blur, float(look.frost) / float(short_side))
 	else:
 		mix = min(1.0, max(0.0, float(look.mix)))
 		if mix > 0.0:
@@ -546,7 +582,7 @@ def adapt_glass(glass, look: AdaptedLook, kind: str = 'regular'):
 			saturate = saturate * (1.0 - veil)
 	tint_tuple = tuple(float(c) for c in np.clip(tint, 0.0, 1.0))
 	changes = {'tint': tint_tuple, 'tintAmount': float(min(1.0, max(0.0, amount))), 'haze': float(min(1.0, max(0.0, haze))),
-	           'saturate': float(max(0.0, saturate))}
+	           'saturate': float(max(0.0, saturate)), 'blur': float(max(0.0, blur))}
 	try:
 		return replace(glass, **changes)
 	except TypeError:

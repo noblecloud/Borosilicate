@@ -26,12 +26,22 @@
   eight new `std140` vec4s (block size 5632 -> 5760) and all `.qsb` shader packs are rebuilt; tests cover fields,
   packing, scissor/footprint expansion, default byte-identical renders and CPU pixel/parameter sweeps. Documented in
   `docs/styles.md` and `docs/controls.md`.
+- Adaptive readability on the GPU tiers: glass, merged-group and frost shaders now consume the resolved adapted
+  look from two new packed uniform vectors (`uAdapt`, `uAdaptExtra`; block size 5760 -> 5792 with the material layers,
+  all shader UBO blocks and `.qsb` packs updated) on both the RHI and OpenGL tiers, matching the CPU `adapt_glass`
+  path including clear dim and frost; hosted control faces pass their resolved look/kind and keep the resolved ink
+  palette. Add a bounded RHI live backdrop measurement pass (`shaders/measure.frag`, 16 x 16 jittered grid into a
+  fixed 64 x 1 RGBA8 stats texture) with asynchronous readback, one request in flight, 0.12 s throttle, 16 ms poll
+  and 2 s drop; readings feed the existing state machine with elapsed time while the static backdrop path stays the
+  CPU/OpenGL and initial RHI fallback. Merged panes only group when their adaptive look matches. Tests cover packing,
+  UBO block parity, decode and state paths, and non-activating RHI parity/live readback; docs updated.
 - Adaptive readability (opt-in, off by default): add Qt-free `borosilicate.readability` (numpy only) with backdrop
   statistics on a deterministic 16 x 16 grid (mean luma, contrast, bright share, detail), a tone state machine with
   hysteresis bands, 0.35 s tone hold and 0.5 s cross-fade, quantised adapted looks and 24 px area-weighted pane
   grouping. Wire it into `GlassView`/`GlassSurface(adaptive=True)`, `GlassStyle(adaptive=True)`, `glassAdaptive`
   and control `setAdaptive()` so control ink and glass faces adapt over bright or busy backdrops while default
-  rendering stays pixel-identical. Static backdrop statistics in v1; no live GPU readback. Add `tests/test_readability.py`,
+  rendering stays pixel-identical. Static backdrop statistics are the deterministic fallback; GPU shader consumption
+  and live RHI backdrop readback are covered in the entry above. Add `tests/test_readability.py`,
   `tests/test_adaptive_readability.py` and docs.
 - Add opt-in, Qt-free `borosilicate.telemetry`: named count/ms counters, `time()` context manager,
   one-off boot marks, recent frame timestamps with redrawn panes, and per-pane redraw counters/timestamps.

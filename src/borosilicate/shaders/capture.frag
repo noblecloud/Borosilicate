@@ -30,6 +30,8 @@ layout(std140, binding = 0) uniform GlassUniforms {
     float uK[64];      // per-pair smooth-min width, indexed i * 8 + j
     vec4 uRects[8];    // member: left, top, width, height (device px)
     vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
+    vec4 uAdapt;      // adaptive look: tone mix (0 light, 1 dark), labels (0 dark, 1 light), veil, clear dim
+    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, unused
 } gu;
 layout(binding = 1) uniform sampler2D uGround;
 layout(location = 0) in vec2 vPx;

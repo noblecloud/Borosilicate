@@ -21,7 +21,7 @@ from PySide6.QtOpenGL import QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import capture as _capture
-from . import model
+from . import model, readability
 from . import telemetry as _telemetry
 
 GL_TRIANGLES = 0x0004
@@ -119,6 +119,8 @@ uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
 uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
 uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
 uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
+uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
+uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 uniform float uSnell[257]; // the card's edge table
@@ -167,6 +169,38 @@ float depthBlurWidth(float d) {
 
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+    vec3 tint = uTint.rgb;
+    float tintAmount = uTint.a;
+    float saturate = uSplit.z;
+    float haze = uLook.x;
+    float blurShare = uSplit.w;
+    if (uAdaptExtra.x > 0.5) {
+        float toneMix = clamp(uAdapt.x, 0.0, 1.0);
+        float labels = clamp(uAdapt.y, 0.0, 1.0);
+        float veil = clamp(uAdapt.z, 0.0, 1.0);
+        float dim = clamp(uAdapt.w, 0.0, 1.0);
+        vec3 darkTint = vec3(0.055, 0.055, 0.086);
+        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        if (uAdaptExtra.y > 0.5) {
+            if (dim > 0.0) {
+                tint = tint * (1.0 - dim);
+                tintAmount = min(1.0, tintAmount + dim);
+            }
+            blurShare = max(blurShare, uAdaptExtra.z);
+        } else {
+            if (toneMix > 0.0) {
+                tint = mix(tint, darkTint, toneMix);
+                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
+            }
+            if (veil > 0.0) {
+                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+                tint = mix(tint, pole, veil);
+                tintAmount = min(1.0, tintAmount + 0.5 * veil);
+                haze = min(1.0, haze + 0.5 * veil);
+                saturate = saturate * (1.0 - veil);
+            }
+        }
+    }
     vec2 half_ = uCard.zw * 0.5;
     vec2 f = px - uCard.xy - half_;
     float shortSide = min(uCard.z, uCard.w);
@@ -228,7 +262,7 @@ void main() {
     float rimW = exp(min(sdfN, 0.0) / max(1.0, uExtra.y * shortSide));
     // the CPU's soft picture is three box passes of radius max(1, blur * short / 2): a Gaussian of sigma sqrt(r (r + 1)),
     // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
-    float boxR = max(1.0, floor(uSplit.w * shortSide * 0.5));
+    float boxR = max(1.0, floor(blurShare * shortSide * 0.5));
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
     float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
@@ -251,7 +285,7 @@ void main() {
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
     float grey = dot(shown, LUMA);
-    shown = clamp(vec3(grey) + (shown - vec3(grey)) * uSplit.z, 0.0, 1.0);
+    shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);
     if (uBlurFill.x > 0.0 && (uBlurFill.y + uBlurFill.z + uBlurFill.w) > 0.0) {
         float fillR = max(1.0, floor(uBlurFill.x * shortSide * 0.5));
         float fillW = 2.0 * 1.4142 * sqrt(fillR * (fillR + 1.0));
@@ -271,7 +305,7 @@ void main() {
         if (uFace.w > 0.0) shown = mix(shown, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
     }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
-    shown = mix(shown, uTint.rgb, uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    shown = mix(shown, tint, tintAmount * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     if (uFaceFill.a > 0.0) {
         float y = dot(shown, LUMA);
         if (y > 0.0) shown *= min(1.0, uFaceFill.a / y);
@@ -299,9 +333,9 @@ void main() {
         vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_) - 1.0));
         shown = mix(shown, vibrant(beyond, uExtra.z), clamp(uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
-    if (uLook.x > 0.0) {
+    if (haze > 0.0) {
         float top = clamp(0.5 - f.y / uCard.w, 0.0, 1.0);
-        shown = mix(shown, vec3(0.62), uLook.x * (0.16 * x * x + 0.10 * top * x));
+        shown = mix(shown, vec3(0.62), haze * (0.16 * x * x + 0.10 * top * x));
     }
     if (uLook.y > 0.0) {
         vec2 rr = abs(f) - half_ + rad;
@@ -362,6 +396,8 @@ uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unuse
 uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
 uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
 uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
+uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
+uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 out vec4 color;
 
@@ -403,6 +439,34 @@ float depthBlurWidth(float d) {
 
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+    vec3 tint = uTint.rgb;
+    float tintAmount = uTint.a;
+    float blurShare = uFrost.x;
+    if (uAdaptExtra.x > 0.5) {
+        float toneMix = clamp(uAdapt.x, 0.0, 1.0);
+        float labels = clamp(uAdapt.y, 0.0, 1.0);
+        float veil = clamp(uAdapt.z, 0.0, 1.0);
+        float dim = clamp(uAdapt.w, 0.0, 1.0);
+        vec3 darkTint = vec3(0.055, 0.055, 0.086);
+        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        if (uAdaptExtra.y > 0.5) {
+            if (dim > 0.0) {
+                tint = tint * (1.0 - dim);
+                tintAmount = min(1.0, tintAmount + dim);
+            }
+            blurShare = max(blurShare, uAdaptExtra.z);
+        } else {
+            if (toneMix > 0.0) {
+                tint = mix(tint, darkTint, toneMix);
+                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
+            }
+            if (veil > 0.0) {
+                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+                tint = mix(tint, pole, veil);
+                tintAmount = min(1.0, tintAmount + 0.5 * veil);
+            }
+        }
+    }
     vec2 half_ = uCard.zw * 0.5;
     vec2 f = px - uCard.xy - half_;
     float shortSide = min(uCard.z, uCard.w);
@@ -436,17 +500,17 @@ void main() {
     }
 
     float rimW = exp(min(sdf, 0.0) / max(1.0, uExtra.y * shortSide));
-    float width = max(1.0, 2.0 * uFrost.x * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);   // the CPU box blur's width, wider toward the rim with blur-rim
+    float width = max(1.0, 2.0 * blurShare * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);   // the CPU box blur's width, wider toward the rim with blur-rim
     float lod = max(0.0, log2(width) - 2.0);
     vec3 blurred = vibrant(blur13(px, width * 0.35, lod), uExtra.z);
     if (uDepthA.x > 0.0) {
         float eff = depthBlurWidth(max(-sdf, 0.0) / shortSide);
-        float deepWidth = max(1.0, 2.0 * (uFrost.x + uDepthA.x) * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);
+        float deepWidth = max(1.0, 2.0 * (blurShare + uDepthA.x) * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);
         float deepLod = max(0.0, log2(deepWidth) - 2.0);
         vec3 deep = vibrant(blur13(px, deepWidth * 0.35, deepLod), uExtra.z);
         blurred = mix(blurred, deep, eff);
     }
-    vec3 outc = mix(blurred, uTint.rgb, uTint.a);
+    vec3 outc = mix(blurred, tint, tintAmount);
     outc = 1.12 * (outc - 0.5) + 0.53;
     if (uFace.x != 1.0 || uFace.y != 0.0 || uFace.z != 1.0 || uFace.w > 0.0) {
         float y = dot(outc, LUMA);
@@ -542,6 +606,8 @@ uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
 uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
 uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
 uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
+uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
+uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;
 uniform float uSnell[257];
@@ -628,6 +694,38 @@ float snell(float x) {
 
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
+    vec3 tint = uTint.rgb;
+    float tintAmount = uTint.a;
+    float saturate = uSplit.z;
+    float haze = uLook.x;
+    float blurShare = uSplit.w;
+    if (uAdaptExtra.x > 0.5) {
+        float toneMix = clamp(uAdapt.x, 0.0, 1.0);
+        float labels = clamp(uAdapt.y, 0.0, 1.0);
+        float veil = clamp(uAdapt.z, 0.0, 1.0);
+        float dim = clamp(uAdapt.w, 0.0, 1.0);
+        vec3 darkTint = vec3(0.055, 0.055, 0.086);
+        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        if (uAdaptExtra.y > 0.5) {
+            if (dim > 0.0) {
+                tint = tint * (1.0 - dim);
+                tintAmount = min(1.0, tintAmount + dim);
+            }
+            blurShare = max(blurShare, uAdaptExtra.z);
+        } else {
+            if (toneMix > 0.0) {
+                tint = mix(tint, darkTint, toneMix);
+                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
+            }
+            if (veil > 0.0) {
+                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+                tint = mix(tint, pole, veil);
+                tintAmount = min(1.0, tintAmount + 0.5 * veil);
+                haze = min(1.0, haze + 0.5 * veil);
+                saturate = saturate * (1.0 - veil);
+            }
+        }
+    }
     float shortSide = uShort;
     // Position relative to the pane it belongs to, not to the group's bounding box: zoom, dispersion and the key light
     // are all scaled about a pane's own centre (as in GLASS and the CPU tier). Measured from the box's centre, a pane
@@ -714,7 +812,7 @@ void main() {
     float rimW = exp(min(sdfN, 0.0) / max(1.0, uExtra.y * shortSide));
     // the CPU's soft picture is three box passes of radius max(1, blur * short / 2): a Gaussian of sigma sqrt(r (r + 1)),
     // which a disc of radius sqrt(2) sigma matches; blur-rim widens it toward the rim
-    float boxR = max(1.0, floor(uSplit.w * shortSide * 0.5));
+    float boxR = max(1.0, floor(blurShare * shortSide * 0.5));
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
     // uCaptureScale is the capture scale (capture texels per device px): a coarse capture needs a finer mip for the same blur.
     float capScale = max(uCaptureScale, 0.01);
@@ -739,7 +837,7 @@ void main() {
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
     float grey = dot(shown, LUMA);
-    shown = clamp(vec3(grey) + (shown - vec3(grey)) * uSplit.z, 0.0, 1.0);
+    shown = clamp(vec3(grey) + (shown - vec3(grey)) * saturate, 0.0, 1.0);
     if (uBlurFill.x > 0.0 && (uBlurFill.y + uBlurFill.z + uBlurFill.w) > 0.0) {
         float fillR = max(1.0, floor(uBlurFill.x * shortSide * 0.5));
         float fillW = 2.0 * 1.4142 * sqrt(fillR * (fillR + 1.0));
@@ -759,7 +857,7 @@ void main() {
         if (uFace.w > 0.0) shown = mix(shown, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
     }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
-    shown = mix(shown, uTint.rgb, uTint.a * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
+    shown = mix(shown, tint, tintAmount * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     if (uFaceFill.a > 0.0) {
         float y = dot(shown, LUMA);
         if (y > 0.0) shown *= min(1.0, uFaceFill.a / y);
@@ -786,9 +884,9 @@ void main() {
         vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_ * capScale) - 1.0));
         shown = mix(shown, vibrant(beyond, uExtra.z), clamp(uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
-    if (uLook.x > 0.0) {
+    if (haze > 0.0) {
         float top = clamp(0.5 - f.y / size.y, 0.0, 1.0);
-        shown = mix(shown, vec3(0.62), uLook.x * (0.16 * x * x + 0.10 * top * x));
+        shown = mix(shown, vec3(0.62), haze * (0.16 * x * x + 0.10 * top * x));
     }
     if (uLook.y > 0.0) {
         // the merged boundary's own normal (the rim light follows the group field)
@@ -936,6 +1034,15 @@ def _set_layers(p, s, *, rim_dispersion=True, highlight_angle=True):
 			norm = math.hypot(lx, ly) or 1.0
 			dx, dy, use = lx / norm, ly / norm, 0.0
 		p.setUniformValue(loc('uHighlightAngle'), float(dx), float(dy), float(use), 0.0)
+
+
+def _setAdaptUniforms(program, loc, card, short_side):
+	"""Set the two adaptive-look uniform vectors for `card` (zeros when it has no look)."""
+	look = getattr(card, 'look', None)
+	kind = getattr(card, 'adaptiveKind', 'regular') or 'regular'
+	adapt, extra = readability.adapt_uniforms(look, kind, short_side)
+	program.setUniformValue(loc('uAdapt'), *(float(v) for v in adapt))
+	program.setUniformValue(loc('uAdaptExtra'), *(float(v) for v in extra))
 
 
 class GpuGround(QOpenGLWidget):
@@ -1328,7 +1435,7 @@ class GpuGround(QOpenGLWidget):
 		and squircle are per member and may differ."""
 		if (self.merge and getattr(card, 'face', None) is None and hasattr(card, 'style') and hasattr(card, 'gl')
 		        and card.style.style == 'liquid'):
-			return card.style.key()
+			return (card.style.key(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
 		return None
 
 	def _ops(self, cards, dpr):
@@ -1451,6 +1558,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
 		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
 		_set_layers(p, s)
+		_setAdaptUniforms(p, loc, cards[0], short / max(dpr, 1e-6))
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
@@ -1497,6 +1605,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uFace'), float(s.faceWhite), float(s.faceBlack), float(s.faceSaturation), float(s.faceFillAlpha))
 		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
 		_set_layers(p, s, rim_dispersion=False, highlight_angle=False)
+		_setAdaptUniforms(p, loc, card, min(w, h) / max(dpr, 1e-6))
 		f.glEnable(GL_BLEND)
 		f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
@@ -1526,6 +1635,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
 		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
 		_set_layers(p, s)
+		_setAdaptUniforms(p, loc, card, min(w, h) / max(dpr, 1e-6))
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
