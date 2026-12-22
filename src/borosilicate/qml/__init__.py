@@ -293,7 +293,11 @@ class Glass(QQuickPaintedItem):
 		ground, key = self._ground(w, h, dpr)
 		face = self._face(ground, w, h, dpr, key)
 		painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-		painter.drawImage(QRectF(0.0, 0.0, wl, hl), face)
+		if face.width() > w or face.height() > h:
+			spad = (face.width() - w) / (2.0 * dpr)
+			painter.drawImage(QRectF(-spad, -spad, face.width() / dpr, face.height() / dpr), face)
+		else:
+			painter.drawImage(QRectF(0.0, 0.0, wl, hl), face)
 
 
 def _registerEffect():

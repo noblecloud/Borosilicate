@@ -40,13 +40,14 @@ SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
 #: std140 layout of GlassUniforms, as compiled into the shaders (see the qsb reflection).
 #: Scalars occupy one 16-byte slot each in arrays (std140 array stride rule).
-UNIFORM_BLOCK_SIZE = 5632
+UNIFORM_BLOCK_SIZE = 5760
 UNIFORM_OFFSETS = {
 	'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 	'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
-	'uBlurFill': 192, 'uHighlight': 208, 'uFlip': 224,
-	'uShort': 228, 'uCount': 232, 'uSquircle': 236, 'uSnell': 240, 'uK': 4352,
-	'uRects': 5376, 'uRadii': 5504,
+	'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
+	'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
+	'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368, 'uK': 4480,
+	'uRects': 5504, 'uRadii': 5632,
 }
 SCALAR_ARRAY_STRIDE = 16
 
@@ -92,6 +93,29 @@ def _snellTable(style):
 	return np.asarray(model.edgeTable(style.edge), dtype=np.float32).reshape(-1)
 
 
+def _pack_layers(buf, base, s):
+	"""Pack the opt-in shadow, depth-blur, rim-dispersion and highlight-angle layers from a Glass style."""
+	ox, oy = s.shadowOffset
+	_pack_vec4(buf, base, 'uShadow', (ox, oy + s.shadowHeight, s.shadowSize, s.shadowAlpha))
+	rx, ry = s.ringShadowOffset
+	_pack_vec4(buf, base, 'uRing', (s.ringShadowWidth, s.ringShadowBlur, rx, ry))
+	_pack_vec4(buf, base, 'uRingAlpha', (s.ringShadowAlpha, 1.0 if s.ringShadowMask else 0.0, 0.0, 0.0))
+	k0, k1, k2, k3 = s.depthBlurKnots
+	w0, w1, w2, w3 = s.depthBlurWidths
+	_pack_vec4(buf, base, 'uDepthA', (s.depthBlur, k0, k1, k2))
+	_pack_vec4(buf, base, 'uDepthB', (k3, w0, w1, w2))
+	_pack_vec4(buf, base, 'uDepthC', (w3, 0.0, 0.0, 0.0))
+	_pack_vec4(buf, base, 'uRimDisp', (s.rimDispersion, s.rimDispersionWidth, 0.0, 0.0))
+	if s.highlightAngle is not None:
+		dx, dy = math.cos(float(s.highlightAngle)), math.sin(float(s.highlightAngle))
+		use = 1.0
+	else:
+		lx, ly = s.light
+		norm = math.hypot(lx, ly) or 1.0
+		dx, dy, use = lx / norm, ly / norm, 0.0
+	_pack_vec4(buf, base, 'uHighlightAngle', (dx, dy, use, 0.0))
+
+
 def pack_ground(buf, base, vw, vh, ydown, flip):
 	"""Backdrop pass (initial ground) and the final present pass."""
 	_pack_common(buf, base, vw, vh, ydown, flip)
@@ -121,6 +145,7 @@ def pack_glass(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
 	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
 	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
+	_pack_layers(buf, base, s)
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 
 
@@ -136,6 +161,7 @@ def pack_frost(buf, base, card, dpr, vw, vh, ydown, flip):
 	_pack_vec4(buf, base, 'uExtra', (s.blurRim, s.blurFalloff, s.vibrancy, 0.0))
 	_pack_vec4(buf, base, 'uFace', (s.faceWhite, s.faceBlack, s.faceSaturation, s.faceFillAlpha))
 	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
+	_pack_layers(buf, base, s)
 
 
 def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
@@ -171,6 +197,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 	_pack_vec4(buf, base, 'uFaceFill', (*s.faceFill, s.faceMaxLuminance))
 	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
 	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
+	_pack_layers(buf, base, s)
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 	_pack_int(buf, base, 'uCount', len(cards))
 	k_arr = np.zeros(64, dtype=np.float32)
@@ -202,18 +229,27 @@ def pack_capture(buf, base, x0, y0, w, h, cw, ch, vw, vh, ydown, flip, taps):
 	_pack_vec4(buf, base, 'uShape', (vw, vh, float(taps), 0.0))
 
 
-def _card_scissor(rect, dpr, vh):
+def _card_pad(card, dpr):
+	style = getattr(card, 'style', None)
+	if style is None:
+		return 0
+	rect = _rectTuple(card.geometry(), dpr)
+	return int(model.shadowPad(style, min(rect[2], rect[3])))
+
+
+def _card_scissor(rect, dpr, vh, pad=0):
+	pad = int(pad)
 	x, y, w, h = rect.x() * dpr, rect.y() * dpr, rect.width() * dpr, rect.height() * dpr
-	return (math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
-	        math.ceil(x + w) - math.floor(x) + 4, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4)
+	return (math.floor(x) - 2 - pad, math.floor(vh - (y + h)) - 2 - pad,
+	        math.ceil(x + w) - math.floor(x) + 4 + 2 * pad, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4 + 2 * pad)
 
 
-def _group_scissor(rects, k, vh):
+def _group_scissor(rects, k, vh, pad=0):
 	x0 = min(r[0] for r in rects)
 	y0 = min(r[1] for r in rects)
 	x1 = max(r[0] + r[2] for r in rects)
 	y1 = max(r[1] + r[3] for r in rects)
-	margin = int(math.ceil(k * 0.25)) + 4  # pairwise smin never dips more than k/4 below the nearest member
+	margin = int(math.ceil(k * 0.25)) + 4 + int(pad)  # pairwise smin never dips more than k/4 below the nearest member
 	return (math.floor(x0) - margin, math.floor(vh - y1) - margin,
 	        math.ceil(x1) - math.floor(x0) + 2 * margin,
 	        math.ceil(vh - y0) - math.floor(vh - y1) + 2 * margin)
@@ -237,7 +273,8 @@ def _opDescriptor(op, dpr, group_scale=None):
 		pairs = tuple(sorted((a, b, round(k, 6)) for (a, b), k in group.get('pairs', {}).items()))
 		style = group['members'][0].style
 		desc = ('group', style.key(), rects, members, round(group['k'], 6), pairs, group_scale)
-		margin = math.ceil(group['k'] * 0.25) + 4
+		short = float(min(min(r[2], r[3]) for r in rects))
+		margin = math.ceil(group['k'] * 0.25) + 4 + model.shadowPad(style, short)
 		x0 = min(r[0] for r in rects) - margin
 		y0 = min(r[1] for r in rects) - margin
 		x1 = max(r[0] + r[2] for r in rects) + margin
@@ -249,7 +286,8 @@ def _opDescriptor(op, dpr, group_scale=None):
 		desc = ('image', rect, face.cacheKey(), face.width(), face.height())
 	else:
 		desc = ('glass', rect, round(card.radius * dpr, 6), bool(card.squircle), card.style.key())
-	return repr(desc).encode('utf-8'), (rect[0] - 3, rect[1] - 3, rect[2] + 6, rect[3] + 6)
+	pad = float(model.shadowPad(card.style, min(rect[2], rect[3]))) if face is None or hasattr(card, 'gl') else 0.0
+	return repr(desc).encode('utf-8'), (rect[0] - 3 - pad, rect[1] - 3 - pad, rect[2] + 6 + 2 * pad, rect[3] + 6 + 2 * pad)
 
 
 class RhiGround(QRhiWidget):
@@ -829,9 +867,11 @@ class RhiGround(QRhiWidget):
 					slot += 1
 				base = slot * self._slot_size
 				pack_group(buf, base, group, dpr, vw, vh, ydown, flip_rt, capture=(plan.rect, plan.scale))
+				gshort = float(min(min(r[2], r[3]) for r in group['rects']))
+				gpad = float(model.shadowPad(group['members'][0].style, gshort))
 				scene_jobs.append({
 					'kind': 'draw', 'pipeline': 'group', 'srb': self._captures[plan.key]['srb'],
-					'scissor': _group_scissor(group['rects'], group['k'], vh), 'copy': False, 'slot': slot,
+					'scissor': _group_scissor(group['rects'], group['k'], vh, gpad), 'copy': False, 'slot': slot,
 				})
 				slot += 1
 				continue
@@ -857,7 +897,8 @@ class RhiGround(QRhiWidget):
 				else:
 					pack_glass(buf, base, card, dpr, vw, vh, ydown, flip_rt)
 				scene_jobs.append({
-					'kind': 'draw', 'pipeline': kind, 'srb': self._copy_srb, 'scissor': _card_scissor(r, dpr, vh),
+					'kind': 'draw', 'pipeline': kind, 'srb': self._copy_srb,
+					'scissor': _card_scissor(r, dpr, vh, _card_pad(card, dpr)),
 					'copy': True, 'slot': slot,
 				})
 				slot += 1

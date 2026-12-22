@@ -104,29 +104,57 @@ noted in the last column.
 | `highlight-height` | `highlightHeight` | float | 0.5 | Directional rim band height; 0.5 matches the default rim band's width. |
 | `highlight-offset` | `highlightOffset` | float | -0.5 | Directional rim band offset, in band heights (may be negative). |
 | `highlight-bias` | `highlightBias` | float | 0.0 | Directional rim colour bias curve strength (may be negative to darken). |
+| `highlight-angle` | `highlightAngle` | float or `null` | none | Directional rim angle in radians (screen space, y down); when unset the rim follows `light`. |
+| `shadow-offset` | `shadowOffset` | `(x, y)` | `(0, 0)` | Opt-in drop shadow offset, share of the short side. |
+| `shadow-size` | `shadowSize` | float | 0.0 | Opt-in drop shadow Gaussian radius, share of the short side; 0 off. |
+| `shadow-height` | `shadowHeight` | float | 0.0 | Opt-in extra drop shadow vertical offset (native shadow height), share of the short side. |
+| `shadow-alpha` | `shadowAlpha` | float | 0.0 | Opt-in drop shadow opacity (0 to 1); 0 off. |
+| `ring-shadow-width` | `ringShadowWidth` | float | 0.0 | Opt-in ring shadow band width, share of the short side; 0 off. |
+| `ring-shadow-blur` | `ringShadowBlur` | float | 0.0 | Ring shadow Gaussian radius, share of the short side. |
+| `ring-shadow-offset` | `ringShadowOffset` | `(x, y)` | `(0, 0)` | Ring shadow band offset, share of the short side. |
+| `ring-shadow-alpha` | `ringShadowAlpha` | float | 0.0 | Ring shadow opacity (0 to 1); 0 off. |
+| `ring-shadow-mask` | `ringShadowMask` | bool | `true` | Clips the ring shadow to the pane; `false` lets it extend outside. |
+| `depth-blur` | `depthBlur` | float | 0.0 | Opt-in depth-dependent blur radius in the interior, share of the short side; 0 off. |
+| `depth-blur-knots` | `depthBlurKnots` | four floats | `(0.0, 0.08, 0.22, 0.45)` | Inward distances from the rim at the four piecewise-linear knots, shares of the short side (strictly increasing). |
+| `depth-blur-widths` | `depthBlurWidths` | four floats | `(0.25, 0.6, 0.9, 1.0)` | Active share of `depth-blur` at each knot (0 to 1). |
+| `rim-dispersion` | `rimDispersion` | float | 0.0 | Opt-in rim-only 7-tap dispersion displacement, share of the short side; 0 off. |
+| `rim-dispersion-width` | `rimDispersionWidth` | float | 0.05 | Width of the rim-only dispersion edge band, share of the short side. |
 
-Every numeric key must be a number that is zero or more, except `highlight-offset` and `highlight-bias`, which accept
-any finite number (negative included). A negative value for the others raises `ValueError`. A non-number raises
-whatever `float()` raises. `blur-rim` and `blur-falloff` also act on frost on the GPU. `vibrancy` also acts on frost.
-`light` must be a pair of finite numbers; `color` and `face-fill` take the same formats as `tint`.
+Every numeric key must be a number that is zero or more, except `highlight-offset`, `highlight-bias` and
+`highlight-angle`, which accept any finite number (negative included). `shadow-alpha` and `ring-shadow-alpha` are
+opacities from 0 to 1. A negative value for the others raises `ValueError`. A non-number raises whatever `float()`
+raises. `blur-rim` and `blur-falloff` also act on frost on the GPU. `vibrancy` also acts on frost. `light` must be a
+pair of finite numbers; `shadow-offset`, `ring-shadow-offset` and `depth-blur-knots`/`depth-blur-widths` must be
+finite numbers (the knots strictly increasing); `color` and `face-fill` take the same formats as `tint`.
 
-The new face, blur-fill and highlight keys are **opt-in**: their defaults are the identity, so a style that omits them
-renders exactly as before. `face-*` works on both `liquid` and `frost`; `blur-fill*` and `highlight-*` are liquid
-layers. The `highlight-*` band is directional: it lights the rim facing `light` with a spread-controlled lobe, offsets
-the band, and applies the colour-bias curve `rgb * (1 + bias * hl * (3 - 2 rgb))`. `keyFillHighlight*` material
-tokens include an angle; the renderer keeps the pane's `light` direction instead (the angle is not wired).
+The material layer keys are **opt-in**: their defaults are the identity, so a style that omits them renders exactly
+as before. `face-*` works on both `liquid` and `frost`; `blur-fill*` and `highlight-*` are liquid layers. The
+`highlight-*` band is directional: it lights the rim facing `light` (or `highlight-angle` when set) with a
+spread-controlled lobe, offsets the band, and applies the colour-bias curve `rgb * (1 + bias * hl * (3 - 2 rgb))`.
+`materials.glass()` seeds the highlight angle from the `keyFillHighlightAngle` token.
+
+The shadow keys add an analytic drop shadow (Gaussian falloff of the shifted pane field, black at `shadow-alpha`)
+outside the pane and an analytic ring-shadow band inside or across the rim. Because the drop shadow is exterior, the
+CPU face and the GPU draw region expand by `shadowPad(glass, short)` (and the RHI scissor/capture footprint grows
+to match). `depth-blur` adds a four-knot piecewise-linear extra blur from rim to interior, layered over `blur-rim` and
+`blur-falloff` (see `depth-blur-knots`/`depth-blur-widths`). `rim-dispersion` adds a 7-tap triangular RGB fringe only in
+the rim edge band, on top of the bulk per-channel dispersion rather than replacing it.
 
 ### Which keys each tier reads
 
-- CPU frost: `tint`, `tint-amount`, `blur`, `shine`, and the `face-*` layers.
+- CPU frost: `tint`, `tint-amount`, `blur`, `shine`, `depth-blur*`, the `shadow-*`/`ring-shadow-*` layers, and the
+  `face-*` layers.
 - CPU liquid: everything above except the GPU-only keys (`refraction` only feeds `bend` in `decode`), including
-  `face-*`, `blur-fill*` and `highlight-*`.
+  `face-*`, `blur-fill*`, `highlight-*` (with `highlight-angle`), `depth-blur*`, `rim-dispersion*`, `shadow-*` and
+  `ring-shadow-*`.
 - GPU liquid: everything except `refraction`.
-- GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`, and `face-*`.
+- GPU frost: `tint`, `tint-amount`, `blur`, `shine`, `blur-rim`, `blur-falloff`, `vibrancy`, `depth-blur*`,
+  `shadow-*`, `ring-shadow-*`, and `face-*`.
 
 The CPU tier ignores the GPU-only keys and its output is the same with or without them. The native CPU fast kernels
 implement the default layers only: when any opt-in material layer is active the CPU tier runs the numpy path, with
-the same formulas as the shaders.
+the same formulas as the shaders. A drop shadow or an unmasked ring shadow expands the CPU face by `shadowPad()`;
+callers draw the returned image at the expanded rectangle.
 
 ## Colour formats for `tint`
 

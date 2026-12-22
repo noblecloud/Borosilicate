@@ -125,6 +125,9 @@ def materialTokens(name: str = 'regular', radius: float = 32.0, *, dark: bool | 
 		'normalOpacity': highlight['normal'],
 		'shadowOffset': (0.0, 8.0 if not clear else 8.0), 'shadowSize': 62.5 if clear else 0.0,
 		'shadowHeight': 40.0 if clear else 0.0, 'shadowAlpha': 0.10 if clear else 0.0,
+		'ringShadowWidth': 4.0, 'ringShadowBlurRadius': 5.0, 'ringShadowOffset': 8.0,
+		'ringShadowOpacity': 0.0, 'ringShadowMask': 0.0 if clear else 1.0,
+		'ringShadowBlur': 5.0, 'ringShadowAlpha': 0.0,
 	}
 
 #: What liquid glass starts from where its mapping says nothing.
@@ -175,16 +178,45 @@ class Glass:
 	highlightHeight: float = 0.5                              # directional rim band height (0.5 is the default rim band's width)
 	highlightOffset: float = -0.5                             # directional rim band offset, in band heights
 	highlightBias: float = 0.0                                # directional rim colour bias curve strength
+	highlightAngle: Optional[float] = None                    # directional rim angle in radians (screen space, y down); None follows `light`
+	# Opt-in shadow layers (defaults are the identity; all distances are shares of the short side).
+	shadowOffset: tuple[float, float] = (0.0, 0.0)            # drop shadow offset x, y
+	shadowSize: float = 0.0                                   # drop shadow Gaussian radius (0 off)
+	shadowHeight: float = 0.0                                 # extra drop shadow vertical offset (shadow height)
+	shadowAlpha: float = 0.0                                  # drop shadow opacity (0 off)
+	ringShadowWidth: float = 0.0                              # ring shadow band width (0 off)
+	ringShadowBlur: float = 0.0                               # ring shadow Gaussian radius
+	ringShadowOffset: tuple[float, float] = (0.0, 0.0)        # ring shadow band offset x, y
+	ringShadowAlpha: float = 0.0                              # ring shadow opacity (0 off)
+	ringShadowMask: bool = True                               # ring shadow clipped to the pane when True; extends outside when False
+	# Opt-in depth-dependent blur (4 knots, piecewise linear; 0 off) and rim-only 7-tap dispersion (0 off).
+	depthBlur: float = 0.0                                    # extra blur radius in the interior, share of the short side
+	depthBlurKnots: tuple[float, float, float, float] = (0.0, 0.08, 0.22, 0.45)   # distances inward from the rim, shares of the short side
+	depthBlurWidths: tuple[float, float, float, float] = (0.25, 0.6, 0.9, 1.0)    # active share of depthBlur at each knot
+	rimDispersion: float = 0.0                                # rim-only 7-tap fringe displacement, share of the short side (0 off)
+	rimDispersionWidth: float = 0.05                          # rim-only dispersion band width, share of the short side
+
+	@property
+	def ringShadowBlurRadius(self) -> float:
+		"""Alias for `ringShadowBlur` (token name)."""
+		return self.ringShadowBlur
+
+	@property
+	def ringShadowOpacity(self) -> float:
+		"""Alias for `ringShadowAlpha` (token name)."""
+		return self.ringShadowAlpha
 
 	def materialExtras(self) -> bool:
 		"""True when an opt-in material layer is active (the CPU fast kernels only implement the default layers)."""
 		return (self.faceWhite != 1.0 or self.faceBlack != 0.0 or self.faceSaturation != 1.0
 		        or self.faceFillAlpha > 0.0 or self.faceMaxLuminance > 0.0
 		        or (self.blurFill > 0.0 and (self.blurFillLighten > 0.0 or self.blurFillDarken > 0.0 or self.blurFillNormal > 0.0))
-		        or self.highlightAmount > 0.0)
+		        or self.highlightAmount > 0.0
+		        or self.shadowAlpha > 0.0 or self.ringShadowAlpha > 0.0
+		        or self.depthBlur > 0.0 or self.rimDispersion > 0.0)
 
 	def key(self) -> tuple:
-		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias)
+		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias, self.highlightAngle, self.shadowOffset, self.shadowSize, self.shadowHeight, self.shadowAlpha, self.ringShadowWidth, self.ringShadowBlur, self.ringShadowOffset, self.ringShadowAlpha, self.ringShadowMask, self.depthBlur, self.depthBlurKnots, self.depthBlurWidths, self.rimDispersion, self.rimDispersionWidth)
 
 
 SNELL_INDEX = 1.5   # glass
@@ -443,7 +475,13 @@ KNOWN_KEYS = ('style', 'look', 'tint', 'tint-amount', 'blur', 'refraction', 'shi
               'edge-bleed', 'edge', 'light', 'color',
               'face-white', 'face-black', 'face-saturation', 'face-fill', 'face-fill-alpha', 'face-max-luminance',
               'blur-fill', 'blur-fill-lighten', 'blur-fill-darken', 'blur-fill-normal',
-              'highlight-amount', 'highlight-spread', 'highlight-height', 'highlight-offset', 'highlight-bias')
+              'highlight-amount', 'highlight-spread', 'highlight-height', 'highlight-offset', 'highlight-bias',
+              'highlight-angle',
+              'shadow-offset', 'shadow-size', 'shadow-height', 'shadow-alpha',
+              'ring-shadow-width', 'ring-shadow-blur', 'ring-shadow-blur-radius', 'ring-shadow-offset',
+              'ring-shadow-alpha', 'ring-shadow-opacity', 'ring-shadow-mask',
+              'depth-blur', 'depth-blur-knots', 'depth-blur-widths', 'depth-blur-distances', 'depth-blur-alphas',
+              'rim-dispersion', 'rim-dispersion-width')
 KNOWN_LOOKS = ('thin',)
 
 
@@ -457,6 +495,25 @@ def _pair(value, label):
 	if not (math.isfinite(x) and math.isfinite(y)):
 		raise ValueError(f'glass {label} must be finite numbers, not {value!r}')
 	return x, y
+
+
+def _quad(value, label, low=0.0, high=1.0, increasing=False):
+	if isinstance(value, (str, bytes)) or not hasattr(value, '__iter__'):
+		raise ValueError(f'glass {label} must be four numbers, not {value!r}')
+	items = list(value)
+	if len(items) != 4:
+		raise ValueError(f'glass {label} must be four numbers, not {value!r}')
+	numbers = []
+	for item in items:
+		if isinstance(item, (bool, str)) or not isinstance(item, (int, float)) or not math.isfinite(float(item)):
+			raise ValueError(f'glass {label} must be four finite numbers, not {value!r}')
+		number = float(item)
+		if number < low or number > high:
+			raise ValueError(f'glass {label} must be between {low:g} and {high:g}, not {value!r}')
+		numbers.append(number)
+	if increasing and any(b <= a for a, b in zip(numbers, numbers[1:])):
+		raise ValueError(f'glass {label} must be strictly increasing, not {value!r}')
+	return tuple(numbers)
 
 
 def decode(value: Any) -> Glass | None:
@@ -530,6 +587,49 @@ def decode(value: Any) -> Glass | None:
 			if not math.isfinite(number):
 				raise ValueError(f'glass {key} must be a finite number, not {value[key]!r}')
 			fields[name] = number
+	if 'highlight-angle' in value:
+		if value['highlight-angle'] is None:
+			fields['highlightAngle'] = None
+		else:
+			number = float(value['highlight-angle'])
+			if not math.isfinite(number):
+				raise ValueError(f'glass highlight-angle must be a finite number or None, not {value["highlight-angle"]!r}')
+			fields['highlightAngle'] = number
+	if 'shadow-offset' in value:
+		fields['shadowOffset'] = _pair(value['shadow-offset'], 'shadow-offset')
+	if 'ring-shadow-offset' in value:
+		fields['ringShadowOffset'] = _pair(value['ring-shadow-offset'], 'ring-shadow-offset')
+	for key, name in (('shadow-size', 'shadowSize'), ('shadow-height', 'shadowHeight'),
+			('ring-shadow-width', 'ringShadowWidth'), ('ring-shadow-blur', 'ringShadowBlur'),
+			('ring-shadow-blur-radius', 'ringShadowBlur'),
+			('depth-blur', 'depthBlur'), ('rim-dispersion', 'rimDispersion'),
+			('rim-dispersion-width', 'rimDispersionWidth')):
+		if key in value:
+			number = float(value[key])
+			if not math.isfinite(number) or number < 0:
+				raise ValueError(f'glass {key} must be a finite number zero or more, not {value[key]!r}')
+			fields[name] = number
+	for key, name in (('shadow-alpha', 'shadowAlpha'), ('ring-shadow-alpha', 'ringShadowAlpha'),
+			('ring-shadow-opacity', 'ringShadowAlpha')):
+		if key in value:
+			number = float(value[key])
+			if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+				raise ValueError(f'glass {key} must be a finite number between 0 and 1, not {value[key]!r}')
+			fields[name] = number
+	if 'ring-shadow-mask' in value:
+		mask = value['ring-shadow-mask']
+		if isinstance(mask, bool):
+			fields['ringShadowMask'] = mask
+		elif isinstance(mask, (int, float)) and mask in (0, 1):
+			fields['ringShadowMask'] = bool(mask)
+		else:
+			raise ValueError(f'glass ring-shadow-mask must be true or false, not {mask!r}')
+	if 'depth-blur-knots' in value or 'depth-blur-distances' in value:
+		knots = value.get('depth-blur-knots', value.get('depth-blur-distances'))
+		fields['depthBlurKnots'] = _quad(knots, 'depth-blur-knots', 0.0, 1.0, increasing=True)
+	if 'depth-blur-widths' in value or 'depth-blur-alphas' in value:
+		widths = value.get('depth-blur-widths', value.get('depth-blur-alphas'))
+		fields['depthBlurWidths'] = _quad(widths, 'depth-blur-widths', 0.0, 1.0)
 	if style == 'liquid' and 'refraction' in fields and 'bend' not in fields:
 		# The old knob, how far in the rim reached as a share of the short side, as the bevel's own bend.
 		fields['bend'] = fields['refraction'] / fields.get('depth', Glass.depth)
@@ -616,7 +716,9 @@ def _roundedRectDistance(w: int, h: int, radius: float, squircle: bool = False) 
 
 def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, glass: Glass, squircle: bool = False,
            collect: Optional[dict] = None) -> np.ndarray:
-	"""The face of a ``w`` by ``h`` card whose top left is at ``x, y`` on ``ground`` (H x W x 3 floats, 0..1). Returns H x W x 4 straight RGBA."""
+	"""The face of a ``w`` by ``h`` card whose top left is at ``x, y`` on ``ground`` (H x W x 3 floats, 0..1). Returns
+	``h`` x ``w`` x 4 straight RGBA; when a drop shadow or unmasked ring shadow is active the canvas is expanded on every
+	side by `shadowPad(glass, short)` and the face sits centred inside it."""
 	native.warm()  # start the C kernel build in the background if it has not been started yet (after the engine env is set)
 	short = min(w, h)
 	rad = min(radius, short / 2)
@@ -640,6 +742,10 @@ def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, gl
 
 	if glass.style == 'frost':
 		blurred = boxBlur(big, glass.blur * short)[oy:oy + h, ox:ox + w]  # liquid blurs its own way, so only frost pays for this
+		if glass.depthBlur > 0.0:
+			deep = boxBlur(big, (glass.blur + glass.depthBlur) * short)[oy:oy + h, ox:ox + w]
+			eff = _depthBlurWidth(glass, np.clip(-sdf, 0.0, None) / short)[..., None]
+			blurred = blurred * (1.0 - eff) + deep * eff
 		out = blurred * (1 - amount) + tint * amount
 		out = 1.12 * (out - .5) + .53
 		out = _applyLumaCap(_applyFace(out, glass), glass)
@@ -648,6 +754,8 @@ def render(ground: np.ndarray, x: int, y: int, w: int, h: int, radius: float, gl
 		out = out + (rim * (.18 + .30 * top) * glass.shine * RIM_GAIN)[..., None]
 	else:
 		out = _liquid(big, pad, w, h, rad, sdf, glass, short, squircle, collect)
+	if glass.shadowAlpha > 0.0 or glass.ringShadowAlpha > 0.0:
+		return _composeShadow(np.clip(out, 0, 1), mask, w, h, rad, squircle, glass, short)
 	return np.concatenate([np.clip(out, 0, 1), mask], axis=-1).astype(np.float32)
 
 
@@ -714,7 +822,10 @@ def _applyHighlight(out: np.ndarray, glass: Glass, ox: np.ndarray, oy: np.ndarra
 	"""Directional key/fill rim: two-sided angular lobe on the rim band, with colour bias (off at highlightAmount 0)."""
 	if glass.highlightAmount <= 0.0 or glass.shine <= 0.0:
 		return out
-	lx, ly = glass.light
+	if glass.highlightAngle is not None:
+		lx, ly = math.cos(float(glass.highlightAngle)), math.sin(float(glass.highlightAngle))
+	else:
+		lx, ly = glass.light
 	norm = math.hypot(lx, ly) or 1.0
 	lx, ly = lx / norm, ly / norm
 	band_w = max(1.0, 0.03 * float(glass.highlightHeight) * short)
@@ -730,6 +841,119 @@ def _applyHighlight(out: np.ndarray, glass: Glass, ox: np.ndarray, oy: np.ndarra
 	if glass.highlightBias != 0.0:
 		out = np.clip((1.0 + glass.highlightBias * highlight[..., None] * (3.0 - 2.0 * out)) * out, 0.0, 1.0)
 	return out
+
+
+def _gaussianShadowFalloff(z: np.ndarray) -> np.ndarray:
+	"""Degree-9 odd minimax approximation to 0.5 * (1 - erf(z) / erf(2)) over z in [-2, 2] (1 at -2, 0.5 at 0, 0 at 2)."""
+	clamped = np.clip(z, -2.0, 2.0).astype(np.float32)
+	z2 = clamped * clamped
+	poly = ((((-0.0005269 * z2 + 0.0076296) * z2 - 0.0482727) * z2 + 0.1836938) * z2 - 0.565899)
+	return np.clip(0.5 + clamped * poly, 0.0, 1.0)
+
+
+def shadowPad(glass: Glass, short: float) -> int:
+	"""Device pixels the drop/ring shadow extends beyond the pane on every side (0 when no shadow is active)."""
+	short = float(short)
+	pad = 0.0
+	if glass.shadowAlpha > 0.0:
+		size = max(0.0, float(glass.shadowSize)) * short
+		dx = float(glass.shadowOffset[0]) * short
+		dy = (float(glass.shadowOffset[1]) + float(glass.shadowHeight)) * short
+		pad = max(pad, 2.0 * size + max(abs(dx), abs(dy)) + 2.0)
+	if glass.ringShadowAlpha > 0.0 and not glass.ringShadowMask:
+		blur = max(0.5, float(glass.ringShadowBlur) * short)
+		width = float(glass.ringShadowWidth) * short
+		dx = float(glass.ringShadowOffset[0]) * short
+		dy = float(glass.ringShadowOffset[1]) * short
+		pad = max(pad, 2.0 * blur + width + max(abs(dx), abs(dy)) + 2.0)
+	return int(math.ceil(pad)) if pad > 0.0 else 0
+
+
+def _depthBlurWidth(glass: Glass, d: np.ndarray) -> np.ndarray:
+	"""Piecewise-linear active share of `depthBlur` at inward distance `d` (share of the short side)."""
+	k0, k1, k2, k3 = glass.depthBlurKnots
+	w0, w1, w2, w3 = glass.depthBlurWidths
+	r0 = np.clip((d - k0) / max(k1 - k0, 1e-6), 0.0, 1.0)
+	r1 = np.clip((d - k1) / max(k2 - k1, 1e-6), 0.0, 1.0)
+	r2 = np.clip((d - k2) / max(k3 - k2, 1e-6), 0.0, 1.0)
+	return (w0 - (w0 - w1) * r0 - (w1 - w2) * r1 - (w2 - w3) * r2).astype(np.float32)
+
+
+def _sdfCanvas(cw: int, ch: int, pw: int, ph: int, rad: float, squircle: bool, cx: float, cy: float,
+               shift: tuple[float, float] = (0.0, 0.0)) -> np.ndarray:
+	"""Signed distance to a `pw` x `ph` rounded rectangle centred at (cx, cy) on a `cw` x `ch` canvas, optionally shifted."""
+	if rad >= min(pw, ph) / 2:
+		squircle = False
+	if squircle:
+		rad = min(rad * 1.25, min(pw, ph) / 2)
+	ys, xs = np.mgrid[0:ch, 0:cw].astype(np.float32)
+	xs += 0.5 - shift[0] - cx
+	ys += 0.5 - shift[1] - cy
+	qx = np.abs(xs) - (pw / 2 - rad)
+	qy = np.abs(ys) - (ph / 2 - rad)
+	ox, oy = np.maximum(qx, 0), np.maximum(qy, 0)
+	outer = np.power(ox ** 4 + oy ** 4, .25) if squircle else np.hypot(ox, oy)
+	return outer + np.minimum(np.maximum(qx, qy), 0) - rad
+
+
+def _shadowAndRing(w: int, h: int, rad: float, squircle: bool, glass: Glass, short: float, pad: int):
+	"""CPU drop-shadow alpha and ring-shadow weight arrays on the expanded canvas (or the face when pad is 0)."""
+	cw, ch = w + 2 * pad, h + 2 * pad
+	cx, cy = cw / 2.0, ch / 2.0
+	shadow = None
+	ring = None
+	if glass.shadowAlpha > 0.0:
+		dx = float(glass.shadowOffset[0]) * short
+		dy = (float(glass.shadowOffset[1]) + float(glass.shadowHeight)) * short
+		size = max(float(glass.shadowSize) * short, 0.5)
+		sdf = _sdfCanvas(cw, ch, w, h, rad, squircle, cx, cy, (dx, dy))
+		shadow = (float(glass.shadowAlpha) * _gaussianShadowFalloff(sdf / size)).astype(np.float32)
+	if glass.ringShadowAlpha > 0.0:
+		dx = float(glass.ringShadowOffset[0]) * short
+		dy = float(glass.ringShadowOffset[1]) * short
+		blur = max(float(glass.ringShadowBlur) * short, 0.5)
+		width = float(glass.ringShadowWidth) * short
+		sdf = _sdfCanvas(cw, ch, w, h, rad, squircle, cx, cy, (dx, dy))
+		r0 = sdf / blur
+		r1 = r0 + width / blur
+		band = np.clip(_gaussianShadowFalloff(r0 * 0.70710678) - _gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0)
+		ring = (float(glass.ringShadowAlpha) * band).astype(np.float32)
+	return shadow, ring
+
+
+def _composeShadow(face: np.ndarray, mask: np.ndarray, w: int, h: int, rad: float, squircle: bool,
+                   glass: Glass, short: float) -> np.ndarray:
+	"""Apply ring shadow (inside) and drop shadow (exterior, expanding the canvas by `shadowPad`)."""
+	spad = shadowPad(glass, short)
+	shadow, ring = _shadowAndRing(w, h, rad, squircle, glass, short, spad)
+	out = np.array(face, dtype=np.float32, copy=True)
+	if ring is not None:
+		rc = ring[spad:spad + h, spad:spad + w]
+		if glass.ringShadowMask:
+			weight = np.clip(rc * mask[..., 0], 0.0, 1.0)
+		else:
+			weight = np.clip(rc, 0.0, 1.0)
+		out = out * (1.0 - weight[..., None])
+	if spad == 0:
+		return np.concatenate([np.clip(out, 0, 1), mask], axis=-1).astype(np.float32)
+	cw, ch = w + 2 * spad, h + 2 * spad
+	canvas = np.zeros((ch, cw, 4), np.float32)
+	face_a = np.zeros((ch, cw), np.float32)
+	face_a[spad:spad + h, spad:spad + w] = mask[..., 0]
+	sh_a = np.zeros((ch, cw), np.float32)
+	if shadow is not None:
+		sh_a = shadow
+	elif glass.shadowAlpha > 0.0:
+		sh_a[:] = 0.0
+	if ring is not None and not glass.ringShadowMask:
+		sh_a = np.clip(sh_a + ring * (1.0 - sh_a), 0.0, 1.0)
+	total_a = face_a + sh_a * (1.0 - face_a)
+	face_rgb = np.zeros((ch, cw, 3), np.float32)
+	face_rgb[spad:spad + h, spad:spad + w] = out
+	safe = np.maximum(total_a, 1e-6)
+	canvas[..., :3] = face_rgb * (face_a[..., None] / safe[..., None])
+	canvas[..., 3] = total_a
+	return canvas
 
 
 #: Where the key light comes from (upper left) and its weaker echo (lower right), as unit vectors on screen.
@@ -838,6 +1062,11 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	fx, fy, qx, qy, turn, x, ox, oy, into, rimLight, hairline = _geometry(w, h, rad, squircle, depth, short, sdf, glass.light)
 	rimLight = (rimLight * RIM_GAIN).astype(np.float32)
 	soft = boxBlur(big, max(1.0, glass.blur * short * .5))
+	deep = None
+	eff = None
+	if glass.depthBlur > 0.0:
+		deep = boxBlur(big, max(1.0, (glass.blur + glass.depthBlur) * short * .5))
+		eff = _depthBlurWidth(glass, np.clip(-sdf, 0.0, None) / short)
 	zoom = max(.25, glass.zoom)
 	if collect is None and not glass.materialExtras():
 		fast = _liquidNative(big, soft, pad, w, h, sdf, glass, short, depth, zoom, (fx, fy, x, ox, oy, into, rimLight, hairline))
@@ -862,6 +1091,9 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 		taps = _taps(big.shape[:2], sx, sy)  # the sharp and the blurred picture are read at the same points
 		sharp = _gather(np.ascontiguousarray(big[..., channel]), taps)
 		fuzzy = _gather(np.ascontiguousarray(soft[..., channel]), taps)
+		if deep is not None:
+			fuzzy_deep = _gather(np.ascontiguousarray(deep[..., channel]), taps)
+			fuzzy = fuzzy * (1.0 - eff) + fuzzy_deep * eff
 		channels.append(sharp * (1 - frost) + fuzzy * frost)
 	out = np.stack(channels, axis=-1)
 	if collect is not None:
@@ -886,6 +1118,29 @@ def _liquid(big, pad, w, h, rad, sdf, glass: Glass, short, squircle, collect: Op
 	norm = math.hypot(lx, ly) or 1.0
 	side = (fx * lx + fy * ly) / (norm * .5 * math.hypot(w, h))  # -1 away from the light .. 1 toward it
 	out = np.clip(out * (1 + .10 * side[..., None]) + .04 * np.maximum(side, 0)[..., None], 0, 1)
+	if glass.rimDispersion > 0.0:
+		# Rim-only 7-tap fringe: a foreground band at the edge, sampled along the outward normal with the
+		# triangular channel weights (R toward +offset, B toward -offset, G centred). Does not replace bulk dispersion.
+		band = max(float(glass.rimDispersionWidth) * short, 1.0)
+		edge = np.clip(1.0 + np.minimum(sdf, 0.0) / band, 0.0, 1.0).astype(np.float32)
+		mag = float(glass.rimDispersion) * short * edge
+		base_x = pad + w / 2 + fx / zoom - .5 - ox * pull
+		base_y = pad + h / 2 + fy / zoom - .5 - oy * pull
+		acc_r = np.zeros((h, w), np.float32)
+		acc_g = np.zeros((h, w), np.float32)
+		acc_b = np.zeros((h, w), np.float32)
+		planes = [np.ascontiguousarray(big[..., c]) for c in range(3)]
+		for tap in range(-3, 4):
+			s = tap / 3.0
+			sx, sy = base_x + s * ox * mag, base_y + s * oy * mag
+			taps = _taps(big.shape[:2], sx, sy)
+			if s > 0.0:
+				acc_r += s * _gather(planes[0], taps)
+			if s < 0.0:
+				acc_b += (-s) * _gather(planes[2], taps)
+			acc_g += (1.0 - abs(s)) * _gather(planes[1], taps)
+		disp = np.stack([acc_r * 0.5, acc_g / 3.0, acc_b * 0.5], axis=-1)
+		out = out * (1.0 - edge[..., None]) + disp * edge[..., None]
 	if glass.haze > 0:
 		# A milky haze over the flat middle and toward the top; the bevel keeps clear, so what it magnifies is not
 		# washed out at the very place the eye is drawn to.

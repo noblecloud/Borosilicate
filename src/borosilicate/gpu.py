@@ -108,6 +108,14 @@ uniform vec4 uFace;        // face transfer: white, black, saturation, fill alph
 uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
 uniform vec4 uBlurFill;    // blur fill radius share, lighten, darken, normal
 uniform vec4 uHighlight;   // directional rim amount, spread (radians), height, offset
+uniform vec4 uShadow;      // drop shadow: offset x, offset y, size share, alpha
+uniform vec4 uRing;        // ring shadow: width share, blur share, offset x, offset y
+uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unused
+uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
+uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
+uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
+uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
+uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 uniform float uSnell[257]; // the card's edge table
@@ -138,6 +146,22 @@ float snell(float x) {
     return mix(uSnell[i], uSnell[i + 1], t - float(i));
 }
 
+float gaussianShadowFalloff(float z) {
+    float c = clamp(z, -2.0, 2.0);
+    float z2 = c * c;
+    float poly = (((-0.0005269 * z2 + 0.0076296) * z2 - 0.0482727) * z2 + 0.1836938) * z2 - 0.565899;
+    return clamp(0.5 + c * poly, 0.0, 1.0);
+}
+
+float depthBlurWidth(float d) {
+    float k0 = uDepthA.y, k1 = uDepthA.z, k2 = uDepthA.w, k3 = uDepthB.x;
+    float w0 = uDepthB.y, w1 = uDepthB.z, w2 = uDepthB.w, w3 = uDepthC.x;
+    float r0 = clamp((d - k0) / max(k1 - k0, 1e-6), 0.0, 1.0);
+    float r1 = clamp((d - k1) / max(k2 - k1, 1e-6), 0.0, 1.0);
+    float r2 = clamp((d - k2) / max(k3 - k2, 1e-6), 0.0, 1.0);
+    return w0 - (w0 - w1) * r0 - (w1 - w2) * r1 - (w2 - w3) * r2;
+}
+
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
     vec2 half_ = uCard.zw * 0.5;
@@ -147,7 +171,30 @@ void main() {
     float sharpRad = uShape.y > 0.5 ? min(rad * 1.25, shortSide * 0.5) : rad;
     float sdf = boxDistance(f, half_, sharpRad, uShape.y);
     float cover = clamp(0.5 - sdf, 0.0, 1.0);
-    if (cover <= 0.0) discard;
+    float shadowA = 0.0;
+    float ringW = 0.0;
+    if (uShadow.w > 0.0) {
+        vec2 shOff = vec2(uShadow.x, uShadow.y) * shortSide;
+        float shSdf = boxDistance(f - shOff, half_, sharpRad, uShape.y);
+        float sizePx = max(uShadow.z * shortSide, 0.5);
+        shadowA = clamp(uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
+    }
+    if (uRingAlpha.x > 0.0) {
+        vec2 rOff = vec2(uRing.z, uRing.w) * shortSide;
+        float rSdf = boxDistance(f - rOff, half_, sharpRad, uShape.y);
+        float blurPx = max(uRing.y * shortSide, 0.5);
+        float r0 = rSdf / blurPx;
+        float r1 = r0 + uRing.x * shortSide / blurPx;
+        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
+        ringW = clamp(uRingAlpha.x * band, 0.0, 1.0);
+    }
+    if (cover <= 0.0) {
+        float ext = shadowA;
+        if (uRingAlpha.x > 0.0 && uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
+        if (ext <= 0.0) discard;
+        color = vec4(0.0, 0.0, 0.0, ext);
+        return;
+    }
     // The squircle's norm is not a distance (its gradient is 0.84 long on the diagonal), so the rim bands, which
     // are written in px from the edge, grow in the corners. Dividing by the gradient's length makes them even.
     float sdfN = sdf;
@@ -182,6 +229,10 @@ void main() {
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
     float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
+    float depthEff = depthBlurWidth(max(-sdfN, 0.0) / shortSide);
+    float deepBoxR = max(1.0, floor((uSplit.w + uDepthA.x) * shortSide * 0.5));
+    float deepW = 2.0 * (1.4142 * sqrt(deepBoxR * (deepBoxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
+    float deepLod = max(0.0, log2(0.5 * deepW) - 1.0);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
         float k = 1.0 - float(c);
@@ -189,6 +240,10 @@ void main() {
         float reach = pull * (1.0 + 0.08 * dispersion * k * (1.0 - into));
         vec2 s = uCard.xy + half_ + f / zk - o * reach;
         vec3 v = mix(groundAt(s, 0.0), blur13(s, 0.5 * blurW, softLod), softMix);
+        if (uDepthA.x > 0.0 && depthEff > 0.0) {
+            vec3 vd = mix(groundAt(s, 0.0), blur13(s, 0.5 * deepW, deepLod), softMix);
+            v = mix(v, vd, depthEff);
+        }
         v = vibrant(v, uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
@@ -221,6 +276,20 @@ void main() {
     vec2 light = normalize(uLook.zw);
     float side = dot(f, light) / (0.5 * length(uCard.zw));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
+    if (uRimDisp.x > 0.0) {
+        float bandW = max(uRimDisp.y * shortSide, 1.0);
+        float edge = clamp(1.0 + min(sdfN, 0.0) / bandW, 0.0, 1.0);
+        float mag = uRimDisp.x * shortSide * edge;
+        vec2 base = uCard.xy + half_ + f / zoom - o * pull;
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec3 samp = groundAt(base + o * (s * mag), 0.0);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, edge);
+    }
     if (uExtra.w > 0.0) {
         // edge bleed: the backdrop just outside the pane (not bent) seeps into the rim
         float out_ = 0.03 * shortSide + 3.0;
@@ -253,7 +322,7 @@ void main() {
             float bandW = max(1.0, 0.03 * uHighlight.z * shortSide);
             float d = sdfN - uHighlight.w * bandW;
             float band = exp(min(d, 0.0) / bandW);
-            float align = dot(o, light);
+            float align = dot(o, uHighlightAngle.z > 0.5 ? uHighlightAngle.xy : light);
             float spread = cos(uHighlight.y);
             float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
             float amountFactor = 1.0 / max(uHighlight.x, 1e-6) - 2.0;
@@ -264,6 +333,10 @@ void main() {
                 shown = clamp((vec3(1.0) + uLens.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
             }
         }
+    }
+    if (uRingAlpha.x > 0.0) {
+        float rw = clamp(ringW * (uRingAlpha.y > 0.5 ? cover : 1.0), 0.0, 1.0);
+        shown = mix(shown, vec3(0.0), rw);
     }
     color = vec4(shown, cover);
 }
@@ -280,6 +353,12 @@ uniform vec4 uFrost;       // blur share of the short side, shine, rim gain, unu
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, unused
 uniform vec4 uFace;        // face transfer: white, black, saturation, fill alpha
 uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
+uniform vec4 uShadow;      // drop shadow: offset x, offset y, size share, alpha
+uniform vec4 uRing;        // ring shadow: width share, blur share, offset x, offset y
+uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unused
+uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
+uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
+uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
 uniform float uFlip;       // 1: the ground is a framebuffer (stored bottom up)
 out vec4 color;
 
@@ -303,6 +382,22 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // model.py's frost: the ground blurred (a box of radius blur * short side), mixed with the tint, a little more
 // contrast, then a bright line hugging the rim that is strongest at the top. The blur is a 3x3 gaussian of taps over a
 // mip level of about half the box width, so it is smooth and costs nine reads.
+float gaussianShadowFalloff(float z) {
+    float c = clamp(z, -2.0, 2.0);
+    float z2 = c * c;
+    float poly = (((-0.0005269 * z2 + 0.0076296) * z2 - 0.0482727) * z2 + 0.1836938) * z2 - 0.565899;
+    return clamp(0.5 + c * poly, 0.0, 1.0);
+}
+
+float depthBlurWidth(float d) {
+    float k0 = uDepthA.y, k1 = uDepthA.z, k2 = uDepthA.w, k3 = uDepthB.x;
+    float w0 = uDepthB.y, w1 = uDepthB.z, w2 = uDepthB.w, w3 = uDepthC.x;
+    float r0 = clamp((d - k0) / max(k1 - k0, 1e-6), 0.0, 1.0);
+    float r1 = clamp((d - k1) / max(k2 - k1, 1e-6), 0.0, 1.0);
+    float r2 = clamp((d - k2) / max(k3 - k2, 1e-6), 0.0, 1.0);
+    return w0 - (w0 - w1) * r0 - (w1 - w2) * r1 - (w2 - w3) * r2;
+}
+
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
     vec2 half_ = uCard.zw * 0.5;
@@ -312,12 +407,42 @@ void main() {
     float sharpRad = uShape.y > 0.5 ? min(rad * 1.25, shortSide * 0.5) : rad;
     float sdf = boxDistance(f, half_, sharpRad, uShape.y);
     float cover = clamp(0.5 - sdf, 0.0, 1.0);
-    if (cover <= 0.0) discard;
+    float shadowA = 0.0;
+    float ringW = 0.0;
+    if (uShadow.w > 0.0) {
+        vec2 shOff = vec2(uShadow.x, uShadow.y) * shortSide;
+        float shSdf = boxDistance(f - shOff, half_, sharpRad, uShape.y);
+        float sizePx = max(uShadow.z * shortSide, 0.5);
+        shadowA = clamp(uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
+    }
+    if (uRingAlpha.x > 0.0) {
+        vec2 rOff = vec2(uRing.z, uRing.w) * shortSide;
+        float rSdf = boxDistance(f - rOff, half_, sharpRad, uShape.y);
+        float blurPx = max(uRing.y * shortSide, 0.5);
+        float r0 = rSdf / blurPx;
+        float r1 = r0 + uRing.x * shortSide / blurPx;
+        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
+        ringW = clamp(uRingAlpha.x * band, 0.0, 1.0);
+    }
+    if (cover <= 0.0) {
+        float ext = shadowA;
+        if (uRingAlpha.x > 0.0 && uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
+        if (ext <= 0.0) discard;
+        color = vec4(0.0, 0.0, 0.0, ext);
+        return;
+    }
 
     float rimW = exp(min(sdf, 0.0) / max(1.0, uExtra.y * shortSide));
     float width = max(1.0, 2.0 * uFrost.x * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);   // the CPU box blur's width, wider toward the rim with blur-rim
     float lod = max(0.0, log2(width) - 2.0);
     vec3 blurred = vibrant(blur13(px, width * 0.35, lod), uExtra.z);
+    if (uDepthA.x > 0.0) {
+        float eff = depthBlurWidth(max(-sdf, 0.0) / shortSide);
+        float deepWidth = max(1.0, 2.0 * (uFrost.x + uDepthA.x) * shortSide + 1.0 + uExtra.x * 0.1 * shortSide * rimW);
+        float deepLod = max(0.0, log2(deepWidth) - 2.0);
+        vec3 deep = vibrant(blur13(px, deepWidth * 0.35, deepLod), uExtra.z);
+        blurred = mix(blurred, deep, eff);
+    }
     vec3 outc = mix(blurred, uTint.rgb, uTint.a);
     outc = 1.12 * (outc - 0.5) + 0.53;
     if (uFace.x != 1.0 || uFace.y != 0.0 || uFace.z != 1.0 || uFace.w > 0.0) {
@@ -333,6 +458,10 @@ void main() {
     float rim = exp(-inside / (0.008 * shortSide));
     float top = clamp(0.5 - f.y / uCard.w, 0.0, 1.0);
     outc += rim * (0.18 + 0.30 * top) * uFrost.y * uFrost.z;
+    if (uRingAlpha.x > 0.0) {
+        float rw = clamp(ringW * (uRingAlpha.y > 0.5 ? cover : 1.0), 0.0, 1.0);
+        outc = mix(outc, vec3(0.0), rw);
+    }
     color = vec4(clamp(outc, 0.0, 1.0), cover);
 }
 """
@@ -369,6 +498,14 @@ uniform vec4 uFace;        // face transfer: white, black, saturation, fill alph
 uniform vec4 uFaceFill;    // face fill rgb, max luminance (0 off)
 uniform vec4 uBlurFill;    // blur fill radius share, lighten, darken, normal
 uniform vec4 uHighlight;   // directional rim amount, spread (radians), height, offset
+uniform vec4 uShadow;      // drop shadow: offset x, offset y, size share, alpha
+uniform vec4 uRing;        // ring shadow: width share, blur share, offset x, offset y
+uniform vec4 uRingAlpha;   // ring shadow: alpha, mask (1 inside), unused, unused
+uniform vec4 uDepthA;      // depth blur: radius share, knot 0, knot 1, knot 2
+uniform vec4 uDepthB;      // depth blur: knot 3, width 0, width 1, width 2
+uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
+uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
+uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;
 uniform float uSnell[257];
@@ -400,6 +537,22 @@ float smin(float a, float b, float k) {
     if (k <= 0.0) return min(a, b);
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float gaussianShadowFalloff(float z) {
+    float c = clamp(z, -2.0, 2.0);
+    float z2 = c * c;
+    float poly = (((-0.0005269 * z2 + 0.0076296) * z2 - 0.0482727) * z2 + 0.1836938) * z2 - 0.565899;
+    return clamp(0.5 + c * poly, 0.0, 1.0);
+}
+
+float depthBlurWidth(float d) {
+    float k0 = uDepthA.y, k1 = uDepthA.z, k2 = uDepthA.w, k3 = uDepthB.x;
+    float w0 = uDepthB.y, w1 = uDepthB.z, w2 = uDepthB.w, w3 = uDepthC.x;
+    float r0 = clamp((d - k0) / max(k1 - k0, 1e-6), 0.0, 1.0);
+    float r1 = clamp((d - k1) / max(k2 - k1, 1e-6), 0.0, 1.0);
+    float r2 = clamp((d - k2) / max(k3 - k2, 1e-6), 0.0, 1.0);
+    return w0 - (w0 - w1) * r0 - (w1 - w2) * r1 - (w2 - w3) * r2;
 }
 
 float memberField(vec2 px, int i, int bevel) {
@@ -467,7 +620,30 @@ void main() {
     vec2 f = px - cen;
     float sdf = groupField(px, 0);
     float cover = clamp(0.5 - sdf, 0.0, 1.0);
-    if (cover <= 0.0) discard;
+    float shadowA = 0.0;
+    float ringW = 0.0;
+    if (uShadow.w > 0.0) {
+        vec2 shOff = vec2(uShadow.x, uShadow.y) * shortSide;
+        float shSdf = groupField(px - shOff, 0);
+        float sizePx = max(uShadow.z * shortSide, 0.5);
+        shadowA = clamp(uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
+    }
+    if (uRingAlpha.x > 0.0) {
+        vec2 rOff = vec2(uRing.z, uRing.w) * shortSide;
+        float rSdf = groupField(px - rOff, 0);
+        float blurPx = max(uRing.y * shortSide, 0.5);
+        float r0 = rSdf / blurPx;
+        float r1 = r0 + uRing.x * shortSide / blurPx;
+        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
+        ringW = clamp(uRingAlpha.x * band, 0.0, 1.0);
+    }
+    if (cover <= 0.0) {
+        float ext = shadowA;
+        if (uRingAlpha.x > 0.0 && uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
+        if (ext <= 0.0) discard;
+        color = vec4(0.0, 0.0, 0.0, ext);
+        return;
+    }
     float sdfN = sdf;
     if (uSquircle > 0.5) {
         vec2 gs = vec2(groupField(px + vec2(1.0, 0.0), 0) - groupField(px - vec2(1.0, 0.0), 0),
@@ -504,6 +680,10 @@ void main() {
     float blurW = 2.0 * (1.4142 * sqrt(boxR * (boxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
     float softLod = max(0.0, log2(0.5 * blurW) - 1.0);
     float softMix = mix(x, 1.0, min(uExtra.x, 1.0) * rimW);
+    float depthEff = depthBlurWidth(max(-sdfN, 0.0) / shortSide);
+    float deepBoxR = max(1.0, floor((uSplit.w + uDepthA.x) * shortSide * 0.5));
+    float deepW = 2.0 * (1.4142 * sqrt(deepBoxR * (deepBoxR + 1.0)) + 0.5 * uExtra.x * 0.05 * shortSide * rimW);
+    float deepLod = max(0.0, log2(0.5 * deepW) - 1.0);
     vec3 shown;
     for (int c = 0; c < 3; c++) {
         float k = 1.0 - float(c);
@@ -511,6 +691,10 @@ void main() {
         float reach = pull * (1.0 + 0.08 * dispersion * k * (1.0 - into));
         vec2 s = cen + f / zk - o * reach;
         vec3 v = mix(groundAt(s, 0.0), blur13(s, 0.5 * blurW, softLod), softMix);
+        if (uDepthA.x > 0.0 && depthEff > 0.0) {
+            vec3 vd = mix(groundAt(s, 0.0), blur13(s, 0.5 * deepW, deepLod), softMix);
+            v = mix(v, vd, depthEff);
+        }
         v = vibrant(v, uExtra.z);
         if (c == 0) shown.r = v.r; else if (c == 1) shown.g = v.g; else shown.b = v.b;
     }
@@ -543,6 +727,20 @@ void main() {
     vec2 light = normalize(uLook.zw);
     float side = dot(f, light) / (0.5 * length(size));
     shown = clamp(shown * (1.0 + 0.10 * side) + 0.04 * max(side, 0.0), 0.0, 1.0);
+    if (uRimDisp.x > 0.0) {
+        float bandW = max(uRimDisp.y * shortSide, 1.0);
+        float edge = clamp(1.0 + min(sdfN, 0.0) / bandW, 0.0, 1.0);
+        float mag = uRimDisp.x * shortSide * edge;
+        vec2 base = cen + f / zoom - o * pull;
+        vec3 acc = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float s = float(i) / 3.0;
+            vec3 samp = groundAt(base + o * (s * mag), 0.0);
+            acc += vec3(max(0.0, s) * samp.r, (1.0 - abs(s)) * samp.g, max(0.0, -s) * samp.b);
+        }
+        vec3 disp = vec3(acc.r * 0.5, acc.g / 3.0, acc.b * 0.5);
+        shown = mix(shown, disp, edge);
+    }
     if (uExtra.w > 0.0) {
         float out_ = 0.03 * shortSide + 3.0;
         vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_) - 1.0));
@@ -570,7 +768,7 @@ void main() {
             float bandW = max(1.0, 0.03 * uHighlight.z * shortSide);
             float d = sdfN - uHighlight.w * bandW;
             float band2 = exp(min(d, 0.0) / bandW);
-            float align = dot(o, light);
+            float align = dot(o, uHighlightAngle.z > 0.5 ? uHighlightAngle.xy : light);
             float spread = cos(uHighlight.y);
             float lobe = clamp((align - spread) / max(1.0 - spread, 1e-6), 0.0, 1.0);
             float amountFactor = 1.0 / max(uHighlight.x, 1e-6) - 2.0;
@@ -581,6 +779,10 @@ void main() {
                 shown = clamp((vec3(1.0) + uLens.w * hl * (vec3(3.0) - 2.0 * shown)) * shown, 0.0, 1.0);
             }
         }
+    }
+    if (uRingAlpha.x > 0.0) {
+        float rw = clamp(ringW * (uRingAlpha.y > 0.5 ? cover : 1.0), 0.0, 1.0);
+        shown = mix(shown, vec3(0.0), rw);
     }
     color = vec4(shown, cover);
 }
@@ -659,6 +861,36 @@ def _edgeTable(edge):
 	"""glass.edgeTable from the package model (cached there)."""
 	from . import model
 	return model.edgeTable(edge)
+
+
+def _set_layers(p, s, *, rim_dispersion=True, highlight_angle=True):
+	"""Set the opt-in shadow, depth-blur, rim-dispersion and highlight-angle uniforms from a Glass style."""
+	loc = p.uniformLocation
+	if loc('uShadow') >= 0:
+		ox, oy = s.shadowOffset
+		p.setUniformValue(loc('uShadow'), float(ox), float(oy + s.shadowHeight), float(s.shadowSize), float(s.shadowAlpha))
+	if loc('uRing') >= 0:
+		rx, ry = s.ringShadowOffset
+		p.setUniformValue(loc('uRing'), float(s.ringShadowWidth), float(s.ringShadowBlur), float(rx), float(ry))
+	if loc('uRingAlpha') >= 0:
+		p.setUniformValue(loc('uRingAlpha'), float(s.ringShadowAlpha), 1.0 if s.ringShadowMask else 0.0, 0.0, 0.0)
+	if loc('uDepthA') >= 0:
+		k0, k1, k2, k3 = s.depthBlurKnots
+		w0, w1, w2, w3 = s.depthBlurWidths
+		p.setUniformValue(loc('uDepthA'), float(s.depthBlur), float(k0), float(k1), float(k2))
+		p.setUniformValue(loc('uDepthB'), float(k3), float(w0), float(w1), float(w2))
+		p.setUniformValue(loc('uDepthC'), float(w3), 0.0, 0.0, 0.0)
+	if rim_dispersion and loc('uRimDisp') >= 0:
+		p.setUniformValue(loc('uRimDisp'), float(s.rimDispersion), float(s.rimDispersionWidth), 0.0, 0.0)
+	if highlight_angle and loc('uHighlightAngle') >= 0:
+		if s.highlightAngle is not None:
+			dx, dy = math.cos(float(s.highlightAngle)), math.sin(float(s.highlightAngle))
+			use = 1.0
+		else:
+			lx, ly = s.light
+			norm = math.hypot(lx, ly) or 1.0
+			dx, dy, use = lx / norm, ly / norm, 0.0
+		p.setUniformValue(loc('uHighlightAngle'), float(dx), float(dy), float(use), 0.0)
 
 
 class GpuGround(QOpenGLWidget):
@@ -868,8 +1100,12 @@ class GpuGround(QOpenGLWidget):
 				redrawn.append(labels.get(id(card), f'pane-{len(redrawn)}'))
 			r = card.geometry()
 			x, y, w, h = r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr
-			f.glScissor(math.floor(x) - 2, math.floor(vh - (y + h)) - 2,
-			            math.ceil(x + w) - math.floor(x) + 4, math.ceil(vh - y) - math.floor(vh - (y + h)) + 4)
+			spad = 0.0
+			if getattr(card, 'style', None) is not None and hasattr(card, 'gl'):
+				spad = float(model.shadowPad(card.style, min(w, h)))
+			f.glScissor(math.floor(x) - 2 - spad, math.floor(vh - (y + h)) - 2 - spad,
+			            math.ceil(x + w) - math.floor(x) + 4 + 2 * spad,
+			            math.ceil(vh - y) - math.floor(vh - (y + h)) + 4 + 2 * spad)
 			if getattr(card, 'face', None) is not None and not hasattr(card, 'gl'):
 				texture = self._face(card)
 				texture.bind(0)
@@ -991,6 +1227,7 @@ class GpuGround(QOpenGLWidget):
 		f.glGenerateMipmap(GL_TEXTURE_2D)
 		f.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
 		margin = int(math.ceil(k * 0.25)) + 4  # pairwise smin never dips more than k/4 below the nearest member
+		margin += model.shadowPad(cards[0].style, float(min(min(r[2], r[3]) for r in rects)))
 		f.glEnable(GL_SCISSOR_TEST)
 		f.glScissor(math.floor(x0) - margin, math.floor(vh - y1) - margin,
 		            math.ceil(x1) - math.floor(x0) + 2 * margin, math.ceil(vh - y0) - math.floor(vh - y1) + 2 * margin)
@@ -1016,6 +1253,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
 		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
 		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
+		_set_layers(p, s)
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
@@ -1061,6 +1299,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uExtra'), float(s.blurRim), float(s.blurFalloff), float(s.vibrancy), 0.0)
 		p.setUniformValue(loc('uFace'), float(s.faceWhite), float(s.faceBlack), float(s.faceSaturation), float(s.faceFillAlpha))
 		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
+		_set_layers(p, s, rim_dispersion=False, highlight_angle=False)
 		f.glEnable(GL_BLEND)
 		f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)
@@ -1089,6 +1328,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uFaceFill'), *(float(c) for c in s.faceFill), float(s.faceMaxLuminance))
 		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
 		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
+		_set_layers(p, s)
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)

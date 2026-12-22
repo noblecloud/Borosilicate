@@ -156,3 +156,187 @@ def test_material_extras_skip_native_fast_kernel(monkeypatch):
 	monkeypatch.setattr(model, '_liquidNative', lambda *a, **k: np.full((60, 100, 3), 0.25, np.float32))
 	default = _render()
 	assert np.allclose(default[..., :3], 0.25) and called == []
+
+# --- remaining material layers: shadow, depth blur, rim dispersion, highlight angle -----------------------------
+
+
+def test_decode_remaining_material_layers_and_validation():
+	glass = model.decode({
+		'style': 'liquid', 'shadow-offset': (0.0, 0.05), 'shadow-size': 0.2, 'shadow-height': 0.1, 'shadow-alpha': 0.5,
+		'ring-shadow-width': 0.1, 'ring-shadow-blur': 0.05, 'ring-shadow-offset': (0.0, 0.02),
+		'ring-shadow-alpha': 0.4, 'ring-shadow-mask': False,
+		'depth-blur': 0.2, 'depth-blur-knots': (0.0, 0.1, 0.2, 0.4), 'depth-blur-widths': (0.2, 0.5, 0.8, 1.0),
+		'rim-dispersion': 0.1, 'rim-dispersion-width': 0.06, 'highlight-angle': 1.0,
+	})
+	assert glass.shadowOffset == pytest.approx((0.0, 0.05)) and glass.shadowSize == pytest.approx(0.2)
+	assert glass.shadowHeight == pytest.approx(0.1) and glass.shadowAlpha == pytest.approx(0.5)
+	assert glass.ringShadowWidth == pytest.approx(0.1) and glass.ringShadowBlur == pytest.approx(0.05)
+	assert glass.ringShadowOffset == pytest.approx((0.0, 0.02)) and glass.ringShadowAlpha == pytest.approx(0.4)
+	assert glass.ringShadowMask is False
+	assert glass.depthBlur == pytest.approx(0.2) and glass.depthBlurKnots == pytest.approx((0.0, 0.1, 0.2, 0.4))
+	assert glass.depthBlurWidths == pytest.approx((0.2, 0.5, 0.8, 1.0))
+	assert glass.rimDispersion == pytest.approx(0.1) and glass.rimDispersionWidth == pytest.approx(0.06)
+	assert glass.highlightAngle == pytest.approx(1.0) and glass.materialExtras()
+	assert model.decode({'style': 'liquid', 'highlight-angle': None}).highlightAngle is None
+	assert not model.decode({'style': 'liquid', 'highlight-angle': None}).materialExtras()
+	assert model.decode({'style': 'liquid', 'ring-shadow-mask': 0}).ringShadowMask is False
+	assert model.decode({'style': 'liquid', 'ring-shadow-mask': 1}).ringShadowMask is True
+	for bad in ({'shadow-offset': (0.0,)}, {'shadow-size': -0.1}, {'shadow-alpha': 1.5},
+	            {'shadow-height': float('nan')}, {'ring-shadow-width': -1.0}, {'ring-shadow-blur': float('inf')},
+	            {'ring-shadow-alpha': -0.1}, {'ring-shadow-mask': 'yes'}, {'depth-blur': -0.1},
+	            {'depth-blur-knots': (0.0, 0.2, 0.1, 0.4)}, {'depth-blur-knots': (0.0, 0.1, 0.2)},
+	            {'depth-blur-widths': (0.0, 0.5, 0.8, 1.5)}, {'rim-dispersion': -0.2},
+	            {'rim-dispersion-width': -0.1}, {'highlight-angle': float('nan')}):
+		with pytest.raises(ValueError):
+			model.decode({'style': 'liquid', **bad})
+	assert model.decode({'style': 'liquid', **{'shadow-size': 0.2}}).key() != model.decode('liquid').key()
+
+
+def test_material_tokens_ring_shadow_and_glass_helper():
+	regular = model.materialTokens('regular', 40.0)
+	clear = model.materialTokens('clear', 40.0)
+	assert regular['ringShadowWidth'] == pytest.approx(4.0)
+	assert regular['ringShadowBlurRadius'] == pytest.approx(5.0)
+	assert regular['ringShadowOffset'] == pytest.approx(8.0)
+	assert regular['ringShadowOpacity'] == 0.0 and regular['ringShadowMask'] == 1.0
+	assert clear['ringShadowMask'] == 0.0
+	g = materials.glass('clear', 40.0)
+	scale = g.blur / clear['blur']
+	assert g.shadowOffset == pytest.approx((clear['shadowOffset'][0] * scale, clear['shadowOffset'][1] * scale))
+	assert g.shadowSize == pytest.approx(clear['shadowSize'] * scale)
+	assert g.shadowHeight == pytest.approx(clear['shadowHeight'] * scale)
+	assert g.shadowAlpha == pytest.approx(clear['shadowAlpha'])
+	assert g.ringShadowWidth == pytest.approx(clear['ringShadowWidth'] * scale)
+	assert g.ringShadowBlur == pytest.approx(clear['ringShadowBlurRadius'] * scale)
+	assert g.ringShadowOffset == pytest.approx((clear['ringShadowOffset'] * scale, 0.0))
+	assert g.ringShadowAlpha == pytest.approx(clear['ringShadowOpacity'])
+	assert g.ringShadowMask == bool(clear['ringShadowMask'])
+	assert g.highlightAngle == pytest.approx(clear['keyFillHighlightAngle'])
+
+
+def test_default_renders_are_byte_identical_with_identity_layers():
+	base = _render()
+	identity = _render(**{
+		'shadow-offset': (0.0, 0.0), 'shadow-size': 0.0, 'shadow-height': 0.0, 'shadow-alpha': 0.0,
+		'ring-shadow-width': 0.0, 'ring-shadow-blur': 0.0, 'ring-shadow-offset': (0.0, 0.0),
+		'ring-shadow-alpha': 0.0, 'ring-shadow-mask': True, 'depth-blur': 0.0, 'rim-dispersion': 0.0,
+		'highlight-angle': None,
+	})
+	assert np.array_equal(base, identity)
+	assert base.shape == (60, 100, 4)
+	assert model.shadowPad(model.decode(BASE), 60) == 0
+	# The default frost path is unchanged too.
+	ground = _scene()
+	plain = model.render(ground, 10, 10, 100, 60, 12, model.decode({'style': 'frost'}), True)
+	assert plain.shape == (60, 100, 4)
+
+
+def test_shadow_layers_cpu_expand_canvas_and_fall_off():
+	base = _render()
+	style = dict(BASE, **{'shadow-offset': (0.0, 0.05), 'shadow-size': 0.2, 'shadow-height': 0.1, 'shadow-alpha': 0.5})
+	glass = model.decode(style)
+	pad = model.shadowPad(glass, 60)
+	assert pad > 0
+	face = model.render(_scene(), 10, 10, 100, 60, 16, glass, True)
+	assert face.shape == (60 + 2 * pad, 100 + 2 * pad, 4)
+	# Outside the pane the shadow is black with positive alpha near the lower edge and fades to zero.
+	outside = face[..., 3].copy()
+	assert float(outside[:pad, :].max()) >= 0.0
+	bottom = face[pad + 60:pad + 60 + min(pad, 20), pad + 20:pad + 80]
+	assert float(bottom[..., 3].max()) > 0.02
+	assert np.all(bottom[..., :3] <= 1e-6)
+	assert float(face[0, 0, 3]) == 0.0
+	# Inside the opaque pane the face is unchanged; only the transparent corners show the shadow.
+	inner = face[pad:pad + 60, pad:pad + 100]
+	opaque = base[..., 3] >= 1.0
+	assert opaque.sum() > 1000
+	assert np.allclose(inner[..., 3][opaque], 1.0)
+	assert np.allclose(inner[..., :3][opaque], base[..., :3][opaque])
+	# Ring shadow stays inside the pane and darkens the rim more than the middle.
+	ring = _render(**{'ring-shadow-width': 0.1, 'ring-shadow-blur': 0.05, 'ring-shadow-alpha': 0.5})
+	assert ring.shape == base.shape
+	diff = np.abs(ring[..., :3] - base[..., :3]).mean(axis=-1)
+	rim = diff[8:52, 0:10]
+	centre = diff[25:35, 40:60]
+	assert rim.mean() > centre.mean() * 4.0 and centre.max() < 0.02
+	# An unmasked ring extends outside and expands the canvas.
+	outer = model.decode({'style': 'liquid', 'look': 'thin', 'ring-shadow-width': 0.1, 'ring-shadow-blur': 0.05,
+	                      'ring-shadow-alpha': 0.4, 'ring-shadow-mask': False})
+	assert model.shadowPad(outer, 60) > 0
+	assert model.render(_scene(), 10, 10, 100, 60, 16, outer, True).shape[0] > 60
+
+
+def test_depth_blur_four_knot_profile_and_cpu_render():
+	base = _render()
+	glass = model.decode({**BASE, 'depth-blur': 0.2})
+	assert glass.materialExtras()
+	blurred = _render(**{'depth-blur': 0.2})
+	assert blurred.shape == base.shape
+	assert float(np.abs(blurred - base).mean()) > 1e-3
+	# The profile is piecewise linear between the four knots.
+	profile = model._depthBlurWidth(glass, np.array((0.0, 0.04, 0.15, 0.335, 0.6), np.float32))
+	assert profile[0] == pytest.approx(0.25, abs=1e-5)
+	assert profile[1] == pytest.approx(0.425, abs=1e-4)
+	assert profile[2] == pytest.approx(0.75, abs=1e-4)
+	assert profile[3] == pytest.approx(0.95, abs=1e-4)
+	assert profile[4] == pytest.approx(1.0, abs=1e-5)
+	# A custom knot set changes where the blur sits.
+	custom = _render(**{'depth-blur': 0.2, 'depth-blur-knots': (0.0, 0.05, 0.1, 0.2),
+	                    'depth-blur-widths': (1.0, 1.0, 1.0, 1.0)})
+	assert not np.allclose(custom, blurred)
+	# Frost supports the same depth blur layer.
+	ground = _scene()
+	frost = model.render(ground, 10, 10, 100, 60, 12, model.decode({'style': 'frost', 'blur': 0.01}), True)
+	frost_blur = model.render(ground, 10, 10, 100, 60, 12,
+	                          model.decode({'style': 'frost', 'blur': 0.01, 'depth-blur': 0.2}), True)
+	assert float(np.abs(frost_blur - frost).mean()) > 1e-3
+
+
+def test_rim_dispersion_is_edge_band_only():
+	base = _render()
+	plain = _render(**{'dispersion': 0.8})
+	fringed = _render(**{'dispersion': 0.8, 'rim-dispersion': 0.1, 'rim-dispersion-width': 0.08})
+	diff = np.abs(fringed[..., :3] - plain[..., :3]).mean(axis=-1)
+	rim = diff[10:50, 0:10]
+	centre = diff[25:35, 40:60]
+	assert rim.mean() > 1e-3 and rim.mean() > centre.mean() * 4.0
+	# It layers on top of bulk dispersion rather than replacing it.
+	no_bulk = _render(**{'rim-dispersion': 0.1})
+	assert not np.allclose(no_bulk, fringed)
+	# Default 0 is a no-op.
+	assert np.array_equal(_render(**{'rim-dispersion': 0.0}), base)
+
+
+def test_separate_highlight_angle_cpu():
+	base = _render()
+	lit = _render(**{'highlight-amount': 0.5, 'highlight-spread': 2.094, 'highlight-height': 0.5,
+	                 'highlight-offset': -0.5})
+	# An explicit angle equal to the light direction reproduces the default highlight.
+	import math
+	lx, ly = model.Glass().light
+	angle = math.atan2(ly, lx)
+	same = _render(**{'highlight-amount': 0.5, 'highlight-spread': 2.094, 'highlight-height': 0.5,
+	                  'highlight-offset': -0.5, 'highlight-angle': angle})
+	assert np.allclose(same, lit, atol=1e-5)
+	# A different angle moves the highlight to another side of the pane.
+	opposite = _render(**{'highlight-amount': 0.5, 'highlight-spread': 2.094, 'highlight-height': 0.5,
+	                      'highlight-offset': -0.5, 'highlight-angle': angle + math.pi})
+	assert float(np.abs(opposite - lit).mean()) > 1e-3
+	assert not np.array_equal(opposite, lit)
+	assert np.array_equal(_render(**{'highlight-amount': 0.0, 'highlight-angle': 0.0}), base)
+
+
+def test_shader_ubo_blocks_identical_and_new_uniforms_present():
+	import re
+	names = ['glass.vert', 'ground.frag', 'glass.frag', 'group.frag', 'frost.frag', 'image.frag', 'capture.frag']
+	blocks = []
+	for name in names:
+		text = (model.__file__.rsplit('/', 2)[0] + '/borosilicate/shaders/' + name)
+		source = open(text).read()
+		match = re.search(r'layout\(std140, binding = 0\) uniform GlassUniforms \{(.*?)\} gu;', source, re.S)
+		assert match, name
+		lines = [re.sub(r'//.*', '', line).strip() for line in match.group(1).splitlines()]
+		blocks.append([line for line in lines if line])
+		for field in ('uShadow', 'uRing', 'uRingAlpha', 'uDepthA', 'uDepthB', 'uDepthC', 'uRimDisp', 'uHighlightAngle'):
+			assert field in source, (name, field)
+	assert all(block == blocks[0] for block in blocks[1:])

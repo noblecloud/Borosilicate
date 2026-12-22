@@ -41,6 +41,8 @@ def glass(name: str = 'regular', radius: float = 32.0, *, dark: bool | None = No
 	t = materialTokens(key, radius, dark=dark)
 	base = spec_glass(key)
 	scale = float(base.blur) / max(float(t['blur']), 1e-9)
+	sox, soy = t['shadowOffset']
+	rox, roy = (float(t['ringShadowOffset']), 0.0) if not isinstance(t['ringShadowOffset'], (tuple, list)) else (float(t['ringShadowOffset'][0]), float(t['ringShadowOffset'][1]))
 	return dataclasses.replace(
 		base,
 		faceWhite=float(t['faceColorMatrixWhite']), faceBlack=float(t['faceColorMatrixBlack']),
@@ -51,6 +53,13 @@ def glass(name: str = 'regular', radius: float = 32.0, *, dark: bool | None = No
 		highlightAmount=float(t['keyFillHighlightAmount']), highlightSpread=float(t['keyFillHighlightSpread']),
 		highlightHeight=float(t['keyFillHighlightHeight']), highlightOffset=float(t['keyFillHighlightOffset']),
 		highlightBias=float(t['keyFillHighlightColorBias']),
+		highlightAngle=float(t['keyFillHighlightAngle']),
+		shadowOffset=(float(sox) * scale, float(soy) * scale),
+		shadowSize=float(t['shadowSize']) * scale, shadowHeight=float(t['shadowHeight']) * scale,
+		shadowAlpha=float(t['shadowAlpha']),
+		ringShadowWidth=float(t['ringShadowWidth']) * scale, ringShadowBlur=float(t['ringShadowBlurRadius']) * scale,
+		ringShadowOffset=(rox * scale, roy * scale), ringShadowAlpha=float(t['ringShadowOpacity']),
+		ringShadowMask=bool(t['ringShadowMask']),
 	)
 
 

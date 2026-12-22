@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Material layers remaining (opt-in, default output unchanged): wire the shadow tokens into `Glass` and glass specs
+  (`shadow-offset`, `shadow-size`, `shadow-height`, `shadow-alpha`, `ring-shadow-width`, `ring-shadow-blur`,
+  `ring-shadow-offset`, `ring-shadow-alpha`, `ring-shadow-mask`) with analytic Gaussian drop/ring shadow on CPU and GPU
+  (expanded CPU face, OpenGL/RHI scissor and draw footprint) and ring-shadow tokens in
+  `materialTokens()`. Add four-knot depth-dependent blur (`depth-blur`, `depth-blur-knots`, `depth-blur-widths`) on
+  CPU and GPU, rim-only 7-tap dispersion (`rim-dispersion`, `rim-dispersion-width`), and an explicit directional
+  highlight angle (`highlight-angle`, seeded from `keyFillHighlightAngle` by `materials.glass()`). `rhi.py` packs
+  eight new `std140` vec4s (block size 5632 -> 5760) and all `.qsb` shader packs are rebuilt; tests cover fields,
+  packing, scissor/footprint expansion, default byte-identical renders and CPU pixel/parameter sweeps. Documented in
+  `docs/styles.md` and `docs/controls.md`.
 - Adaptive readability (opt-in, off by default): add Qt-free `borosilicate.readability` (numpy only) with backdrop
   statistics on a deterministic 16 x 16 grid (mean luma, contrast, bright share, detail), a tone state machine with
   hysteresis bands, 0.35 s tone hold and 0.5 s cross-fade, quantised adapted looks and 24 px area-weighted pane

@@ -70,12 +70,14 @@ def test_shader_packs_are_portable():
 
 
 def test_uniform_layout_matches_qsb_reflection():
-	assert rhi.UNIFORM_BLOCK_SIZE == 5632
+	assert rhi.UNIFORM_BLOCK_SIZE == 5760
 	assert rhi.UNIFORM_OFFSETS == {
 		'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
-		'uBlurFill': 192, 'uHighlight': 208, 'uFlip': 224, 'uShort': 228, 'uCount': 232,
-		'uSquircle': 236, 'uSnell': 240, 'uK': 4352, 'uRects': 5376, 'uRadii': 5504,
+		'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
+		'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
+		'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368,
+		'uK': 4480, 'uRects': 5504, 'uRadii': 5632,
 	}
 	# std140 pads scalar array elements to 16 bytes; 257 Snell entries end at uK, 64 K entries at uRects.
 	assert rhi.UNIFORM_OFFSETS['uSnell'] + 257 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uK']
@@ -213,6 +215,73 @@ def test_pack_material_layers():
 	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFace']) == pytest.approx((0.9, 0.0, 1.0, 0.2))
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uFaceFill']) == pytest.approx((1.0, 1.0, 1.0, 0.5))
+
+
+def test_pack_remaining_material_layers():
+	style = {'style': 'liquid', 'look': 'thin', 'shadow-offset': (0.02, 0.05), 'shadow-size': 0.2,
+	         'shadow-height': 0.1, 'shadow-alpha': 0.5, 'ring-shadow-width': 0.1, 'ring-shadow-blur': 0.05,
+	         'ring-shadow-offset': (0.01, 0.02), 'ring-shadow-alpha': 0.4, 'ring-shadow-mask': False,
+	         'depth-blur': 0.2, 'depth-blur-knots': (0.0, 0.1, 0.2, 0.4),
+	         'depth-blur-widths': (0.2, 0.5, 0.8, 1.0), 'rim-dispersion': 0.1, 'rim-dispersion-width': 0.06,
+	         'highlight-angle': 1.0}
+	card = _Card(QRectF(10, 20, 100, 80), style, radius=20, squircle=True)
+	s = card.style
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_glass(buf, 0, card, 2.0, W, H, 1.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShadow']) == pytest.approx((0.02, 0.15, 0.2, 0.5))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uRing']) == pytest.approx((0.1, 0.05, 0.01, 0.02))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uRingAlpha']) == pytest.approx((0.4, 0.0, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uDepthA']) == pytest.approx((0.2, 0.0, 0.1, 0.2))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uDepthB']) == pytest.approx((0.4, 0.2, 0.5, 0.8))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uDepthC']) == pytest.approx((1.0, 0.0, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uRimDisp']) == pytest.approx((0.1, 0.06, 0.0, 0.0))
+	dx, dy = np.cos(1.0), np.sin(1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uHighlightAngle']) == pytest.approx((dx, dy, 1.0, 0.0))
+	# Unset angle packs the normalized light direction with the flag clear.
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_glass(buf, 0, _Card(QRectF(10, 20, 100, 80), STYLE), 2.0, W, H, 1.0, 0.0)
+	lx, ly = model.Glass().light
+	norm = np.hypot(lx, ly)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uHighlightAngle']) == pytest.approx((lx / norm, ly / norm, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShadow']) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+	# Group and frost pack the same layers from their style.
+	group = {'members': [card, card], 'rects': [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)],
+	         'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShadow']) == pytest.approx((0.02, 0.15, 0.2, 0.5))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uDepthA']) == pytest.approx((0.2, 0.0, 0.1, 0.2))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uHighlightAngle']) == pytest.approx((dx, dy, 1.0, 0.0))
+	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
+	frost = _Card(QRectF(5, 6, 50, 40), {'style': 'frost', 'shadow-size': 0.2, 'shadow-alpha': 0.3,
+	                                     'depth-blur': 0.1}, radius=12, squircle=False)
+	rhi.pack_frost(buf, 0, frost, 2.0, W, H, 0.0, 1.0)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShadow']) == pytest.approx((0.0, 0.0, 0.2, 0.3))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uDepthA'])[0] == pytest.approx(0.1)
+
+
+def test_shadow_expands_scissor_footprint_and_capture_rect():
+	style = {'style': 'liquid', 'look': 'thin', 'shadow-size': 0.2, 'shadow-height': 0.1, 'shadow-alpha': 0.5}
+	card = _Card(QRectF(10, 20, 100, 80), style, radius=20, squircle=True)
+	plain = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	pad = model.shadowPad(card.style, 80.0)
+	assert pad > 0
+	plain_scissor = rhi._card_scissor(plain.geometry(), 1.0, H)
+	shadow_scissor = rhi._card_scissor(card.geometry(), 1.0, H, rhi._card_pad(card, 1.0))
+	assert shadow_scissor[0] == plain_scissor[0] - pad and shadow_scissor[1] == plain_scissor[1] - pad
+	assert shadow_scissor[2] == plain_scissor[2] + 2 * pad and shadow_scissor[3] == plain_scissor[3] + 2 * pad
+	_, plain_foot = rhi._opDescriptor((None, plain), 1.0)
+	_, shadow_foot = rhi._opDescriptor((None, card), 1.0)
+	assert shadow_foot[0] == plain_foot[0] - pad and shadow_foot[2] == plain_foot[2] + 2 * pad
+	# A merged group scissor and descriptor footprint include the shadow reach too.
+	group = {'members': [card, card], 'rects': [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)],
+	         'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	plain_group = dict(group, members=[plain, plain])
+	assert rhi._group_scissor(group['rects'], 12.0, H, pad)[0] == rhi._group_scissor(plain_group['rects'], 12.0, H)[0] - pad
+	_, group_foot = rhi._opDescriptor((group, None), 1.0)
+	_, plain_group_foot = rhi._opDescriptor((plain_group, None), 1.0)
+	gpad = model.shadowPad(card.style, 120.0)
+	assert gpad > 0 and group_foot[2] == plain_group_foot[2] + 2 * gpad
 
 
 # --- tier selection (offscreen-safe with mocked availability) ----------------------------------------------
@@ -518,6 +587,41 @@ def test_rhi_and_opengl_tiers_agree(app):
 	assert d_rhi < 4.0, f'RHI/CPU mean difference {d_rhi:.2f}/255'
 	assert d_gl < 4.0, f'OpenGL/CPU mean difference {d_gl:.2f}/255'
 	assert d_cross < 4.0, f'RHI/OpenGL mean difference {d_cross:.2f}/255'
+
+
+def test_gpu_parity_remaining_material_layers(app):
+	_need_rhi(app)
+	_need_gl()
+	cases = [
+		('shadow', {'style': 'liquid', 'look': 'thin', 'shadow-offset': (0.0, 0.03), 'shadow-size': 0.12,
+		            'shadow-height': 0.04, 'shadow-alpha': 0.5}),
+		('ring_shadow', {'style': 'liquid', 'look': 'thin', 'ring-shadow-width': 0.08, 'ring-shadow-blur': 0.04,
+		                 'ring-shadow-offset': (0.0, 0.02), 'ring-shadow-alpha': 0.5}),
+		('depth_blur', {'style': 'liquid', 'look': 'thin', 'depth-blur': 0.12}),
+		('rim_dispersion', {'style': 'liquid', 'look': 'thin', 'rim-dispersion': 0.06,
+		                    'rim-dispersion-width': 0.08}),
+		('highlight_angle', {'style': 'liquid', 'look': 'thin', 'highlight-amount': 0.5,
+		                     'highlight-spread': 2.094395102393195, 'highlight-height': 0.5,
+		                     'highlight-offset': -0.5, 'highlight-angle': 0.6}),
+		('frost_shadow', {'style': 'frost', 'shadow-size': 0.1, 'shadow-alpha': 0.4}),
+	]
+	for label, style in cases:
+		panes = [(QRectF(60, 50, 240, 160), style, 40, True)]
+		cpu, _, _ = _render(app, panes, gpu=False)
+		rhi_got, tier_rhi, rhi_failure = _render(app, panes, gpu=True, tier='rhi')
+		if tier_rhi != 'rhi':
+			pytest.skip(f'RHI tier could not start: {rhi_failure or "unknown"}')
+		gl_got, tier_gl, gl_failure = _render(app, panes, gpu=True, tier='opengl')
+		if tier_gl != 'opengl':
+			pytest.skip(f'OpenGL tier could not start: {gl_failure or "unknown"}')
+		for name, got in (('rhi', rhi_got), ('opengl', gl_got)):
+			diff = float(np.abs(cpu - got).mean())
+			if diff >= 4.0:
+				save_parity(f'remaining_{label}_{name}', cpu, rhi=rhi_got if name == 'rhi' else None,
+				            opengl=gl_got if name == 'opengl' else None)
+			assert diff < 4.0, f'{name}/CPU mean difference {diff:.2f}/255 ({label})'
+		cross = float(np.abs(rhi_got - gl_got).mean())
+		assert cross < 4.0, f'RHI/OpenGL mean difference {cross:.2f}/255 ({label})'
 
 
 def test_opengl_fallback_when_rhi_unavailable(app, monkeypatch):

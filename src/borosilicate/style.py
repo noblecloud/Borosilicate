@@ -672,7 +672,9 @@ class GlassStyle(QProxyStyle):
 		painter.save()
 		painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 		painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-		painter.drawImage(QRectF(clip), arrayToImage(face))
+		img = arrayToImage(face)
+		spad = (img.width() - w) / (2.0 * dpr)
+		painter.drawImage(QRectF(clip.x() - spad, clip.y() - spad, img.width() / dpr, img.height() / dpr), img)
 		painter.restore()
 		return True
 
