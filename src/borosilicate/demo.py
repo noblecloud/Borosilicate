@@ -36,6 +36,7 @@ from .controls import (GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassBadge, Glass
                        GlassPushDisclosureButton, GlassRadioButton, GlassSearchField, GlassSegmentedControl, GlassSheet,
                        GlassSidebar, GlassSlider, GlassSmallSquarePair, GlassSparkline, GlassSpinner, GlassStatTile,
                        GlassStepper, GlassSwitch, GlassTabBar, GlassToast, GlassToolBar, GlassWeatherTile)
+from ._ink import roundedPath
 from .palette import role
 from .widgets import GlassSurface, GlassView
 
@@ -50,8 +51,7 @@ UI_FONTS = ('Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Noto 
 
 #: Demo card/field glass: the kit's regular/dark materials with the middle colour split turned down so pale backdrops
 #: never produce pastel banding in a card bevel.
-DEMO_GLASS_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#f2f7ff', 'tint-amount': 0.52, 'blur': 0.012, 'depth': 0.26,
-                    'bend': 0.90, 'dispersion': 0.08, 'middle-dispersion': 0.12, 'saturate': 1.05, 'haze': 0.05, 'shine': 1.50}
+DEMO_GLASS_LIGHT = {'style': 'frost', 'blur': 0.02, 'tint': '#ffffff', 'tint-amount': 0.20}
 DEMO_GLASS_DARK = {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116, 'depth': 0.22,
                    'bend': 0.80, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.15, 'haze': 0.36, 'shine': 0.44}
 DEMO_FIELD_LIGHT = {'style': 'liquid', 'look': 'thin', 'tint': '#f2f7ff', 'tint-amount': 0.42, 'blur': 0.010, 'depth': 0.20,
@@ -437,7 +437,7 @@ class LabPage(QWidget):
 		pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
 		painter.setPen(pen)
 		painter.setBrush(Qt.BrushStyle.NoBrush)
-		painter.drawRoundedRect(rect, radius, radius)
+		painter.drawPath(roundedPath(rect, radius, pane.squircle))
 		font = QFont(painter.font())
 		font.setPixelSize(11)
 		font.setWeight(QFont.Weight.DemiBold)

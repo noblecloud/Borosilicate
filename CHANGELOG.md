@@ -11,9 +11,10 @@
   backdrop is a quiet light/dark studio with a clean drafting grid, a few large arcs, a low-opacity wordmark and a
   soft vignette so the glass has something to refract without moiré; selected rows and dark inspector text are
   contrast-tested (>= 4.5:1), controls sit on a labelled row grid, and the media scrubber has its own row. The light
-  appearance uses a brighter cool-white glass (`#f2f7ff`, stronger bevel and shine) and a 14% cool keyline under the
-  white top rim for crisp specular edges on pale cards; light lab panes gain a minimum white body so they read over
-  the studio paper, while dark looks keep their transparent values.
+  appearance uses a matte white frosted material (`#ffffff`, blur 0.02, tint 0.20) matching the lab's Frost pane,
+  with the light rim highlight toned down and no keyline so buttons avoid a glossy shine; light lab panes gain a
+  minimum white body so they read over the studio paper, while dark looks keep their transparent values. The lab's
+  selection outline follows each pane's squircle or rounded-rectangle shape.
 - Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
   sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
   small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`
