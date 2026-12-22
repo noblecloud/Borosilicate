@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add the demo app (`borosilicate.demo`, `examples/demo.py`, console script `borosilicate-demo`): one window over a
+  generated wallpaper with a glass sidebar and Controls, Containers, Displays and Glass lab sections, a light/dark
+  toggle, a status line naming the renderer tier and appearance, and `--dark`, `--cpu`, `--section NAME` and
+  `--shot PATH` (2x offscreen PNG, no window raised). The lab has draggable glass panes, looks (thin/liquid/frost/
+  metaball), blur/bevel/tint sliders, merging on the GPU tier and a GPU/CPU tier switch when available. Add
+  `tests/test_demo.py` and document the app in `docs/tools.md`, `README.md` and `examples/README.md`.
 - Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
   sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
   small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`

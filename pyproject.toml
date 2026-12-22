@@ -38,6 +38,7 @@ docs = ["markdown>=3.5", "pygments>=2.15"]
 
 [project.scripts]
 borosilicate-playground = "borosilicate.playground:main"
+borosilicate-demo = "borosilicate.demo:main"
 borosilicate-checker = "borosilicate.checker:main"
 
 [tool.setuptools.packages.find]

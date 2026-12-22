@@ -1,7 +1,39 @@
 # Tools
 
-Borosilicate ships four tools. The playground and curve editor need a display; `--shot`, the checker and the
-light-map exporter can run with `QT_QPA_PLATFORM=offscreen`.
+Borosilicate ships a demo app and four tools. The demo, playground and curve editor need a display; `--shot`, the
+checker and the light-map exporter can run with `QT_QPA_PLATFORM=offscreen`.
+
+## Demo app
+
+A showcase window: a generated wallpaper (no image files), a glass sidebar and four sections.
+
+```sh
+borosilicate-demo                             # the showcase app
+borosilicate-demo --dark --section lab        # dark appearance, open the Glass lab
+borosilicate-demo --cpu --shot out.png        # render a 2x PNG offscreen and exit
+python -m borosilicate.demo                   # the same, without the script
+python examples/demo.py                       # from a checkout without installing
+```
+
+| option | meaning |
+|---|---|
+| `--dark` | Start in the dark appearance. The sidebar's Light/Dark control switches it live. |
+| `--cpu` | Force the CPU tier. The lab's renderer control switches between GPU and CPU when a GPU tier is available. |
+| `--section NAME` | Open one section: `controls`, `containers`, `displays` or `lab` (default `controls`). |
+| `--shot PATH` | Render the window to a 2x PNG offscreen and exit; the window is never shown or activated. |
+
+- **Controls**: buttons (sizes, variants, styles, shapes, special bezels and a cluster), search and text fields, a
+  pop-up button, switches, checkboxes, radio buttons, a slider, a stepper, a segmented control and a tab bar.
+- **Containers**: cards, list rows, a toolbar, a popover and a menu, a dialog and a sheet, progress bars, a spinner,
+  badges, colour swatches and a notification with a toast.
+- **Displays**: a weather tile, stat tiles with sparklines, a chart card with a shuffle button, and media controls.
+- **Glass lab**: draggable glass panes over the wallpaper. Click a pane to select it, pick a look (`Thin`, `Liquid`,
+  `Frost` or `Metaball`), tune blur, bevel and tint, toggle merging nearby panes (GPU tier) and switch between the GPU
+  and CPU tiers when the GPU tier is available. Add, remove and reset panes; the panes and look survive a theme or
+  renderer switch.
+
+Every control is a live widget. The status line names the renderer tier in use, the appearance and a hint for the
+current section. The app uses only the public `borosilicate` API and needs no extra dependencies.
 
 ## Playground
 

@@ -1,0 +1,1406 @@
+"""Borosilicate demo: a runnable showcase of the glass controls, containers, displays and an interactive glass lab.
+
+    python -m borosilicate.demo
+    python examples/demo.py --dark
+    python examples/demo.py --cpu --shot out.png
+    python examples/demo.py --section lab
+
+One window shows a generated wallpaper (no image files), a glass sidebar with four sections and a status line naming
+the renderer tier, the appearance and an interaction hint. `--dark` starts in the dark appearance, `--cpu` forces the
+CPU tier, `--shot PATH` renders a 2x PNG offscreen and exits without raising a window, and `--section NAME` opens one
+section (`controls`, `containers`, `displays` or `lab`).
+
+The Controls, Containers and Displays pages are galleries of the public `borosilicate.controls` widgets over the
+wallpaper; every visible control is live. The Glass lab page is a `GlassView` with draggable panes: pick a look, drag
+panes, and tune blur, bevel, tint and merging from the panel. Panes and the chosen look are kept when the appearance
+or the renderer tier is switched.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import math
+import os
+import random
+import sys
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+
+from . import model
+from .controls import (GLASS_DARK, GLASS_FIELD, GLASS_REGULAR, GlassBadge, GlassButtonCluster, GlassCard, GlassCheckBox,
+                       GlassCircularButton, GlassColorSwatch, GlassComboBox, GlassDialog, GlassDisclosureButton,
+                       GlassFlexiblePushButton, GlassHelpButton, GlassLineEdit, GlassListWidget, GlassMediaControls,
+                       GlassMenu, GlassNotification, GlassPopover, GlassProgressBar, GlassPushButton,
+                       GlassPushDisclosureButton, GlassRadioButton, GlassSearchField, GlassSegmentedControl, GlassSheet,
+                       GlassSidebar, GlassSlider, GlassSmallSquarePair, GlassSparkline, GlassSpinner, GlassStatTile,
+                       GlassStepper, GlassSwitch, GlassTabBar, GlassToast, GlassToolBar, GlassWeatherTile)
+from .palette import role
+from .widgets import GlassSurface, GlassView
+
+WINDOW_W, WINDOW_H = 1280, 800
+SIDEBAR_W = 236
+
+#: (key, title, subtitle) for each section, in sidebar order.
+SECTIONS = (
+	('controls', 'Controls', 'Buttons, fields and pickers'),
+	('containers', 'Containers', 'Cards, rows, menus and overlays'),
+	('displays', 'Displays', 'Tiles, charts and media'),
+	('lab', 'Glass lab', 'Drag glass panes over the wallpaper'),
+)
+SECTION_KEYS = tuple(item[0] for item in SECTIONS)
+SECTION_TITLES = {key: (title, subtitle) for key, title, subtitle in SECTIONS}
+SECTION_ALIASES = {'overview': 'controls', 'glass-lab': 'lab', 'glasslab': 'lab', 'glass': 'lab'}
+HINTS = {
+	'controls': 'Click buttons, type in fields and drag sliders',
+	'containers': 'Open the popover, menu, dialog, sheet and toast',
+	'displays': 'Press play or shuffle the sample data',
+	'lab': 'Drag panes to move them; click a pane to select it',
+}
+
+#: The looks the lab offers: name -> (glass spec, radius (None: half the short side), squircle).
+LAB_LOOKS = {
+	'thin': ({'style': 'liquid', 'look': 'thin'}, 44.0, True),
+	'liquid': ({'style': 'liquid'}, 44.0, True),
+	'frost': ({'style': 'frost'}, 32.0, False),
+	'metaball': ({'style': 'liquid', 'look': 'thin'}, None, True),
+}
+LAB_LOOK_NAMES = ('Thin', 'Liquid', 'Frost', 'Metaball')
+LAB_LOOK_KEYS = ('thin', 'liquid', 'frost', 'metaball')
+#: (state key, label, low, high, step, format) for the lab sliders.
+LAB_SLIDERS = (
+	('blur', 'Blur', 0.0, 0.06, 0.001, '{:.3f}'),
+	('depth', 'Bevel', 0.02, 0.35, 0.01, '{:.2f}'),
+	('tint', 'Tint', 0.0, 0.6, 0.01, '{:.2f}'),
+)
+
+WEATHER_VALUES = (15.2, 15.8, 16.4, 17.1, 18.0, 18.6, 19.2, 19.0, 18.4, 17.8, 17.1, 16.5, 16.0, 15.7)
+WIND_VALUES = (7.0, 8.2, 9.4, 8.8, 10.1, 11.6, 12.0, 11.2, 10.4, 9.6, 8.9, 8.1, 7.6, 7.2)
+HUMIDITY_VALUES = (70, 69, 68, 67, 66, 65, 64, 63, 64, 65, 66, 65, 64, 63)
+TRACKS = (('Golden Hour Static', 222), ('Neon Tide', 198), ('Slow Dissolve', 244), ('Paper Moon', 187))
+
+
+def normalize_section(name):
+	"""Map a `--section` value (or alias) to one of the four section keys; raise ValueError for anything else."""
+	text = str(name or '').strip().casefold().replace('_', '-').replace(' ', '-')
+	text = SECTION_ALIASES.get(text, text)
+	if text not in SECTION_KEYS:
+		raise ValueError(f'unknown section {name!r}; choose one of {", ".join(SECTION_KEYS)}')
+	return text
+
+
+def section_arg(value):
+	"""argparse type for `--section`."""
+	try:
+		return normalize_section(value)
+	except ValueError as error:
+		raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def make_palette(dark):
+	"""The window palette for an appearance: the controls read their ink tone from its text colour."""
+	palette = QPalette()
+	window = QColor(28, 28, 34) if dark else QColor(244, 244, 247)
+	label = role('label', dark)
+	for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+		palette.setColor(part, label)
+	for part in (QPalette.ColorRole.Window, QPalette.ColorRole.Base, QPalette.ColorRole.Button):
+		palette.setColor(part, window)
+	palette.setColor(QPalette.ColorRole.PlaceholderText, role('secondaryLabel', dark))
+	palette.setColor(QPalette.ColorRole.Highlight, role('accent', dark))
+	palette.setColor(QPalette.ColorRole.HighlightedText, QColor('#ffffff'))
+	return palette
+
+
+# --- generated wallpaper -----------------------------------------------------------------------------------------
+
+def _rgba(color, alpha=1.0):
+	value = QColor(color)
+	value.setAlphaF(alpha)
+	return value
+
+
+def _soft_layer(w, h, draw, shrink=6):
+	"""Draw in logical coordinates into a small image and scale it up: big soft edges without image files."""
+	small = QImage(max(1, w * 2 // shrink), max(1, h * 2 // shrink), QImage.Format.Format_ARGB32_Premultiplied)
+	small.fill(Qt.GlobalColor.transparent)
+	painter = QPainter(small)
+	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+	painter.scale(2.0 / shrink, 2.0 / shrink)
+	draw(painter)
+	painter.end()
+	return small.scaled(w * 2, h * 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+
+
+def _blob_path(cx, cy, rx, ry, wobble, phase=0.0):
+	path = QPainterPath()
+	steps = 48
+	for i in range(steps + 1):
+		angle = i / steps * math.tau
+		k = 1 + wobble[0] * math.sin(2 * angle + phase) + wobble[1] * math.sin(3 * angle + phase * 1.7)
+		point = QPointF(cx + rx * k * math.cos(angle), cy + ry * k * math.sin(angle))
+		path.moveTo(point) if i == 0 else path.lineTo(point)
+	path.closeSubpath()
+	return path
+
+
+def _glow(painter, cx, cy, radius, color, alpha):
+	gradient = QRadialGradient(QPointF(cx, cy), radius)
+	gradient.setColorAt(0, _rgba(color, alpha))
+	gradient.setColorAt(1, _rgba(color, 0.0))
+	painter.setPen(Qt.PenStyle.NoPen)
+	painter.setBrush(gradient)
+	painter.drawEllipse(QPointF(cx, cy), radius, radius)
+
+
+def generate_wallpaper(w, h, dark):
+	"""A soft colour wallpaper as a 2x QImage: gradient, blobs and glows, drawn with QPainter."""
+	w, h = max(16, int(w)), max(16, int(h))
+	sx, sy = w / 1440.0, h / 900.0
+	image = QImage(w * 2, h * 2, QImage.Format.Format_ARGB32_Premultiplied)
+	image.fill(Qt.GlobalColor.black)
+	painter = QPainter(image)
+	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+	painter.scale(2, 2)
+	gradient = QLinearGradient(0, 0, 0, h)
+	stops = [(0, '#161a3a'), (0.55, '#2a1c4e'), (1, '#10263a')] if dark else [(0, '#ffe7d1'), (0.5, '#f6d4e6'), (1, '#cfe0ff')]
+	for stop, color in stops:
+		gradient.setColorAt(stop, QColor(color))
+	painter.fillRect(QRectF(0, 0, w, h), gradient)
+	painter.end()
+	if dark:
+		shapes = [(260, 260, 520, 330, '#5b3fd0', 0.85, 0.3), (1180, 220, 480, 300, '#d2428f', 0.70, 1.1),
+		          (760, 780, 700, 300, '#1f9bb8', 0.75, 2.0), (80, 800, 380, 260, '#7a35c9', 0.70, 0.6)]
+		glows = [(1250, 760, 420, '#ff8a5c', 0.30), (300, 700, 380, '#3d7bff', 0.30)]
+	else:
+		shapes = [(250, 200, 560, 340, '#ff9f7a', 0.85, 0.3), (1200, 180, 520, 320, '#b9a2ff', 0.80, 1.1),
+		          (720, 800, 760, 300, '#7ed0e8', 0.80, 2.0), (120, 520, 360, 420, '#ff9a8a', 0.85, 0.6),
+		          (1340, 760, 380, 260, '#ff8fb8', 0.65, 1.5)]
+		glows = [(700, 380, 520, '#fff6d8', 0.55)]
+
+	def draw(q):
+		q.setPen(Qt.PenStyle.NoPen)
+		for cx, cy, rx, ry, color, alpha, phase in shapes:
+			q.setBrush(_rgba(color, alpha))
+			q.drawPath(_blob_path(cx * sx, cy * sy, rx * sx, ry * sy, (0.10, 0.06), phase))
+		for cx, cy, radius, color, alpha in glows:
+			_glow(q, cx * sx, cy * sy, radius * max(sx, sy), color, alpha)
+
+	layer = _soft_layer(w, h, draw, 6)
+	composite = QPainter(image)
+	composite.drawImage(0, 0, layer)
+	composite.end()
+	return image
+
+
+# --- small layout helpers ----------------------------------------------------------------------------------------
+
+def make_label(parent, text, size=13, weight=QFont.Weight.Medium, kind='label', dark=False, wrap=False):
+	"""A plain label in a palette role (no glass face)."""
+	label = QLabel(str(text), parent)
+	font = QFont(label.font())
+	font.setPixelSize(int(size))
+	font.setWeight(weight)
+	label.setFont(font)
+	palette = label.palette()
+	for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+		palette.setColor(part, role(kind, dark))
+	label.setPalette(palette)
+	label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+	if wrap:
+		label.setWordWrap(True)
+	return label
+
+
+def hrow(*widgets, spacing=8, margins=(0, 0, 0, 0)):
+	"""A horizontal row; pass None for an expanding stretch."""
+	box = QWidget()
+	layout = QHBoxLayout(box)
+	layout.setContentsMargins(*margins)
+	layout.setSpacing(int(spacing))
+	for widget in widgets:
+		if widget is None:
+			layout.addStretch(1)
+		else:
+			layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+	return box
+
+
+def default_lab_panes():
+	"""The lab's starting panes: thin, liquid and frost cards plus three round metaball panes close together."""
+	entries = [
+		{'rect': [40, 48, 216, 156], 'look': 'thin', 'radius': 44.0, 'squircle': True},
+		{'rect': [288, 60, 200, 172], 'look': 'liquid', 'radius': 44.0, 'squircle': True},
+		{'rect': [40, 232, 232, 140], 'look': 'frost', 'radius': 32.0, 'squircle': False},
+		{'rect': [296, 288, 320, 150], 'look': 'thin', 'radius': 60.0, 'squircle': True},
+		{'rect': [56, 440, 140, 140], 'look': 'metaball', 'radius': 70.0, 'squircle': True},
+		{'rect': [200, 464, 108, 108], 'look': 'metaball', 'radius': 54.0, 'squircle': True},
+		{'rect': [128, 532, 88, 88], 'look': 'metaball', 'radius': 44.0, 'squircle': True},
+	]
+	for entry in entries:
+		entry.update({'blur': None, 'depth': None, 'tint': None})
+	return entries
+
+
+class LabCanvas(GlassView):
+	"""The lab's glass canvas: a `GlassView` whose panes can be selected and dragged."""
+
+	def __init__(self, *args, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.lab_panes = []
+		self.on_select = None
+
+	def mousePressEvent(self, event):
+		if event.button() == Qt.MouseButton.LeftButton and self.on_select is not None:
+			pane = self._paneAt(event.position())
+			if pane in self.lab_panes:
+				self.on_select(self.lab_panes.index(pane))
+		super().mousePressEvent(event)
+
+
+class LabPage(QWidget):
+	"""The interactive Glass lab: a draggable `GlassView` on the left and its control panel on the right."""
+
+	def __init__(self, window, parent=None):
+		super().__init__(parent)
+		self.win = window
+		self.dark = window.dark
+		self.material = window.material
+		self.field = window.field
+		self.state = window.lab_state()
+		self.panes = []
+		self._syncing = False
+		layout = QHBoxLayout(self)
+		layout.setContentsMargins(0, 0, 0, 0)
+		layout.setSpacing(12)
+		self.canvas = LabCanvas(use_gpu=window.use_gpu, interactive=True)
+		self.canvas.on_select = self.select_pane
+		layout.addWidget(self.canvas, 1)
+		self.panel_surface = GlassSurface(use_gpu=window.use_gpu)
+		self.panel_surface.setFixedWidth(300)
+		panel_layout = QVBoxLayout(self.panel_surface)
+		panel_layout.setContentsMargins(6, 6, 6, 6)
+		panel_layout.setSpacing(0)
+		self.panel = GlassCard(self.panel_surface, title='Glass lab', glass=self.material, radius=22)
+		panel_layout.addWidget(self.panel)
+		layout.addWidget(self.panel_surface, 0)
+		self.surface = self.canvas
+		self.extra_surfaces = [self.panel_surface]
+		self._build_panel()
+		self._create_panes()
+		self.canvas.paneMoved.connect(self._pane_moved)
+		self.canvas.setOverlay(self._paint_overlay)
+		self._sync_from_state()
+
+	# --- pane state -----------------------------------------------------------------------------------------------
+
+	def _spec_for(self, entry):
+		base = LAB_LOOKS[entry['look']][0]
+		spec = dict(base)
+		if entry.get('blur') is not None:
+			spec['blur'] = float(entry['blur'])
+		if entry.get('depth') is not None:
+			spec['depth'] = float(entry['depth'])
+		if entry.get('tint') is not None:
+			spec['tint-amount'] = float(entry['tint'])
+		return spec
+
+	def _create_panes(self):
+		if not self.state.get('panes'):
+			self.state['panes'] = default_lab_panes()
+			self.state['selected'] = 0
+		for entry in self.state['panes']:
+			self._add_pane_from_entry(entry)
+		if self.state.get('merge') and self.canvas.gpu_active:
+			self.canvas.merge = True
+
+	def _add_pane_from_entry(self, entry):
+		rect = entry['rect']
+		radius = entry.get('radius')
+		if radius is None:
+			radius = min(rect[2], rect[3]) / 2.0
+		pane = self.canvas.addPane(QRectF(*rect), model.decode(self._spec_for(entry)), float(radius), bool(entry.get('squircle', True)))
+		self.panes.append(pane)
+		self.canvas.lab_panes.append(pane)
+		return pane
+
+	def _selected(self):
+		index = int(self.state.get('selected', 0) or 0)
+		return index if 0 <= index < len(self.panes) else -1
+
+	def _pane_moved(self, pane):
+		if pane in self.panes:
+			index = self.panes.index(pane)
+			self.state['panes'][index]['rect'] = [pane.rect.x(), pane.rect.y(), pane.rect.width(), pane.rect.height()]
+			self._repaint_overlay()
+
+	def _repaint_overlay(self):
+		overlay = getattr(self.canvas, '_overlay', None)
+		if overlay is not None:
+			overlay.update()
+
+	def _paint_overlay(self, painter):
+		index = self._selected()
+		if index < 0:
+			return
+		pane = self.panes[index]
+		entry = self.state['panes'][index]
+		rect = pane.rect.adjusted(-2, -2, 2, 2)
+		radius = min(pane.radius, min(rect.width(), rect.height()) / 2.0) + 2
+		pen = QPen(role('accent', self.dark), 2.0)
+		pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+		painter.setPen(pen)
+		painter.setBrush(Qt.BrushStyle.NoBrush)
+		painter.drawRoundedRect(rect, radius, radius)
+		font = QFont(painter.font())
+		font.setPixelSize(11)
+		font.setWeight(QFont.Weight.DemiBold)
+		painter.setFont(font)
+		painter.setPen(role('label', self.dark))
+		label = f'{entry["look"]} · {int(round(pane.rect.width()))} × {int(round(pane.rect.height()))}'
+		painter.drawText(QPointF(rect.x() + 2, max(12.0, rect.y() - 7)), label)
+
+	# --- panel ----------------------------------------------------------------------------------------------------
+
+	def _build_panel(self):
+		body = self.panel.body()
+		self.selected_label = make_label(self.panel, 'Click a pane to select it', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark)
+		body.addWidget(self.selected_label)
+		body.addWidget(make_label(self.panel, 'LOOK', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		self.look_seg = GlassSegmentedControl(list(LAB_LOOK_NAMES), 0, self.panel, glass=self.field, size='sm')
+		self.look_seg.setFixedHeight(28)
+		self.look_seg.currentChanged.connect(self._look_changed)
+		body.addWidget(self.look_seg)
+		self.sliders = {}
+		for key, title, low, high, step, fmt in LAB_SLIDERS:
+			row = QWidget(self.panel)
+			layout = QHBoxLayout(row)
+			layout.setContentsMargins(0, 0, 0, 0)
+			layout.setSpacing(6)
+			name = make_label(row, title, 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+			name.setFixedWidth(42)
+			layout.addWidget(name)
+			slider = GlassSlider(Qt.Orientation.Horizontal, row, glass=self.material)
+			slider.setRange(0, int(round((high - low) / step)))
+			slider.setFixedHeight(28)
+			layout.addWidget(slider, 1)
+			value = make_label(row, '', 11, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+			value.setFixedWidth(36)
+			value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+			layout.addWidget(value)
+			slider.valueChanged.connect(lambda v, k=key: self._slider_changed(k, v))
+			self.sliders[key] = (slider, value, low, step, fmt)
+			body.addWidget(row)
+		self.merge_switch = GlassSwitch(self.panel, checked=False, glass=self.material)
+		self.merge_switch.toggled.connect(self._merge_changed)
+		body.addWidget(hrow(make_label(self.panel, 'Merge nearby', 12, QFont.Weight.Medium, 'label', dark=self.dark), None, self.merge_switch))
+		self.merge_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True)
+		body.addWidget(self.merge_note)
+		body.addWidget(make_label(self.panel, 'RENDERER', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		self.renderer_seg = GlassSegmentedControl(['GPU', 'CPU'], 0, self.panel, glass=self.field, size='sm')
+		self.renderer_seg.setFixedHeight(28)
+		self.renderer_seg.currentChanged.connect(self._renderer_changed)
+		body.addWidget(self.renderer_seg)
+		self.renderer_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True)
+		body.addWidget(self.renderer_note)
+		add_button = GlassPushButton('Add pane', self.panel, glass=self.material, size='sm')
+		remove_button = GlassPushButton('Remove', self.panel, glass=self.material, size='sm')
+		reset_button = GlassPushButton('Reset', self.panel, glass=self.material, size='sm')
+		add_button.clicked.connect(self._add_pane)
+		remove_button.clicked.connect(self._remove_pane)
+		reset_button.clicked.connect(self._reset_panes)
+		self.remove_button = remove_button
+		self.reset_button = reset_button
+		body.addWidget(hrow(add_button, remove_button, reset_button, spacing=6))
+		body.addWidget(make_label(self.panel, 'Drag a pane to move it. Click one to select it, then change its look or shape.', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		body.addStretch(1)
+
+	def _sync_from_state(self):
+		self._syncing = True
+		try:
+			index = self._selected()
+			has = index >= 0
+			self.look_seg.setEnabled(has)
+			if has:
+				pane = self.panes[index]
+				entry = self.state['panes'][index]
+				self.selected_label.setText(f'{entry["look"].capitalize()} pane · {int(round(pane.rect.width()))} × {int(round(pane.rect.height()))}')
+				self.look_seg.blockSignals(True)
+				self.look_seg.setCurrentIndex(LAB_LOOK_KEYS.index(entry['look']))
+				self.look_seg.blockSignals(False)
+				values = {'blur': pane.style.blur, 'depth': pane.style.depth, 'tint': pane.style.tintAmount}
+				frost = pane.style.style == 'frost'
+				for key, (slider, label, low, step, fmt) in self.sliders.items():
+					value = values[key]
+					slider.blockSignals(True)
+					slider.setValue(int(round((value - low) / step)))
+					slider.blockSignals(False)
+					label.setText(fmt.format(value))
+					slider.setEnabled(not (key == 'depth' and frost))
+			else:
+				self.selected_label.setText('Click a pane to select it')
+				for slider, label, low, step, fmt in self.sliders.values():
+					slider.setEnabled(False)
+			gpu = self.canvas.gpu_active
+			self.merge_switch.blockSignals(True)
+			self.merge_switch.setChecked(bool(self.state.get('merge')) and gpu)
+			self.merge_switch.blockSignals(False)
+			self.merge_switch.setEnabled(gpu)
+			self.merge_note.setText('Nearby liquid panes join into one shape.' if gpu else 'Merge needs the GPU tier; the CPU tier draws each pane on its own.')
+			self.renderer_seg.setEnabled(self.win.gpu_available)
+			current = 0 if (self.win.use_gpu and gpu) else 1
+			self.renderer_seg.blockSignals(True)
+			self.renderer_seg.setCurrentIndex(current)
+			self.renderer_seg.blockSignals(False)
+			if not self.win.gpu_available:
+				self.renderer_note.setText('The GPU tier is not available here.')
+			elif self.win.use_gpu and not gpu:
+				self.renderer_note.setText('The GPU tier could not start; using the CPU tier.')
+			else:
+				self.renderer_note.setText('Switch tiers to compare the renderers.')
+			self.remove_button.setEnabled(has and len(self.panes) > 1)
+			self.reset_button.setEnabled(len(self.panes) > 0)
+		finally:
+			self._syncing = False
+		self._repaint_overlay()
+
+	def select_pane(self, index):
+		if self._syncing or not (0 <= index < len(self.panes)):
+			return
+		self.state['selected'] = index
+		self._sync_from_state()
+
+	def _look_changed(self, index):
+		if self._syncing:
+			return
+		selected = self._selected()
+		if selected < 0:
+			return
+		name = LAB_LOOK_KEYS[index]
+		entry = self.state['panes'][selected]
+		rect = entry['rect']
+		_, radius, squircle = LAB_LOOKS[name]
+		entry['look'] = name
+		entry['radius'] = float(radius) if radius is not None else min(rect[2], rect[3]) / 2.0
+		entry['squircle'] = bool(squircle)
+		entry['blur'] = entry['depth'] = entry['tint'] = None
+		pane = self.panes[selected]
+		pane.setStyle(model.decode(self._spec_for(entry)))
+		pane.setRadius(entry['radius'])
+		pane.setSquircle(entry['squircle'])
+		self._sync_from_state()
+
+	def _slider_changed(self, key, raw):
+		if self._syncing:
+			return
+		selected = self._selected()
+		if selected < 0:
+			return
+		slider, label, low, step, fmt = self.sliders[key]
+		value = round(low + raw * step, 4)
+		entry = self.state['panes'][selected]
+		entry[key] = value
+		field = {'blur': 'blur', 'depth': 'depth', 'tint': 'tintAmount'}[key]
+		pane = self.panes[selected]
+		pane.setStyle(dataclasses.replace(pane.style, **{field: value}))
+		label.setText(fmt.format(value))
+		self._repaint_overlay()
+
+	def _merge_changed(self, on):
+		if self._syncing:
+			return
+		self.state['merge'] = bool(on)
+		if self.canvas.gpu_active:
+			self.canvas.merge = bool(on)
+
+	def _renderer_changed(self, index):
+		if self._syncing:
+			return
+		want = index == 0
+		if want != self.win.use_gpu:
+			self.win.request_gpu(want)
+
+	def _add_pane(self):
+		name = LAB_LOOK_KEYS[self.look_seg.currentIndex()]
+		count = len(self.state['panes'])
+		w, h = (128, 128) if name == 'metaball' else (200, 136)
+		span_x = max(1, self.canvas.width() - w - 80)
+		span_y = max(1, self.canvas.height() - h - 80)
+		x = 40 + (count * 47) % span_x
+		y = 48 + (count * 59) % span_y
+		radius, squircle = LAB_LOOKS[name][1], LAB_LOOKS[name][2]
+		entry = {'rect': [float(x), float(y), float(w), float(h)], 'look': name,
+		         'radius': float(radius) if radius is not None else min(w, h) / 2.0, 'squircle': bool(squircle),
+		         'blur': None, 'depth': None, 'tint': None}
+		self.state['panes'].append(entry)
+		self._add_pane_from_entry(entry)
+		self.state['selected'] = len(self.panes) - 1
+		self._sync_from_state()
+
+	def _remove_pane(self):
+		selected = self._selected()
+		if selected < 0 or len(self.panes) <= 1:
+			return
+		pane = self.panes.pop(selected)
+		self.canvas.removePane(pane)
+		if pane in self.canvas.lab_panes:
+			self.canvas.lab_panes.remove(pane)
+		self.state['panes'].pop(selected)
+		self.state['selected'] = min(selected, len(self.panes) - 1)
+		self._sync_from_state()
+
+	def _reset_panes(self):
+		for pane in list(self.panes):
+			self.canvas.removePane(pane)
+		self.panes.clear()
+		self.canvas.lab_panes.clear()
+		self.state['panes'] = default_lab_panes()
+		self.state['selected'] = 0
+		for entry in self.state['panes']:
+			self._add_pane_from_entry(entry)
+		self._sync_from_state()
+
+
+# --- the window --------------------------------------------------------------------------------------------------
+
+class DemoWindow(QWidget):
+	"""The Borosilicate demo window: sidebar navigation, four pages and a status line."""
+
+	def __init__(self, dark=False, use_gpu=True, section='controls', parent=None):
+		super().__init__(parent)
+		self.dark = bool(dark)
+		self.use_gpu = bool(use_gpu)
+		self.section = normalize_section(section)
+		self._wallpaper = None
+		self._shell = None
+		self._lab_state = None
+		self._pages = {}
+		self._surfaces = []
+		self._syncing = False
+		self._toast = None
+		self._popover = None
+		self._menu = None
+		self._dialog = None
+		self._sheet = None
+		self._gpu_available = self._probe_gpu()
+		self._root_layout = QVBoxLayout(self)
+		self._root_layout.setContentsMargins(0, 0, 0, 0)
+		self._root_layout.setSpacing(0)
+		self.setWindowTitle('Borosilicate demo')
+		self.setMinimumSize(1120, 720)
+		self.resize(WINDOW_W, WINDOW_H)
+		self._build()
+
+	@staticmethod
+	def _probe_gpu():
+		"""Whether a GPU tier can start in this process (it may still fall back for a particular view)."""
+		try:
+			from PySide6.QtGui import QGuiApplication
+			if QGuiApplication.platformName() in ('offscreen', 'minimal'):
+				return False
+			probe = GlassView(use_gpu=True)
+			tier = probe.gpu_tier
+			probe.deleteLater()
+			return tier != 'cpu'
+		except Exception:  # noqa: BLE001 - no GPU: the CPU tier carries on
+			return False
+
+	@property
+	def material(self):
+		return GLASS_DARK if self.dark else GLASS_REGULAR
+
+	@property
+	def field(self):
+		return GLASS_DARK if self.dark else GLASS_FIELD
+
+	@property
+	def gpu_available(self):
+		return self._gpu_available
+
+	def lab_state(self):
+		"""The lab's pane state, kept across theme and renderer rebuilds."""
+		if self._lab_state is None:
+			self._lab_state = {'panes': default_lab_panes(), 'selected': 0, 'merge': bool(self._gpu_available)}
+		return self._lab_state
+
+	# --- build ----------------------------------------------------------------------------------------------------
+
+	def _build(self):
+		self._close_overlays()
+		if self._shell is not None:
+			self._root_layout.removeWidget(self._shell)
+			self._shell.setParent(None)
+			self._shell.deleteLater()
+			self._shell = None
+		self._pages = {}
+		self._surfaces = []
+		self.setPalette(make_palette(self.dark))
+		self._wallpaper = generate_wallpaper(self.width(), self.height(), self.dark)
+		shell = QWidget(self)
+		shell.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+		shell.setAutoFillBackground(False)
+		self._shell = shell
+		self._root_layout.addWidget(shell)
+		root = QHBoxLayout(shell)
+		root.setContentsMargins(16, 16, 16, 16)
+		root.setSpacing(16)
+		# sidebar surface + sidebar
+		side_surface = GlassSurface(use_gpu=self.use_gpu)
+		side_surface.setFixedWidth(SIDEBAR_W)
+		self._side_surface = side_surface
+		self._surfaces.append(side_surface)
+		root.addWidget(side_surface)
+		side_box = QVBoxLayout(side_surface)
+		side_box.setContentsMargins(0, 0, 0, 0)
+		side_box.setSpacing(0)
+		sidebar = GlassSidebar(side_surface, glass=self.material, radius=22)
+		side_box.addWidget(sidebar)
+		self._sidebar = sidebar
+		sl = sidebar.layout()
+		sl.setContentsMargins(12, 14, 12, 12)
+		sl.setSpacing(2)
+		sl.addWidget(make_label(sidebar, 'Borosilicate', 18, QFont.Weight.DemiBold, 'label', dark=self.dark))
+		sl.addWidget(make_label(sidebar, 'Glass for Qt', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark))
+		sl.addSpacing(16)
+		for key, title, subtitle in SECTIONS:
+			sidebar.addRow(title, subtitle, selected=(key == self.section))
+		sl.addSpacing(8)
+		sl.addStretch(1)
+		sl.addWidget(make_label(sidebar, 'APPEARANCE', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		theme = GlassSegmentedControl(['Light', 'Dark'], 1 if self.dark else 0, sidebar, glass=self.field, size='sm')
+		theme.setFixedSize(196, 28)
+		theme.currentChanged.connect(self._theme_changed)
+		self._theme_seg = theme
+		sl.addWidget(theme)
+		sidebar.currentChanged.connect(self._sidebar_changed)
+		# content column
+		right = QVBoxLayout()
+		right.setSpacing(10)
+		header = QHBoxLayout()
+		header.setContentsMargins(4, 0, 4, 0)
+		titles = QVBoxLayout()
+		titles.setSpacing(0)
+		self._title_label = make_label(shell, '', 26, QFont.Weight.Bold, 'label', dark=self.dark)
+		self._subtitle_label = make_label(shell, '', 13, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark)
+		titles.addWidget(self._title_label)
+		titles.addWidget(self._subtitle_label)
+		header.addLayout(titles)
+		header.addStretch(1)
+		right.addLayout(header)
+		stack = QStackedWidget(shell)
+		stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+		self._stack = stack
+		right.addWidget(stack, 1)
+		for builder in (self._build_controls_page, self._build_containers_page, self._build_displays_page, self._build_lab_page):
+			page = builder()
+			page.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+			key = getattr(page, 'section_key', None)
+			if key is None:
+				key = SECTION_KEYS[len(self._pages)]
+			self._pages[key] = page
+			stack.addWidget(page)
+			self._surfaces.append(page.surface)
+			for surface in getattr(page, 'extra_surfaces', ()):
+				self._surfaces.append(surface)
+		status = make_label(shell, '', 12, QFont.Weight.Medium, 'label', dark=self.dark)
+		self._status_label = status
+		right.addWidget(status)
+		root.addLayout(right, 1)
+		self._syncing = True
+		stack.setCurrentWidget(self._pages[self.section])
+		self._sidebar.blockSignals(True)
+		self._sidebar.setCurrentIndex(SECTION_KEYS.index(self.section))
+		self._sidebar.blockSignals(False)
+		self._syncing = False
+		self._update_header()
+		self._update_status()
+		QTimer.singleShot(0, self._sync_backdrops)
+
+	def _page_shell(self, key):
+		page = QWidget()
+		page.section_key = key
+		layout = QVBoxLayout(page)
+		layout.setContentsMargins(0, 0, 0, 0)
+		layout.setSpacing(0)
+		surface = GlassSurface(use_gpu=self.use_gpu)
+		layout.addWidget(surface)
+		page.surface = surface
+		return page, surface
+
+	def _section_label(self, parent, text):
+		return make_label(parent, text, 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark)
+
+	def _btn(self, text, parent, **kwargs):
+		kwargs.setdefault('glass', self.material)
+		button = GlassPushButton(text, parent, **kwargs)
+		button.clicked.connect(lambda checked=False, name=text: self.notify(f'{name} pressed'))
+		return button
+
+	def _plain_btn(self, text, parent, **kwargs):
+		kwargs.setdefault('glass', self.material)
+		return GlassPushButton(text, parent, **kwargs)
+
+	# --- Controls page --------------------------------------------------------------------------------------------
+
+	def _build_controls_page(self):
+		page, surface = self._page_shell('controls')
+		outer = QVBoxLayout(surface)
+		outer.setContentsMargins(18, 10, 18, 10)
+		outer.setSpacing(8)
+		cols = QHBoxLayout()
+		cols.setSpacing(26)
+		outer.addLayout(cols, 1)
+		left = QVBoxLayout()
+		left.setSpacing(8)
+		cols.addLayout(left, 1)
+		right = QVBoxLayout()
+		right.setSpacing(8)
+		cols.addLayout(right, 1)
+		# buttons
+		left.addWidget(self._section_label(surface, 'BUTTONS'))
+		left.addWidget(hrow(self._btn('Mini', surface, size='mini'), self._btn('Small', surface, size='sm'),
+		                     self._btn('Medium', surface, size='md'), self._btn('Large', surface, size='lg'),
+		                     self._btn('Extra', surface, size='xl')))
+		loading = GlassPushButton('Loading', surface, glass=self.material, loading=True)
+		disabled = self._plain_btn('Disabled', surface)
+		disabled.setEnabled(False)
+		left.addWidget(hrow(self._btn('Glass', surface), self._btn('Filled', surface, variant='filled'),
+		                    self._btn('Destructive', surface, destructive=True), loading, disabled))
+		left.addWidget(hrow(self._btn('Borderless', surface, size='sm', buttonStyle='borderless'),
+		                    self._btn('Plain', surface, size='sm', buttonStyle='plain'),
+		                    self._btn('Link', surface, size='sm', buttonStyle='link'),
+		                    self._btn('Accessory', surface, size='sm', buttonStyle='accessoryBar'),
+		                    self._btn('Toolbar', surface, size='sm', buttonStyle='toolbar')))
+		help_button = GlassHelpButton(surface, glass=self.material)
+		disclosure = GlassDisclosureButton(surface, glass=self.material)
+		disclosure.setCheckable(True)
+		push_disclosure = GlassPushDisclosureButton(surface, glass=self.material)
+		circle = GlassCircularButton('+', surface, glass=self.material)
+		pair = GlassSmallSquarePair(surface, glass=self.material)
+		flex = GlassFlexiblePushButton('Two-line\nlabel', surface, glass=self.material)
+		for widget, name in ((help_button, 'Help'), (disclosure, 'Disclosure'), (push_disclosure, 'Push disclosure'),
+		                     (circle, 'Circle'), (pair.firstButton, 'Plus'), (pair.secondButton, 'Minus'), (flex, 'Flexible')):
+			widget.clicked.connect(lambda checked=False, label=name: self.notify(f'{label} pressed'))
+		tint_button = self._btn('Tinted', surface, size='sm', tint=role('orange', self.dark).name(), tintProminence='secondary')
+		primary_button = self._btn('Primary', surface, size='sm', tint=role('accent', self.dark).name(), tintProminence='primary')
+		left.addWidget(hrow(self._btn('Rounded', surface, size='sm', shape='rounded'), self._btn('Capsule', surface, size='sm', shape='capsule'),
+		                    self._btn('Auto', surface, size='lg', shape='automatic'), circle, help_button))
+		left.addWidget(hrow(disclosure, push_disclosure, pair, flex, tint_button, primary_button, spacing=8))
+		cluster = GlassButtonCluster(surface, glass=self.material, radius=18)
+		for text in ('Copy', 'Share', 'More'):
+			button = cluster.addButton(text=text)
+			button.clicked.connect(lambda checked=False, name=text: self.notify(f'{name} pressed'))
+		left.addWidget(hrow(cluster, None))
+		# fields
+		left.addSpacing(4)
+		left.addWidget(self._section_label(surface, 'TEXT & FIELDS'))
+		search = GlassSearchField(surface, glass=self.field, radius=18)
+		search.setPlaceholderText('Search controls')
+		search.setFixedWidth(196)
+		search.returnPressed.connect(lambda: self.notify(f'Search: {search.text() or "empty"}'))
+		name = GlassLineEdit(surface, glass=self.field, radius=18)
+		name.setPlaceholderText('Type a name')
+		name.setFixedWidth(130)
+		name.returnPressed.connect(lambda: self.notify(f'Name: {name.text() or "empty"}'))
+		combo = GlassComboBox(surface, glass=self.field, radius=18)
+		combo.addItems(['Small', 'Medium', 'Large'])
+		combo.setCurrentIndex(1)
+		combo.setFixedWidth(110)
+		combo.currentTextChanged.connect(lambda text: self.notify(f'Size: {text}'))
+		left.addWidget(hrow(search, name, combo, spacing=8))
+		left.addStretch(1)
+		# toggles and values
+		right.addWidget(self._section_label(surface, 'TOGGLES'))
+		wifi = GlassSwitch(surface, checked=True, glass=self.material)
+		wifi.toggled.connect(lambda on: self.notify(f'Wi-Fi {"on" if on else "off"}'))
+		bluetooth = GlassSwitch(surface, checked=False, glass=self.material)
+		bluetooth.toggled.connect(lambda on: self.notify(f'Bluetooth {"on" if on else "off"}'))
+		right.addWidget(hrow(wifi, make_label(surface, 'Wi-Fi', 13, QFont.Weight.Medium, 'label', dark=self.dark),
+		                     bluetooth, make_label(surface, 'Bluetooth', 13, QFont.Weight.Medium, 'label', dark=self.dark), spacing=10))
+		reduce_motion = GlassCheckBox('Reduce motion', surface, glass=self.material)
+		reduce_motion.setChecked(True)
+		reduce_motion.toggled.connect(lambda on: self.notify(f'Reduce motion {"on" if on else "off"}'))
+		show_grid = GlassCheckBox('Show grid', surface, glass=self.material)
+		show_grid.toggled.connect(lambda on: self.notify(f'Show grid {"on" if on else "off"}'))
+		right.addWidget(hrow(reduce_motion, show_grid, spacing=18))
+		automatic = GlassRadioButton('Automatic', surface, glass=self.material)
+		automatic.setChecked(True)
+		manual = GlassRadioButton('Manual', surface, glass=self.material)
+		automatic.toggled.connect(lambda on: on and self.notify('Mode: Automatic'))
+		manual.toggled.connect(lambda on: on and self.notify('Mode: Manual'))
+		right.addWidget(hrow(automatic, manual, spacing=18))
+		volume = GlassSlider(Qt.Orientation.Horizontal, surface, glass=self.material)
+		volume.setRange(0, 100)
+		volume.setValue(64)
+		volume.setFixedWidth(250)
+		volume_value = make_label(surface, '64', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		volume_value.setFixedWidth(30)
+		volume.valueChanged.connect(lambda value: volume_value.setText(str(value)))
+		right.addWidget(hrow(make_label(surface, 'Volume', 13, QFont.Weight.Medium, 'label', dark=self.dark), volume, volume_value, spacing=10))
+		stepper = GlassStepper(3, 0, 12, 1, surface, glass=self.material)
+		stepper.setFixedSize(96, 32)
+		stepper_value = make_label(surface, '3 s', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		stepper.valueChanged.connect(lambda value: stepper_value.setText(f'{int(value)} s'))
+		right.addWidget(hrow(make_label(surface, 'Crossfade', 13, QFont.Weight.Medium, 'label', dark=self.dark), stepper, stepper_value, spacing=10))
+		segments = GlassSegmentedControl(['Day', 'Week', 'Month'], 1, surface, glass=self.material, size='sm')
+		segments.setFixedSize(220, 28)
+		segments.currentChanged.connect(lambda index: self.notify(f'Range: {segments.segments()[index]}'))
+		right.addWidget(hrow(make_label(surface, 'Range', 13, QFont.Weight.Medium, 'label', dark=self.dark), segments, spacing=10))
+		tabs = GlassTabBar(['Overview', 'Details', 'More'], 0, surface, glass=self.material, size='sm')
+		tabs.setFixedSize(240, 28)
+		tabs.currentChanged.connect(lambda index: self.notify(f'Tab: {tabs.segments()[index]}'))
+		right.addWidget(hrow(make_label(surface, 'Tabs', 13, QFont.Weight.Medium, 'label', dark=self.dark), tabs, spacing=10))
+		right.addWidget(make_label(surface, 'Every control is a live Qt widget: click, type, drag and tab through them.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		right.addStretch(1)
+		return page
+
+	# --- Containers page ------------------------------------------------------------------------------------------
+
+	def _build_containers_page(self):
+		page, surface = self._page_shell('containers')
+		outer = QVBoxLayout(surface)
+		outer.setContentsMargins(18, 10, 18, 10)
+		outer.setSpacing(10)
+		cols = QHBoxLayout()
+		cols.setSpacing(20)
+		outer.addLayout(cols, 1)
+		left = QVBoxLayout()
+		left.setSpacing(10)
+		cols.addLayout(left, 1)
+		right = QVBoxLayout()
+		right.setSpacing(10)
+		cols.addLayout(right, 1)
+		# card
+		card = GlassCard(surface, title='GlassCard', glass=self.material, radius=22)
+		card.add(make_label(card, 'A padded glass card with a title, a body layout and add().', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		card.add(hrow(self._btn('Action', card, size='sm'), self._btn('Secondary', card, size='sm')))
+		left.addWidget(card)
+		# list rows
+		left.addWidget(self._section_label(surface, 'LIST ROWS'))
+		listing = GlassListWidget(surface, glass=self.material, radius=16)
+		listing.setFixedHeight(126)
+		for text in ('General', 'Appearance', 'Sound', 'Privacy'):
+			listing.addItem(text)
+		listing.setCurrentRow(1)
+		listing.itemClicked.connect(lambda item: self.notify(f'Row: {item.text()}'))
+		left.addWidget(listing)
+		# toolbar
+		left.addWidget(self._section_label(surface, 'TOOLBAR'))
+		bar = GlassToolBar(surface, glass=self.material, radius=16)
+		bar.setFixedHeight(48)
+		bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+		bar.addTitle('Files', '3 items')
+		group = bar.addButtonGroup()
+		for text in ('New', 'Open', 'Save'):
+			button = group.addButton(text=text)
+			button.clicked.connect(lambda checked=False, name=text: self.notify(f'Toolbar: {name}'))
+		bar.addSpacer()
+		bar.addLabel('Ready')
+		left.addWidget(bar)
+		left.addStretch(1)
+		# popover & menu
+		pop_card = GlassCard(surface, title='Popover & menu', glass=self.material, radius=22)
+		pop_button = self._plain_btn('Open popover', pop_card)
+		menu_button = self._plain_btn('Open menu', pop_card)
+		pop_button.clicked.connect(lambda: self._show_popover(surface, pop_button))
+		menu_button.clicked.connect(lambda: self._show_menu(surface, menu_button))
+		pop_card.add(hrow(pop_button, menu_button))
+		right.addWidget(pop_card)
+		# dialog & sheet
+		dialog_card = GlassCard(surface, title='Dialog & sheet', glass=self.material, radius=22)
+		dialog_button = self._plain_btn('Open dialog', dialog_card)
+		sheet_button = self._plain_btn('Open sheet', dialog_card)
+		dialog_button.clicked.connect(lambda: self._show_dialog(surface))
+		sheet_button.clicked.connect(lambda: self._show_sheet(surface))
+		dialog_card.add(hrow(dialog_button, sheet_button))
+		right.addWidget(dialog_card)
+		# progress & activity
+		progress_card = GlassCard(surface, title='Progress & activity', glass=self.material, radius=22)
+		bar1 = GlassProgressBar(progress_card, glass=self.material, radius=6)
+		bar1.setRange(0, 100)
+		bar1.setValue(64)
+		bar1.setTextVisible(False)
+		bar1.setFixedSize(190, 12)
+		progress_card.add(hrow(bar1, make_label(progress_card, '64%', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark), spacing=10))
+		bar2 = GlassProgressBar(progress_card, glass=self.material, radius=6)
+		bar2.setRange(0, 0)
+		bar2.setTextVisible(False)
+		bar2.setFixedSize(150, 12)
+		bar2.setIndeterminate(True)
+		spinner = GlassSpinner(progress_card, size=22, glass=self.material)
+		spinner.start()
+		progress_card.add(hrow(bar2, spinner, make_label(progress_card, 'Syncing', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark), spacing=10))
+		swatches = []
+		for index, name in enumerate(('accent', 'purple', 'pink', 'orange', 'green')):
+			swatch = GlassColorSwatch(role(name, self.dark), progress_card, size=22, selected=(index == 0), glass='off')
+			swatch.setAccessibleName(f'{name.capitalize()} accent')
+			swatch.clicked.connect(lambda checked=False, k=index: self._pick_swatch(swatches, k))
+			swatches.append(swatch)
+		badges = [GlassBadge('3', progress_card, glass=self.material), GlassBadge('New', progress_card, glass=self.material, tone='neutral')]
+		progress_card.add(hrow(badges[0], badges[1], None, *swatches, spacing=8))
+		right.addWidget(progress_card)
+		# notifications
+		note_card = GlassCard(surface, title='Notifications', glass=self.material, radius=22)
+		note = GlassNotification('Backup complete', 'Your files are up to date.', note_card, glass='off', radius=12)
+		note_card.add(note)
+		toast_button = self._plain_btn('Show toast', note_card)
+		toast_button.clicked.connect(lambda: self.notify('Toast: everything is up to date'))
+		restore_button = self._plain_btn('Restore note', note_card)
+		restore_button.clicked.connect(lambda: note.show())
+		note_card.add(hrow(toast_button, restore_button))
+		right.addWidget(note_card)
+		right.addStretch(1)
+		return page
+
+	def _pick_swatch(self, swatches, index):
+		for i, swatch in enumerate(swatches):
+			swatch.setChecked(i == index)
+		self.notify(f'Swatch {index + 1} selected')
+
+	def _show_popover(self, surface, anchor):
+		self._close_popover()
+		pop = GlassPopover(surface, glass=self.material, radius=18)
+		pop.setFixedSize(268, 164)
+		layout = QVBoxLayout(pop)
+		layout.setContentsMargins(18, 16, 18, 16)
+		layout.setSpacing(8)
+		layout.addWidget(make_label(pop, 'Quick actions', 14, QFont.Weight.DemiBold, 'label', dark=self.dark))
+		layout.addWidget(make_label(pop, 'A glass popover anchored under its button. Click outside or press Escape to close.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		layout.addStretch(1)
+		confirm = self._plain_btn('Confirm', pop, size='sm')
+		dismiss = self._plain_btn('Dismiss', pop, size='sm')
+		confirm.clicked.connect(lambda: (self.notify('Popover confirmed'), pop.hideAnimated()))
+		dismiss.clicked.connect(pop.hideAnimated)
+		layout.addWidget(hrow(confirm, dismiss))
+		pos = anchor.mapTo(surface, QPoint(0, anchor.height() + 8))
+		x = max(10, min(pos.x(), surface.width() - pop.width() - 10))
+		y = max(10, min(pos.y(), surface.height() - pop.height() - 10))
+		pop.move(x, y)
+		pop.showAnimated()
+		self._popover = pop
+
+	def _close_popover(self):
+		if self._popover is not None:
+			try:
+				self._popover.hideAnimated()
+				self._popover.deleteLater()
+			except RuntimeError:
+				pass
+			self._popover = None
+
+	def _show_menu(self, surface, anchor):
+		if self._menu is not None:
+			try:
+				self._menu.close()
+				self._menu.deleteLater()
+			except RuntimeError:
+				pass
+		menu = GlassMenu(surface, glass=self.material, radius=14)
+		for text in ('New window', 'Duplicate', 'Rename'):
+			action = menu.addAction(text)
+			action.triggered.connect(lambda checked=False, name=text: self.notify(f'Menu: {name}'))
+		menu.addSeparator()
+		action = menu.addAction('Close')
+		action.triggered.connect(lambda: self.notify('Menu: Close'))
+		menu.setTrigger(anchor)
+		menu.popup(anchor.mapToGlobal(QPoint(0, anchor.height() + 6)))
+		self._menu = menu
+
+	def _show_dialog(self, surface):
+		self._close_dialog()
+		dialog = GlassDialog(self, title='Glass dialog', glass=self.material, radius=24)
+		dialog.setFixedSize(372, 206)
+		layout = QVBoxLayout(dialog)
+		layout.setContentsMargins(24, 22, 24, 20)
+		layout.setSpacing(10)
+		layout.addWidget(make_label(dialog, 'Save changes?', 17, QFont.Weight.DemiBold, 'label', dark=self.dark))
+		layout.addWidget(make_label(dialog, 'A glass dialog swells from 0.92 to 1 with a scrim behind it. Escape or a click outside dismisses it.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		layout.addStretch(1)
+		cancel = self._plain_btn('Cancel', dialog)
+		save = self._plain_btn('Save', dialog, variant='filled')
+		cancel.clicked.connect(dialog.reject)
+		save.clicked.connect(lambda: (dialog.accept(), self.notify('Changes saved')))
+		layout.addWidget(hrow(cancel, None, save))
+		geo = self.frameGeometry()
+		dialog.move(geo.center().x() - dialog.width() // 2, geo.center().y() - dialog.height() // 2)
+		dialog.show()
+		self._dialog = dialog
+
+	def _close_dialog(self):
+		if self._dialog is not None:
+			try:
+				self._dialog.close()
+				self._dialog.deleteLater()
+			except RuntimeError:
+				pass
+			self._dialog = None
+
+	def _show_sheet(self, surface):
+		self._close_sheet()
+		sheet = GlassSheet(surface, glass=self.material, radius=28, snap_points=(0.42, 0.72), active=0.42)
+		layout = QVBoxLayout(sheet)
+		layout.setContentsMargins(22, 18, 22, 18)
+		layout.setSpacing(10)
+		layout.addWidget(make_label(sheet, 'Quick settings', 16, QFont.Weight.DemiBold, 'label', dark=self.dark))
+		layout.addWidget(make_label(sheet, 'Drag the sheet down to dismiss it, or press Escape.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		sync = GlassSwitch(sheet, checked=True, glass=self.material)
+		sync.toggled.connect(lambda on: self.notify(f'Sync {"on" if on else "off"}'))
+		layout.addWidget(hrow(make_label(sheet, 'Sync automatically', 13, QFont.Weight.Medium, 'label', dark=self.dark), None, sync))
+		volume = GlassSlider(Qt.Orientation.Horizontal, sheet, glass=self.material)
+		volume.setRange(0, 100)
+		volume.setValue(58)
+		layout.addWidget(hrow(make_label(sheet, 'Volume', 13, QFont.Weight.Medium, 'label', dark=self.dark), volume, spacing=8))
+		layout.addStretch(1)
+		done = self._plain_btn('Done', sheet, variant='filled')
+		done.clicked.connect(sheet.close)
+		layout.addWidget(hrow(None, done))
+		sheet.open()
+		self._sheet = sheet
+
+	def _close_sheet(self):
+		if self._sheet is not None:
+			try:
+				self._sheet.close()
+				self._sheet.deleteLater()
+			except RuntimeError:
+				pass
+			self._sheet = None
+
+	# --- Displays page --------------------------------------------------------------------------------------------
+
+	def _build_displays_page(self):
+		page, surface = self._page_shell('displays')
+		outer = QVBoxLayout(surface)
+		outer.setContentsMargins(18, 12, 18, 12)
+		outer.setSpacing(14)
+		top = QHBoxLayout()
+		top.setSpacing(14)
+		outer.addLayout(top)
+		self._weather = GlassWeatherTile('Half Moon Bay', '18°', 'Partly cloudy', values=WEATHER_VALUES, parent=surface, glass=self.material, radius=22)
+		self._wind = GlassStatTile('Wind', '12', 'km/h', 'Gusting 19', values=WIND_VALUES, parent=surface, glass=self.material, radius=22)
+		self._humidity = GlassStatTile('Humidity', '64', '%', 'Comfortable', values=HUMIDITY_VALUES, parent=surface, glass=self.material, radius=22)
+		for tile in (self._weather, self._wind, self._humidity):
+			tile.setFixedHeight(186)
+		top.addWidget(self._weather, 3)
+		top.addWidget(self._wind, 2)
+		top.addWidget(self._humidity, 2)
+		bottom = QHBoxLayout()
+		bottom.setSpacing(14)
+		outer.addLayout(bottom, 1)
+		chart = GlassCard(surface, title='Hourly temperature', glass=self.material, radius=22)
+		shuffle = self._plain_btn('Shuffle', chart, size='sm')
+		shuffle.clicked.connect(self._shuffle_data)
+		chart.add(hrow(make_label(chart, 'Last 12 hours', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark), None, shuffle))
+		self._sparkline = GlassSparkline(WEATHER_VALUES, chart, glass='off', radius=0)
+		self._sparkline.setFixedHeight(120)
+		chart.add(self._sparkline)
+		bottom.addWidget(chart, 3)
+		media = GlassCard(surface, title='Media', glass=self.material, radius=22)
+		self._track_label = make_label(media, TRACKS[0][0], 14, QFont.Weight.DemiBold, 'label', dark=self.dark)
+		self._media = GlassMediaControls(media, glass='off', radius=18)
+		self._media.setFixedHeight(52)
+		self._time_label = make_label(media, '0:00 / 3:42', 11, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		self._media.playToggled.connect(self._media_play)
+		self._media.previousClicked.connect(lambda: self._media_step(-1))
+		self._media.nextClicked.connect(lambda: self._media_step(1))
+		self._media.positionChanged.connect(self._media_position)
+		media.add(self._track_label)
+		media.add(self._media)
+		media.add(self._time_label)
+		bottom.addWidget(media, 2)
+		self._media_index = 0
+		self._media_playing = False
+		self._media_timer = QTimer(media)
+		self._media_timer.setInterval(200)
+		self._media_timer.timeout.connect(self._media_tick)
+		self._shuffle_seed = 0
+		self._set_media_track(0)
+		outer.addStretch(1)
+		return page
+
+	def _shuffle_data(self):
+		self._shuffle_seed += 1
+		rnd = random.Random(4100 + self._shuffle_seed)
+		temps = [round(14 + rnd.uniform(-2, 5) + 3 * math.sin(i / 2.0 + self._shuffle_seed), 1) for i in range(14)]
+		winds = [round(7 + rnd.uniform(0, 5) + 2 * math.sin(i / 2.3 + self._shuffle_seed), 1) for i in range(14)]
+		humidity = [round(60 + rnd.uniform(0, 10) + 4 * math.cos(i / 2.6 + self._shuffle_seed), 1) for i in range(14)]
+		self._sparkline.setValues(temps)
+		self._wind.setValues(winds)
+		self._humidity.setValues(humidity)
+		self._weather.setValues(temps)
+		self._wind.setValue(str(round(8 + rnd.uniform(0, 8))))
+		self._humidity.setValue(str(round(52 + rnd.uniform(0, 16))))
+		self.notify('Sample data shuffled')
+
+	def _set_media_track(self, index):
+		index = index % len(TRACKS)
+		self._media_index = index
+		title, length = TRACKS[index]
+		self._track_label.setText(title)
+		slider = self._media.slider
+		slider.blockSignals(True)
+		slider.setRange(0, length)
+		slider.setValue(0)
+		slider.blockSignals(False)
+		self._update_media_time()
+
+	def _update_media_time(self):
+		position = self._media.slider.value()
+		total = TRACKS[self._media_index][1]
+		self._time_label.setText(f'{position // 60}:{position % 60:02d} / {total // 60}:{total % 60:02d}')
+
+	def _media_position(self, value):
+		self._update_media_time()
+
+	def _media_play(self, playing):
+		self._media_playing = bool(playing)
+		if playing:
+			self._media_timer.start()
+		else:
+			self._media_timer.stop()
+
+	def _media_tick(self):
+		if not self._media_playing:
+			return
+		value = self._media.slider.value() + 1
+		if value >= self._media.slider.maximum():
+			self._media_step(1)
+		else:
+			self._media.slider.setValue(value)
+
+	def _media_step(self, delta):
+		self._set_media_track(self._media_index + delta)
+
+	# --- Lab page -------------------------------------------------------------------------------------------------
+
+	def _build_lab_page(self):
+		page = LabPage(self)
+		page.section_key = 'lab'
+		return page
+
+	# --- navigation, theme and status -----------------------------------------------------------------------------
+
+	def _theme_changed(self, index):
+		if self._syncing:
+			return
+		want = bool(index)
+		if want != self.dark:
+			QTimer.singleShot(0, lambda value=want: self.set_dark(value))
+
+	def _sidebar_changed(self, index):
+		if self._syncing:
+			return
+		key = SECTION_KEYS[index]
+		if key != self.section:
+			self._activate(key, from_sidebar=True)
+
+	def _activate(self, key, from_sidebar=False):
+		self.section = key
+		if self._stack is not None and key in self._pages:
+			self._stack.setCurrentWidget(self._pages[key])
+			if not from_sidebar and self._sidebar is not None:
+				self._syncing = True
+				self._sidebar.setCurrentIndex(SECTION_KEYS.index(key))
+				self._syncing = False
+		self._clear_toast()
+		self._update_header()
+		self._update_status()
+		QTimer.singleShot(0, self._sync_backdrops)
+
+	def set_section(self, name):
+		"""Open a section by name (accepts the same aliases as `--section`)."""
+		self._activate(normalize_section(name))
+
+	def set_dark(self, dark):
+		"""Switch the light/dark appearance, keeping the section and the lab panes."""
+		dark = bool(dark)
+		if dark == self.dark:
+			return
+		self.dark = dark
+		self._build()
+
+	def request_gpu(self, use_gpu):
+		"""Ask for a renderer tier after the current signal handler returns."""
+		QTimer.singleShot(0, lambda value=bool(use_gpu): self.set_gpu(value))
+
+	def set_gpu(self, use_gpu):
+		"""Switch between the GPU and CPU tiers, keeping the section and the lab panes."""
+		use_gpu = bool(use_gpu)
+		if use_gpu and not self._gpu_available:
+			return
+		if use_gpu == self.use_gpu:
+			return
+		self.use_gpu = use_gpu
+		self._build()
+
+	def _update_header(self):
+		title, subtitle = SECTION_TITLES[self.section]
+		if getattr(self, '_title_label', None) is not None:
+			self._title_label.setText(title)
+			self._subtitle_label.setText(subtitle)
+
+	def _update_status(self):
+		if getattr(self, '_status_label', None) is None:
+			return
+		page = self._stack.currentWidget() if self._stack is not None else None
+		surface = getattr(page, 'surface', None)
+		tier = getattr(surface, 'gpu_tier', 'cpu')
+		if tier == 'rhi':
+			engine = 'GPU · RHI'
+		elif tier == 'opengl':
+			engine = 'GPU · OpenGL'
+		else:
+			kernel = {'rust': 'Rust kernel', 'c': 'C kernel'}.get(model.native.backend(), 'numpy')
+			engine = f'CPU · {kernel}'
+			if self.use_gpu and self._gpu_available:
+				engine = f'CPU · {kernel} (GPU fallback)'
+		appearance = 'Dark' if self.dark else 'Light'
+		self._status_label.setText(f'Engine: {engine}    ·    Appearance: {appearance}    ·    {HINTS[self.section]}')
+
+	# --- toast and backdrops --------------------------------------------------------------------------------------
+
+	def notify(self, text):
+		"""Show a short toast on the current page."""
+		page = self._stack.currentWidget() if self._stack is not None else None
+		surface = getattr(page, 'surface', None) or getattr(self, '_side_surface', None)
+		if surface is None:
+			return
+		self._clear_toast()
+		toast = GlassToast(str(text), surface, duration=2200, glass=self.material, radius=16)
+		toast.setFixedWidth(280)
+		toast.adjustSize()
+		toast.move(max(12, surface.width() - toast.width() - 16), max(12, surface.height() - toast.height() - 16))
+		toast.show()
+		toast.raise_()
+		self._toast = toast
+
+	def _clear_toast(self):
+		if self._toast is not None:
+			try:
+				self._toast.hide()
+				self._toast.deleteLater()
+			except RuntimeError:
+				pass
+			self._toast = None
+
+	def _close_overlays(self):
+		timer = getattr(self, '_media_timer', None)
+		if timer is not None:
+			try:
+				timer.stop()
+			except RuntimeError:
+				pass
+		self._close_popover()
+		self._close_dialog()
+		self._close_sheet()
+		if self._menu is not None:
+			try:
+				self._menu.close()
+				self._menu.deleteLater()
+			except RuntimeError:
+				pass
+			self._menu = None
+		self._clear_toast()
+
+	def _sync_backdrops(self):
+		"""Crop the window wallpaper under each glass surface, so the surfaces show the same picture as the window."""
+		if self._wallpaper is None or self._wallpaper.isNull():
+			return
+		scale = 2
+		wall_w, wall_h = self._wallpaper.width(), self._wallpaper.height()
+		for surface in list(self._surfaces):
+			try:
+				if surface is None or surface.width() < 2 or surface.height() < 2:
+					continue
+				pos = surface.mapTo(self, QPoint(0, 0))
+				x = max(0, int(round(pos.x() * scale)))
+				y = max(0, int(round(pos.y() * scale)))
+				if x >= wall_w or y >= wall_h:
+					continue
+				w = max(1, min(wall_w - x, int(round(surface.width() * scale))))
+				h = max(1, min(wall_h - y, int(round(surface.height() * scale))))
+				crop = self._wallpaper.copy(QRect(x, y, w, h))
+				if not crop.isNull():
+					surface.setBackdrop(crop)
+			except RuntimeError:
+				continue
+
+	# --- Qt events ------------------------------------------------------------------------------------------------
+
+	def paintEvent(self, event):
+		painter = QPainter(self)
+		if self._wallpaper is not None and not self._wallpaper.isNull():
+			painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+			painter.drawImage(QRectF(self.rect()), self._wallpaper)
+		painter.end()
+
+	def resizeEvent(self, event):
+		super().resizeEvent(event)
+		if self._shell is None:
+			return
+		self._wallpaper = generate_wallpaper(self.width(), self.height(), self.dark)
+		QTimer.singleShot(0, self._sync_backdrops)
+		self.update()
+
+	def showEvent(self, event):
+		super().showEvent(event)
+		QTimer.singleShot(0, self._after_show)
+
+	def _after_show(self):
+		self._sync_backdrops()
+		self._update_status()
+
+	def grabImage(self, scale=2.0):
+		"""Render the window to a QImage `scale` times its logical size (offscreen screenshots)."""
+		app = QApplication.instance()
+		if app is not None:
+			for _ in range(6):
+				app.processEvents()
+		self._sync_backdrops()
+		if app is not None:
+			for _ in range(4):
+				app.processEvents()
+		image = self.grab().toImage()
+		want = (round(self.width() * scale), round(self.height() * scale))
+		if (image.width(), image.height()) != want:
+			image = image.scaled(*want, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+		image.setDevicePixelRatio(1.0)
+		return image
+
+
+# --- CLI ---------------------------------------------------------------------------------------------------------
+
+def build_parser():
+	parser = argparse.ArgumentParser(prog='borosilicate-demo', description='Borosilicate showcase: glass controls, containers, displays and an interactive glass lab.')
+	parser.add_argument('--dark', action='store_true', help='start in the dark appearance')
+	parser.add_argument('--cpu', action='store_true', help='use the CPU tier')
+	parser.add_argument('--shot', metavar='PATH', help='render a 2x PNG offscreen and exit without raising a window')
+	parser.add_argument('--section', metavar='NAME', type=section_arg, default='controls',
+	                    help='section to open: controls, containers, displays or lab (default: controls)')
+	return parser
+
+
+def main(argv=None):
+	args = build_parser().parse_args(argv)
+	if args.shot:
+		os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+		os.environ.setdefault('QT_SCALE_FACTOR', '2')
+	app = QApplication.instance() or QApplication(sys.argv[:1])
+	from PySide6.QtGui import QGuiApplication
+	use_gpu = (not args.cpu) and QGuiApplication.platformName() not in ('offscreen', 'minimal')
+	window = DemoWindow(dark=args.dark, use_gpu=use_gpu, section=args.section)
+	if args.shot:
+		window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+		window.show()
+		image = window.grabImage(2.0)
+		image.save(args.shot, 'PNG')
+		print('wrote', args.shot)
+		window.close()
+		return 0
+	window.show()
+	return app.exec()
+
+
+if __name__ == '__main__':
+	sys.exit(main())

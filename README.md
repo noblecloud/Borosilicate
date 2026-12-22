@@ -78,6 +78,20 @@ app.exec()
 With no backdrop, `GlassView` draws a built-in grid so you can see the refraction. Pass a path or a `QImage` to use a
 picture.
 
+## Demo
+
+`borosilicate-demo` (or `python examples/demo.py`) opens a showcase window: a generated wallpaper, a glass sidebar and
+four sections (Controls, Containers, Displays and an interactive Glass lab with draggable panes), a light/dark
+toggle and a status line naming the renderer tier.
+
+```sh
+borosilicate-demo
+borosilicate-demo --dark --section lab
+borosilicate-demo --cpu --shot demo.png    # 2x PNG offscreen, no window raised
+```
+
+See [Tools](docs/tools.md#demo-app) for the options.
+
 ## Website
 
 The project website (features, examples, the docs as HTML) lives in [`site/`](https://github.com/noblecloud/Borosilicate/tree/main/site)

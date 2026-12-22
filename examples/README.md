@@ -6,6 +6,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 
 | Example | What it shows |
 | --- | --- |
+| `demo.py` | The showcase app: glass sidebar, Controls, Containers, Displays and an interactive Glass lab over a generated wallpaper, with light/dark and GPU/CPU switches. |
 | `calculator.py` | A simple working calculator: glass display and 4x5 keypad, keyboard input and button press physics. |
 | `todo.py` | A simple to-do app: add tasks, tick them off, filter All/Open/Done and clear finished items. |
 | `music.py` | A small music player: album art, transport buttons, seek and volume sliders, shuffle/repeat and a playlist. |
@@ -22,7 +23,14 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 ```sh
 python examples/media_player.py
 python examples/toolbar_merge.py --shot toolbar.png   # merging needs an OpenGL 4.1 context
+python examples/demo.py                               # the full showcase app
+python examples/demo.py --dark --section lab          # dark appearance, open the Glass lab
+python examples/demo.py --cpu --shot demo.png         # 2x PNG, no window raised
 ```
+
+`demo.py` is the showcase app: a generated wallpaper, a glass sidebar and four sections (Controls, Containers, Displays
+and an interactive Glass lab), a light/dark toggle, a status line with the renderer tier, and `--dark`, `--cpu`,
+`--section NAME` and `--shot PATH`. See [Tools](../docs/tools.md#demo-app) for the options.
 
 `media_player`, `weather`, `settings` and `photo_viewer` use the CPU tier (`use_gpu=False`) so their screenshots match
 anywhere; drop that argument to draw them on the GPU. `calculator`, `todo` and `music` use `GlassSurface` and run on
