@@ -23,12 +23,14 @@ from . import telemetry
 from .style import GlassStyle
 from .widgets import GlassPane, GlassSurface, GlassView
 from .controls import (DEFAULT_GLASS, GLASS_CLEAR, GLASS_DARK, GLASS_FIELD, GLASS_REGULAR,
-                       GlassActivityIndicator, GlassBadge, GlassCard, GlassChart, GlassCheckBox,
-                       GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog, GlassGroupBox, GlassLineEdit,
+                       GlassActivityIndicator, GlassBadge, GlassButtonCluster, GlassCard, GlassChart, GlassCheckBox,
+                       GlassCircularButton, GlassColorSwatch, GlassComboBox, GlassContextMenu, GlassDialog,
+                       GlassDisclosureButton, GlassFlexiblePushButton, GlassGroupBox, GlassHelpButton, GlassLineEdit,
                        GlassListRow, GlassListWidget, GlassMediaControls, GlassMenu, GlassModal, GlassNotification,
-                       GlassPill, GlassPopover, GlassProgressBar, GlassPushButton, GlassRadioButton, GlassSearchField,
+                       GlassPill, GlassPopover, GlassProgressBar, GlassPushButton, GlassPushDisclosureButton,
+                       GlassRadioButton, GlassSearchField,
                        GlassSegmentedControl, GlassSettingsGroup, GlassSettingsRow, GlassSheet, GlassSidebar,
-                       GlassSlider, GlassSparkline,
+                       GlassSlider, GlassSmallSquarePair, GlassSparkline,
                        GlassSpinner, GlassStatTile, GlassStepper, GlassSwitch, GlassTabBar, GlassTabWidget, GlassToast,
                        GlassToggle, GlassToolBar, GlassToolButton, GlassTooltip, GlassWeatherTile)
 
@@ -50,4 +52,6 @@ __all__ = ['THIN', 'CHAMFER_ANGLE', 'CHAMFER_WIDTH', 'DEFAULT_GLASS', 'EDGES', '
            'GlassTabBar', 'GlassTabWidget', 'GlassToast', 'GlassToggle', 'GlassToolBar', 'GlassToolButton', 'GlassTooltip',
            'GlassView', 'GlassWeatherTile', 'LIQUID', 'SNELL_BASE', 'SNELL_INDEX', 'SNELL_LUT', 'STYLES', 'decode',
            'decodeEdge', 'edgeHeight', 'edgeTable', 'example_playground', 'materialTokens', 'materials', 'pchip', 'render',
-           'roundedRectDistance', 'telemetry', '__version__']
+           'roundedRectDistance', 'telemetry', '__version__', 'GlassButtonCluster', 'GlassCircularButton',
+           'GlassDisclosureButton', 'GlassFlexiblePushButton', 'GlassHelpButton', 'GlassPushDisclosureButton',
+           'GlassSmallSquarePair']

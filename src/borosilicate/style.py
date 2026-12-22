@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSlider, QCheckBox, QC
 
 from PySide6.QtWidgets import QStyleOptionButton, QStyleOptionToolButton
 
-from . import model, readability
+from . import model, motion, readability
 from . import telemetry as _telemetry
 from ._ink import checkPath, focusHalo, raisedKnob, roundedPath, specularRim
 from .palette import accent, isDark, role, withAlpha
@@ -190,6 +190,14 @@ class GlassStyle(QProxyStyle):
 		return super().drawPrimitive(element, option, painter, widget)
 
 	def drawControl(self, element, option, painter, widget=None):
+		if widget is not None and element == QStyle.ControlElement.CE_PushButtonLabel:
+			custom = getattr(widget, '_drawCustomLabel', None)
+			if callable(custom):
+				try:
+					if custom(option, painter):
+						return
+				except Exception as error:  # noqa: BLE001 - fall through to the base label
+					self._warnOnce(f'label:{type(error).__name__}', f'GlassStyle: custom label failed ({error}); painting normally')
 		shifted = self._loadingLabel(element, option, painter, widget)
 		if shifted:
 			return
@@ -260,6 +268,28 @@ class GlassStyle(QProxyStyle):
 				pass
 		w, h = max(0.0, rect.width()), max(0.0, rect.height())
 		short = min(w, h)
+		raw_shape = widget.property('buttonShape')
+		if raw_shape not in (None, '') and kind in ('pill', 'circle'):
+			symbol_only = bool(widget.property('buttonSymbolOnly'))
+			if not symbol_only:
+				text = getattr(widget, 'text', None)
+				icon = getattr(widget, 'icon', None)
+				has_label = bool(text()) if callable(text) else False
+				has_icon = False
+				if callable(icon):
+					try:
+						has_icon = not icon().isNull()
+					except Exception:  # noqa: BLE001
+						has_icon = False
+				symbol_only = not has_label and has_icon
+			size_spec = widget.property('controlSize')
+			shape = motion.resolveButtonShape(raw_shape, size_spec if isinstance(size_spec, str) else None,
+											  height=h, symbol_only=symbol_only)
+			if shape in ('capsule', 'circle'):
+				return short / 2.0
+			if shape == 'rounded-4':
+				return min(4.0, short / 2.0)
+			return min(10.0, short * 0.3)
 		if kind == 'pill':
 			return short / 2.0
 		if kind == 'check':
@@ -271,6 +301,13 @@ class GlassStyle(QProxyStyle):
 		if kind == 'tab':
 			return min(self.radius, short / 2.0)
 		return min(self.radius, short / 2.0 if short > 0 else self.radius)
+
+	def _buttonStyle(self, widget: QWidget) -> str:
+		style = widget.property('buttonStyle')
+		if style not in (None, ''):
+			return str(style).casefold()
+		variant = widget.property('buttonVariant')
+		return str(variant).casefold() if variant not in (None, '') else 'glass'
 
 	def _squircle(self, widget: QWidget, default: bool | None = None) -> bool:
 		raw = widget.property('glassSquircle')
@@ -870,17 +907,44 @@ class GlassStyle(QProxyStyle):
 		return replace(glass, tint=(1.0, 1.0, 1.0), tintAmount=amount, haze=min(glass.haze, 0.10), saturate=min(glass.saturate, 1.2))
 
 	def _buttonGlass(self, widget: QWidget, glass):
-		"""Tint or fill a button face for its variant, destructive flag or tint colour."""
+		"""Tint or fill a button face for its variant, prominence, destructive flag or tint colour."""
 		variant = widget.property('buttonVariant')
+		style = widget.property('buttonStyle')
+		style = str(style).casefold() if style not in (None, '') else ''
+		prominence = str(widget.property('tintProminence') or 'automatic').casefold()
 		destructive = bool(widget.property('destructive'))
 		tint = widget.property('tint')
+		if style == 'filled':
+			variant = 'filled'
+		if prominence == 'automatic':
+			effective = 'primary' if str(variant).casefold() == 'filled' else 'legacy'
+		else:
+			effective = prominence
+		if effective == 'none':
+			return glass
+		fill_color = None
+		if destructive:
+			fill_color = _role('red', _isDark(widget))
+		elif tint:
+			candidate = QColor(tint)
+			fill_color = candidate if candidate.isValid() else _accent(widget)
+		if effective == 'primary':
+			color = fill_color or _accent(widget)
+			if not color.isValid():
+				color = _accent(widget)
+			if not _isDark(widget):
+				color = color.darker(112)
+			rgb = (color.redF(), color.greenF(), color.blueF())
+			return replace(glass, tint=rgb, tintAmount=0.96, haze=0.0, shine=0.4, saturate=1.0)
+		if effective == 'secondary':
+			color = fill_color or _accent(widget)
+			rgb = (color.redF(), color.greenF(), color.blueF())
+			return replace(glass, tint=rgb, tintAmount=max(0.34, glass.tintAmount), haze=min(glass.haze, 0.1), saturate=max(glass.saturate, 1.25))
+		# legacy automatic: filled was handled as primary above; glass keeps red text / tint wash only
 		if not variant and not destructive and not tint:
 			return glass
 		if str(variant).casefold() == 'filled':
-			if destructive:
-				color = _role('red', _isDark(widget))
-			else:
-				color = QColor(tint) if tint else _accent(widget)
+			color = fill_color or _accent(widget)
 			if not color.isValid():
 				color = _accent(widget)
 			if not _isDark(widget):
@@ -896,12 +960,82 @@ class GlassStyle(QProxyStyle):
 	def _paintControlFace(self, widget: QWidget, painter: QPainter, rect: QRectF, glass, state, kind: str = 'pill',
 						  squircle: bool | None = None, focus: bool = False, ground: np.ndarray | None = None,
 						  dpr: float | None = None, slot: str = 'panel'):
+		host = self._gpuHost(widget)
+		if isinstance(widget, (QPushButton, QToolButton)):
+			bstyle = self._buttonStyle(widget)
+			cluster_item = bool(widget.property('clusterItem'))
+			enabled = widget.isEnabled() if slot == 'panel' else bool(state & QStyle.StateFlag.State_Enabled)
+			hover = bool(state & QStyle.StateFlag.State_MouseOver) and enabled
+			sunken = bool(state & QStyle.StateFlag.State_Sunken) and enabled
+			on = bool(state & (QStyle.StateFlag.State_On | QStyle.StateFlag.State_Selected)) and enabled
+			if bstyle in ('plain', 'link') or cluster_item or bstyle == 'borderless':
+				if host is not None:
+					host.removeGlassFace(widget, slot)
+				show_fill = bstyle == 'borderless' or cluster_item
+				if show_fill and (hover or sunken or on):
+					dark = _isDark(widget)
+					fill = role('controlFillStrong' if sunken else ('controlFill' if cluster_item else 'selection'), dark)
+					if on and not cluster_item:
+						fill = _withAlpha(_accent(widget), 0.24 if dark else 0.14)
+					elif cluster_item and on:
+						fill = role('selection', dark)
+					inner = QRectF(rect).adjusted(1.0, 1.0, -1.0, -1.0) if cluster_item else QRectF(rect)
+					r = self._radius(widget, inner, kind)
+					painter.save()
+					painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+					painter.setPen(Qt.PenStyle.NoPen)
+					painter.setBrush(fill)
+					painter.drawRoundedRect(inner, r, r)
+					painter.restore()
+				if focus and enabled and self._isFocused(widget, None):
+					target = QRectF(rect).adjusted(1.0, 1.0, -1.0, -1.0) if cluster_item else QRectF(rect)
+					r = self._radius(widget, target, kind)
+					self._drawFocusRing(widget, painter, target, r, False)
+				return
+			if bstyle == 'accessorybar' and not (hover or sunken or on):
+				if host is not None:
+					host.removeGlassFace(widget, slot)
+				return
+		bezel = str(widget.property('bezelStyle') or '').casefold()
+		if bezel == 'smallSquare':
+			if host is not None:
+				host.removeGlassFace(widget, slot)
+			dark = _isDark(widget)
+			enabled = bool(state & QStyle.StateFlag.State_Enabled)
+			hover = bool(state & QStyle.StateFlag.State_MouseOver) and enabled
+			sunken = bool(state & QStyle.StateFlag.State_Sunken) and enabled
+			radius = min(4.0, min(rect.width(), rect.height()) / 2.0)
+			painter.save()
+			painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+			if not enabled:
+				painter.setOpacity(painter.opacity() * 0.45)
+			painter.setPen(Qt.PenStyle.NoPen)
+			painter.setBrush(role('controlFillStrong' if sunken else ('controlFill' if not hover else 'selection'), dark))
+			painter.drawRoundedRect(rect, radius, radius)
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(role('tertiaryLabel', dark), 1.0))
+			painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+			painter.restore()
+			if focus and enabled and self._isFocused(widget, None):
+				self._drawFocusRing(widget, painter, rect, radius, False)
+			return
 		# Press growth, stretch and follow transform the glass face around the widget (labels stay fixed).
 		press = getattr(widget, '_pressRect', None)
 		if callable(press) and kind in ('pill', 'panel'):
 			rect = press(rect)
 		radius = self._radius(widget, rect, kind)
-		isSquircle = self._squircle(widget) if squircle is None else squircle
+		if squircle is None:
+			raw_shape = widget.property('buttonShape')
+			if raw_shape not in (None, '') and widget.property('glassSquircle') in (None, ''):
+				short = min(rect.width(), rect.height())
+				resolved = motion.resolveButtonShape(raw_shape,
+					widget.property('controlSize') if isinstance(widget.property('controlSize'), str) else None,
+					height=short, symbol_only=False)
+				isSquircle = False if resolved in ('rounded', 'rounded-4') else self._squircle(widget)
+			else:
+				isSquircle = self._squircle(widget)
+		else:
+			isSquircle = bool(squircle)
 		dpr = dpr or self._dpr(painter, widget)
 		look = self._ensureAdaptive(widget, ground=ground, dpr=dpr)
 		glass = self._buttonGlass(widget, self._appearanceGlass(widget, glass, kind))
