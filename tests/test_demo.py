@@ -8,14 +8,14 @@ import pytest
 
 pytest.importorskip('PySide6')
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QPalette
+from PySide6.QtWidgets import QApplication, QLabel
 
 from borosilicate import demo
-from borosilicate.controls import (GlassCard, GlassDialog, GlassLineEdit, GlassListWidget, GlassMediaControls, GlassPopover,
-                                   GlassPushButton, GlassSheet, GlassSparkline, GlassStatTile, GlassToast, GlassToolBar,
-                                   GlassWeatherTile)
+from borosilicate.controls import (GlassCard, GlassDialog, GlassDisclosureButton, GlassLineEdit, GlassListWidget, GlassMediaControls,
+                                   GlassPopover, GlassPushButton, GlassSheet, GlassSlider, GlassSparkline, GlassStatTile, GlassStepper, GlassToast,
+                                   GlassToolBar, GlassWeatherTile)
 from borosilicate.widgets import GlassView, imageToArray
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +52,49 @@ def _assert_not_blank(image):
 	arr = imageToArray(image.scaled(320, 200, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
 	assert float(arr.std()) > 0.05
 	assert float(arr.mean()) > 0.05
+
+
+def _luminance(color):
+	def channel(value):
+		value = value / 255.0
+		return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+	return 0.2126 * channel(color.red()) + 0.7152 * channel(color.green()) + 0.0722 * channel(color.blue())
+
+
+def _contrast(foreground, background):
+	high, low = sorted((_luminance(foreground), _luminance(background)), reverse=True)
+	return (high + 0.05) / (low + 0.05)
+
+
+def _composite(foreground, background):
+	alpha = foreground.alphaF()
+	return QColor(round(foreground.red() * alpha + background.red() * (1 - alpha)), round(foreground.green() * alpha + background.green() * (1 - alpha)),
+	              round(foreground.blue() * alpha + background.blue() * (1 - alpha)))
+
+
+def _median_background(image, points):
+	colors = [image.pixelColor(x, y) for x, y in points]
+	return QColor(sorted(c.red() for c in colors)[len(colors) // 2], sorted(c.green() for c in colors)[len(colors) // 2],
+	              sorted(c.blue() for c in colors)[len(colors) // 2])
+
+
+def _sample_points(widget, root, fractions):
+	return [widget.mapTo(root, QPoint(int(widget.width() * fx), int(widget.height() * fy))).toTuple() for fx, fy in fractions]
+
+
+def _text_contrast(image, root, widget, role, fractions):
+	ink = widget.palette().color(role)
+	background = _median_background(image, _sample_points(widget, root, fractions))
+	return _contrast(_composite(ink, background), background)
+
+
+def _show_offscreen(app, dark, section):
+	win = demo.DemoWindow(dark=dark, use_gpu=False, section=section)
+	win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	win.show()
+	for _ in range(8):
+		app.processEvents()
+	return win
 
 
 def test_section_aliases():
@@ -242,3 +285,117 @@ def test_help_and_bad_section(tmp_path):
 	done = _run(['-m', 'borosilicate.demo', '--section', 'nope', '--shot', str(tmp_path / 'x.png')])
 	assert done.returncode != 0
 	assert not (tmp_path / 'x.png').exists()
+
+
+def test_dark_lab_inspector_text_contrast(app):
+	win = _show_offscreen(app, True, 'lab')
+	try:
+		image = win.grab().toImage()
+		panel = win._pages['lab'].panel
+		title = next(label for label in panel.findChildren(QLabel) if label.text() == 'Glass lab')
+		assert title.palette().color(QPalette.ColorRole.WindowText).lightness() > 180
+		assert _text_contrast(image, win, title, QPalette.ColorRole.WindowText, [(0.95, 0.2), (0.95, 0.8), (0.9, 0.5)]) >= 4.5
+		for button in panel.findChildren(GlassPushButton):
+			if button.text() not in ('Add pane', 'Remove', 'Reset'):
+				continue
+			assert button.palette().color(QPalette.ColorRole.ButtonText).lightness() > 180
+			ratio = _text_contrast(image, win, button, QPalette.ColorRole.ButtonText, [(0.88, 0.22), (0.88, 0.78), (0.12, 0.22), (0.12, 0.78)])
+			assert ratio >= 4.5, f'{button.text()} contrast {ratio:.2f}'
+	finally:
+		win.close()
+
+
+@pytest.mark.parametrize('dark', [False, True])
+def test_sidebar_selected_item_contrast(app, dark):
+	win = _show_offscreen(app, dark, 'controls')
+	try:
+		image = win.grab().toImage()
+		row, title, detail = next(entry for entry in win._sidebar_rows if entry[0].isSelected())
+		for label in (title, detail):
+			ratio = _text_contrast(image, win, label, QPalette.ColorRole.WindowText, [(0.90, 0.25), (0.90, 0.75), (0.84, 0.5)])
+			assert ratio >= 4.5, f'{label.text()} contrast {ratio:.2f}'
+		# The sample background is the row itself, so also check the row's right edge.
+		row_bg = _median_background(image, _sample_points(row, win, [(0.90, 0.25), (0.90, 0.75), (0.84, 0.5)]))
+		for label in (title, detail):
+			ink = label.palette().color(QPalette.ColorRole.WindowText)
+			assert _contrast(_composite(ink, row_bg), row_bg) >= 4.5
+	finally:
+		win.close()
+
+
+def test_disclosure_is_labelled(window, app):
+	window.set_section('controls')
+	app.processEvents()
+	page = window._pages['controls']
+	labels = [label.text() for label in page.findChildren(QLabel)]
+	assert 'Disclosure' in labels
+	disclosure = page.findChildren(GlassDisclosureButton)[0]
+	assert disclosure.accessibleName() == 'Disclosure'
+	row = disclosure.parentWidget()
+	label = next(child for child in row.findChildren(QLabel) if child.text() == 'Disclosure')
+	assert abs(label.mapTo(window, QPoint(0, label.height() // 2)).y() - disclosure.mapTo(window, QPoint(0, disclosure.height() // 2)).y()) <= 2
+
+
+def test_media_scrubber_has_its_own_row(window, app):
+	window.set_section('displays')
+	app.processEvents()
+	scrubber = window._scrubber
+	media = window._media
+	assert scrubber.parentWidget() is not media
+	assert media.slider.isHidden()
+	media_bottom = media.mapTo(window, QPoint(0, media.height())).y()
+	scrubber_top = scrubber.mapTo(window, QPoint(0, 0)).y()
+	assert scrubber_top >= media_bottom
+	scrubber.setValue(60)
+	assert window._time_label.text() == '1:00 / 3:42'
+
+
+def test_status_line_has_bottom_breathing_room(window):
+	assert window._shell.layout().contentsMargins().bottom() >= 16
+	status_bottom = window._status_label.mapTo(window, QPoint(0, window._status_label.height())).y()
+	assert window.height() - status_bottom >= 16
+
+
+def test_wallpaper_studio_palette_and_texture():
+	for dark in (False, True):
+		image = demo.generate_wallpaper(320, 200, dark)
+		assert (image.width(), image.height()) == (640, 400)
+		corner = image.pixelColor(4, 4)
+		if dark:
+			assert max(corner.red(), corner.green(), corner.blue()) < 80
+		else:
+			assert min(corner.red(), corner.green(), corner.blue()) > 190
+		# A 48 px patch over the drafting grid must contain crisp texture, not one flat colour.
+		unique = {image.pixelColor(x, y).rgba() for x in range(300, 348) for y in range(200, 248)}
+		assert len(unique) > 24
+
+
+def test_ui_font_is_installed(app, window):
+	assert app.font().family() in QFontDatabase.families()
+
+
+@pytest.mark.parametrize('dark', [False, True])
+def test_action_button_contrast(app, dark):
+	win = _show_offscreen(app, dark, 'controls')
+	try:
+		image = win.grab().toImage()
+		page = win._pages['controls']
+		buttons = {button.text(): button for button in page.findChildren(GlassPushButton)}
+		for name in ('Tinted', 'Primary'):
+			ratio = _text_contrast(image, win, buttons[name], QPalette.ColorRole.ButtonText, [(0.85, 0.25), (0.85, 0.75), (0.15, 0.25), (0.15, 0.75)])
+			assert ratio >= 4.5, f'{name} contrast {ratio:.2f}'
+	finally:
+		win.close()
+
+
+def test_form_rows_share_a_label_column(window, app):
+	window.set_section('controls')
+	app.processEvents()
+	page = window._pages['controls']
+	labels = {label.text(): label for label in page.findChildren(QLabel)}
+	xs = {labels[name].mapTo(window, QPoint(0, 0)).x() for name in ('Sizes', 'Disclosure', 'Actions', 'Search', 'Fields')}
+	assert len(xs) == 1
+	ys = {labels[name].mapTo(window, QPoint(0, 0)).x() for name in ('Switches', 'Volume', 'Segments', 'Tabs')}
+	assert len(ys) == 1
+	controls = {widget.mapTo(window, QPoint(0, 0)).x() for widget in (page.findChildren(GlassSlider)[0], page.findChildren(GlassStepper)[0])}
+	assert len(controls) == 1

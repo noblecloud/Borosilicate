@@ -5,7 +5,8 @@ checker and the light-map exporter can run with `QT_QPA_PLATFORM=offscreen`.
 
 ## Demo app
 
-A showcase window: a generated wallpaper (no image files), a glass sidebar and four sections.
+A showcase window: a generated studio wallpaper (no image files) with drafting grid, hatch and dot texture, rings and
+quiet type marks, a glass sidebar and four sections.
 
 ```sh
 borosilicate-demo                             # the showcase app

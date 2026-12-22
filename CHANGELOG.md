@@ -7,7 +7,10 @@
   toggle, a status line naming the renderer tier and appearance, and `--dark`, `--cpu`, `--section NAME` and
   `--shot PATH` (2x offscreen PNG, no window raised). The lab has draggable glass panes, looks (thin/liquid/frost/
   metaball), blur/bevel/tint sliders, merging on the GPU tier and a GPU/CPU tier switch when available. Add
-  `tests/test_demo.py` and document the app in `docs/tools.md`, `README.md` and `examples/README.md`.
+  `tests/test_demo.py` and document the app in `docs/tools.md`, `README.md` and `examples/README.md`. The generated
+  backdrop is a quiet light/dark studio with a drafting grid, hatch and dot-matrix patches, concentric rings, type
+  marks and grain so the glass has something to refract; selected rows and dark inspector text are contrast-tested
+  (>= 4.5:1), controls sit on a labelled row grid, and the media scrubber has its own row.
 - Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
   sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
   small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`

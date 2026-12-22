@@ -24,8 +24,10 @@ import os
 import random
 import sys
 
+import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QRadialGradient
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontDatabase, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen,
+                           QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 
 from . import model
@@ -41,6 +43,12 @@ from .widgets import GlassSurface, GlassView
 
 WINDOW_W, WINDOW_H = 1280, 800
 SIDEBAR_W = 236
+SPACE_XS, SPACE_SM, SPACE_MD, SPACE_LG, SPACE_XL, SPACE_XXL = 4, 8, 12, 16, 24, 32
+RADIUS_CARD = 22
+RADIUS_INPUT = 14
+RADIUS_PANEL = 22
+LABEL_COLUMN = 68
+UI_FONTS = ('Inter', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Helvetica', 'Noto Sans', 'Arial', 'DejaVu Sans', 'Liberation Sans')
 
 #: (key, title, subtitle) for each section, in sidebar order.
 SECTIONS = (
@@ -61,10 +69,10 @@ HINTS = {
 
 #: The looks the lab offers: name -> (glass spec, radius (None: half the short side), squircle).
 LAB_LOOKS = {
-	'thin': ({'style': 'liquid', 'look': 'thin'}, 44.0, True),
-	'liquid': ({'style': 'liquid'}, 44.0, True),
-	'frost': ({'style': 'frost'}, 32.0, False),
-	'metaball': ({'style': 'liquid', 'look': 'thin'}, None, True),
+	'thin': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, 44.0, True),
+	'liquid': ({'style': 'liquid', 'depth': 0.32, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.3, 'tint-amount': 0.14}, 44.0, True),
+	'frost': ({'style': 'frost', 'blur': 0.02, 'tint-amount': 0.12}, 32.0, False),
+	'metaball': ({'style': 'liquid', 'look': 'thin', 'depth': 0.16, 'zoom': 1.12, 'dispersion': 0.35, 'middle-dispersion': 0.35, 'saturate': 1.15, 'haze': 0.05, 'tint-amount': 0.04, 'blur': 0.0}, None, True),
 }
 LAB_LOOK_NAMES = ('Thin', 'Liquid', 'Frost', 'Metaball')
 LAB_LOOK_KEYS = ('thin', 'liquid', 'frost', 'metaball')
@@ -121,83 +129,183 @@ def _rgba(color, alpha=1.0):
 	return value
 
 
-def _soft_layer(w, h, draw, shrink=6):
-	"""Draw in logical coordinates into a small image and scale it up: big soft edges without image files."""
-	small = QImage(max(1, w * 2 // shrink), max(1, h * 2 // shrink), QImage.Format.Format_ARGB32_Premultiplied)
-	small.fill(Qt.GlobalColor.transparent)
-	painter = QPainter(small)
-	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-	painter.scale(2.0 / shrink, 2.0 / shrink)
-	draw(painter)
-	painter.end()
-	return small.scaled(w * 2, h * 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
-
-
-def _blob_path(cx, cy, rx, ry, wobble, phase=0.0):
-	path = QPainterPath()
-	steps = 48
-	for i in range(steps + 1):
-		angle = i / steps * math.tau
-		k = 1 + wobble[0] * math.sin(2 * angle + phase) + wobble[1] * math.sin(3 * angle + phase * 1.7)
-		point = QPointF(cx + rx * k * math.cos(angle), cy + ry * k * math.sin(angle))
-		path.moveTo(point) if i == 0 else path.lineTo(point)
-	path.closeSubpath()
-	return path
-
-
 def _glow(painter, cx, cy, radius, color, alpha):
 	gradient = QRadialGradient(QPointF(cx, cy), radius)
-	gradient.setColorAt(0, _rgba(color, alpha))
-	gradient.setColorAt(1, _rgba(color, 0.0))
+	gradient.setColorAt(0.0, _rgba(color, alpha))
+	gradient.setColorAt(0.45, _rgba(color, alpha * 0.45))
+	gradient.setColorAt(1.0, _rgba(color, 0.0))
 	painter.setPen(Qt.PenStyle.NoPen)
 	painter.setBrush(gradient)
 	painter.drawEllipse(QPointF(cx, cy), radius, radius)
 
 
+def _grain_tile(dark):
+	"""A small deterministic film-grain tile (device pixels): white specks on dark, dark specks on light."""
+	rng = np.random.default_rng(17 if dark else 23)
+	alpha = rng.integers(0, 18 if dark else 11, size=(96, 96), dtype=np.uint8)
+	rgb = np.full((96, 96, 3), 255 if dark else 0, dtype=np.uint8)
+	rgba = np.ascontiguousarray(np.dstack([rgb, alpha]))
+	image = QImage(rgba.data, 96, 96, 96 * 4, QImage.Format.Format_RGBA8888)
+	return image.copy()
+
+
 def generate_wallpaper(w, h, dark):
-	"""A soft colour wallpaper as a 2x QImage: gradient, blobs and glows, drawn with QPainter."""
+	"""A quiet studio backdrop as a 2x QImage: gradient, two low glows, an architectural grid, rings, vignette and grain."""
 	w, h = max(16, int(w)), max(16, int(h))
-	sx, sy = w / 1440.0, h / 900.0
 	image = QImage(w * 2, h * 2, QImage.Format.Format_ARGB32_Premultiplied)
-	image.fill(Qt.GlobalColor.black)
+	image.fill(QColor('#0b0d10') if dark else QColor('#f4f1eb'))
 	painter = QPainter(image)
 	painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
 	painter.scale(2, 2)
 	gradient = QLinearGradient(0, 0, 0, h)
-	stops = [(0, '#161a3a'), (0.55, '#2a1c4e'), (1, '#10263a')] if dark else [(0, '#ffe7d1'), (0.5, '#f6d4e6'), (1, '#cfe0ff')]
+	stops = [(0.0, '#0b0d10'), (0.55, '#0e1116'), (1.0, '#12161c')] if dark else [(0.0, '#f4f1eb'), (0.55, '#f0ece4'), (1.0, '#ece8e0')]
 	for stop, color in stops:
 		gradient.setColorAt(stop, QColor(color))
 	painter.fillRect(QRectF(0, 0, w, h), gradient)
-	painter.end()
 	if dark:
-		shapes = [(260, 260, 520, 330, '#5b3fd0', 0.85, 0.3), (1180, 220, 480, 300, '#d2428f', 0.70, 1.1),
-		          (760, 780, 700, 300, '#1f9bb8', 0.75, 2.0), (80, 800, 380, 260, '#7a35c9', 0.70, 0.6)]
-		glows = [(1250, 760, 420, '#ff8a5c', 0.30), (300, 700, 380, '#3d7bff', 0.30)]
+		_glow(painter, w * 0.14, h * 0.10, max(w, h) * 0.64, '#2f7f9c', 0.20)
+		_glow(painter, w * 0.88, h * 0.92, max(w, h) * 0.58, '#b0703f', 0.16)
+		_glow(painter, w * 0.56, h * 0.44, max(w, h) * 0.52, '#3c4b5c', 0.10)
 	else:
-		shapes = [(250, 200, 560, 340, '#ff9f7a', 0.85, 0.3), (1200, 180, 520, 320, '#b9a2ff', 0.80, 1.1),
-		          (720, 800, 760, 300, '#7ed0e8', 0.80, 2.0), (120, 520, 360, 420, '#ff9a8a', 0.85, 0.6),
-		          (1340, 760, 380, 260, '#ff8fb8', 0.65, 1.5)]
-		glows = [(700, 380, 520, '#fff6d8', 0.55)]
-
-	def draw(q):
-		q.setPen(Qt.PenStyle.NoPen)
-		for cx, cy, rx, ry, color, alpha, phase in shapes:
-			q.setBrush(_rgba(color, alpha))
-			q.drawPath(_blob_path(cx * sx, cy * sy, rx * sx, ry * sy, (0.10, 0.06), phase))
-		for cx, cy, radius, color, alpha in glows:
-			_glow(q, cx * sx, cy * sy, radius * max(sx, sy), color, alpha)
-
-	layer = _soft_layer(w, h, draw, 6)
-	composite = QPainter(image)
-	composite.drawImage(0, 0, layer)
-	composite.end()
+		_glow(painter, w * 0.12, h * 0.08, max(w, h) * 0.68, '#c3d6da', 0.45)
+		_glow(painter, w * 0.90, h * 0.94, max(w, h) * 0.60, '#d4d9c7', 0.42)
+		_glow(painter, w * 0.56, h * 0.40, max(w, h) * 0.52, '#ffffff', 0.22)
+	# fine drafting/graph-paper layer: 1 px minor lines every 8 px, stronger major lines every 64 px
+	minor, major = 8.0, 64.0
+	minor_color = QColor(255, 255, 255, 26) if dark else QColor(20, 24, 28, 24)
+	major_color = QColor(255, 255, 255, 46) if dark else QColor(20, 24, 28, 46)
+	pen_minor = QPen(minor_color, 0.5)
+	pen_major = QPen(major_color, 0.75)
+	x = 0.0
+	while x <= w:
+		painter.setPen(pen_major if abs((x / major) - round(x / major)) < 1e-6 else pen_minor)
+		painter.drawLine(QPointF(x, 0), QPointF(x, h))
+		x += minor
+	y = 0.0
+	while y <= h:
+		painter.setPen(pen_major if abs((y / major) - round(y / major)) < 1e-6 else pen_minor)
+		painter.drawLine(QPointF(0, y), QPointF(w, y))
+		y += minor
+	# high-frequency patches for the glass to bend: a 45-degree hatch block and a dot-matrix block
+	ink = QColor(255, 255, 255) if dark else QColor(20, 24, 28)
+	hatch = QRectF(w * 0.20, h * 0.10, w * 0.34, h * 0.32)
+	hatch_clip = QPainterPath()
+	hatch_clip.addRoundedRect(hatch, 28, 28)
+	painter.save()
+	painter.setClipPath(hatch_clip)
+	hatch_gradient = QLinearGradient(hatch.left(), 0, hatch.right(), 0)
+	hatch_ink = _rgba(ink, 0.20 if dark else 0.20)
+	hatch_clear = _rgba(ink, 0.0)
+	hatch_gradient.setColorAt(0.0, hatch_clear)
+	hatch_gradient.setColorAt(0.20, hatch_ink)
+	hatch_gradient.setColorAt(0.80, hatch_ink)
+	hatch_gradient.setColorAt(1.0, hatch_clear)
+	painter.setPen(QPen(QBrush(hatch_gradient), 0.5))
+	span = hatch.width() + hatch.height()
+	offset = -hatch.height()
+	while offset <= span:
+		painter.drawLine(QPointF(hatch.left() + offset, hatch.top()), QPointF(hatch.left() + offset + hatch.height(), hatch.bottom()))
+		offset += 8.0
+	painter.restore()
+	dot_patch = QRectF(w * 0.42, h * 0.40, w * 0.34, h * 0.32)
+	painter.save()
+	painter.setPen(Qt.PenStyle.NoPen)
+	dot_ink = 0.42 if dark else 0.38
+	dx = dot_patch.left() + 4.0
+	while dx < dot_patch.right():
+		dy = dot_patch.top() + 4.0
+		while dy < dot_patch.bottom():
+			edge = min(dx - dot_patch.left(), dot_patch.right() - dx, dy - dot_patch.top(), dot_patch.bottom() - dy)
+			fade = max(0.0, min(1.0, edge / 56.0))
+			if fade > 0.02:
+				painter.setBrush(_rgba(ink, dot_ink * fade))
+				painter.drawEllipse(QPointF(dx, dy), 0.9, 0.9)
+			dy += 7.0
+		dx += 7.0
+	painter.restore()
+	# large soft concentric rings, mostly off-canvas, for the glass to bend
+	unit = min(w, h) / 800.0
+	for cx, cy, radii, strength in ((w * 0.82, h * 0.14, (170, 270, 390, 530, 690), 0.18),
+	                                (w * 0.06, h * 0.98, (200, 330, 480, 650), 0.14)):
+		for index, radius in enumerate(radii):
+			r = radius * unit
+			alpha = strength * (1.0 - index * 0.13)
+			painter.setBrush(Qt.BrushStyle.NoBrush)
+			painter.setPen(QPen(_rgba(ink, alpha * 0.20), 7.0))
+			painter.drawEllipse(QPointF(cx, cy), r, r)
+			painter.setPen(QPen(_rgba(ink, alpha), 0.8))
+			painter.drawEllipse(QPointF(cx, cy), r, r)
+	# quiet oversized typographic marks and coordinate labels, low opacity
+	painter.setPen(_rgba(ink, 0.08 if dark else 0.085))
+	word_font = QFont()
+	word_font.setPixelSize(max(48, int(min(w, h) * 0.19)))
+	word_font.setWeight(QFont.Weight.Bold)
+	word_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(4.0, min(w, h) * 0.012))
+	painter.setFont(word_font)
+	painter.drawText(QRectF(0, h * 0.38, w, h * 0.24), int(Qt.AlignmentFlag.AlignCenter), 'BOROSILICATE')
+	painter.setPen(_rgba(ink, 0.055 if dark else 0.065))
+	number_font = QFont()
+	number_font.setPixelSize(max(72, int(min(w, h) * 0.30)))
+	number_font.setWeight(QFont.Weight.Bold)
+	number_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.0)
+	painter.setFont(number_font)
+	painter.drawText(QRectF(w * 0.58, h * 0.60, w * 0.38, h * 0.34), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), '1.50')
+	label_font = QFont()
+	label_font.setPixelSize(10)
+	label_font.setWeight(QFont.Weight.Medium)
+	label_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.6)
+	painter.setFont(label_font)
+	painter.setPen(_rgba(ink, 0.28 if dark else 0.30))
+	for text, fx, fy in (('37.7749 N   122.4194 W', 0.03, 0.045), ('REF 1.50   GRID 08 / 64', 0.03, 0.965),
+	                     ('STUDIO / 01', 0.72, 0.045), ('DRAFT 02', 0.72, 0.965)):
+		box = QRectF(w * fx, h * fy - 14, w * 0.30, 20)
+		align = Qt.AlignmentFlag.AlignLeft if fx < 0.5 else Qt.AlignmentFlag.AlignRight
+		painter.drawText(box, int(align | Qt.AlignmentFlag.AlignVCenter), text)
+	# soft vignette
+	vignette = QRadialGradient(QPointF(w * 0.5, h * 0.46), max(w, h) * 0.80)
+	vignette.setColorAt(0.0, QColor(0, 0, 0, 0))
+	vignette.setColorAt(0.58, QColor(0, 0, 0, 0))
+	vignette.setColorAt(1.0, QColor(0, 0, 0, 110) if dark else QColor(60, 52, 40, 24))
+	painter.setPen(Qt.PenStyle.NoPen)
+	painter.setBrush(vignette)
+	painter.drawRect(QRectF(0, 0, w, h))
+	painter.end()
+	# film grain in device pixels so it stays fine at 2x
+	grain = QPainter(image)
+	grain.drawTiledPixmap(image.rect(), QPixmap.fromImage(_grain_tile(dark)))
+	grain.end()
 	return image
+
+
+def _ensure_ui_font():
+	"""Give the app a real UI font family so Qt never falls back to a missing 'Sans Serif'."""
+	app = QApplication.instance()
+	if app is None:
+		return
+	families = QFontDatabase.families()
+	lower = {name.casefold(): name for name in families}
+	current = app.font().family()
+	if current and current.casefold() not in ('sans serif', 'sans-serif') and current in families:
+		return
+	chosen = None
+	for name in UI_FONTS:
+		if name in families:
+			chosen = name
+			break
+		if name.casefold() in lower:
+			chosen = lower[name.casefold()]
+			break
+	if chosen is None:
+		chosen = families[0] if families else 'Arial'
+	font = QFont(chosen)
+	font.setPixelSize(13)
+	app.setFont(font)
 
 
 # --- small layout helpers ----------------------------------------------------------------------------------------
 
-def make_label(parent, text, size=13, weight=QFont.Weight.Medium, kind='label', dark=False, wrap=False):
-	"""A plain label in a palette role (no glass face)."""
+def make_label(parent, text, size=13, weight=QFont.Weight.Medium, kind='label', dark=False, wrap=False, alpha=1.0):
+	"""A plain label in a palette role (no glass face); `alpha` scales the role's own alpha."""
 	label = QLabel(str(text), parent)
 	font = QFont(label.font())
 	font.setPixelSize(int(size))
@@ -205,7 +313,9 @@ def make_label(parent, text, size=13, weight=QFont.Weight.Medium, kind='label', 
 	label.setFont(font)
 	palette = label.palette()
 	for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
-		palette.setColor(part, role(kind, dark))
+		color = role(kind, dark)
+		color.setAlphaF(max(0.0, min(1.0, color.alphaF() * alpha)))
+		palette.setColor(part, color)
 	label.setPalette(palette)
 	label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 	if wrap:
@@ -223,15 +333,43 @@ def hrow(*widgets, spacing=8, margins=(0, 0, 0, 0)):
 		if widget is None:
 			layout.addStretch(1)
 		else:
-			layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+			layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 	return box
+
+
+def form_row(dark, caption, *widgets, spacing=8, label_width=LABEL_COLUMN):
+	"""A labelled control row: a fixed caption column keeps every row aligned on the same grid."""
+	box = QWidget()
+	layout = QHBoxLayout(box)
+	layout.setContentsMargins(0, 0, 0, 0)
+	layout.setSpacing(int(spacing))
+	label = make_label(box, caption, 12, QFont.Weight.Medium, 'label', dark=dark, alpha=0.74)
+	label.setFixedWidth(label_width)
+	label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+	layout.addWidget(label, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+	for widget in widgets:
+		if widget is None:
+			layout.addStretch(1)
+		else:
+			layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+	layout.addStretch(1)
+	return box
+
+
+def set_placeholder(field, dark):
+	"""Give a field a readable placeholder colour instead of the kit's faint tertiary role."""
+	palette = field.palette()
+	color = role('label', dark)
+	color.setAlphaF(0.62)
+	palette.setColor(QPalette.ColorRole.PlaceholderText, color)
+	field.setPalette(palette)
 
 
 def default_lab_panes():
 	"""The lab's starting panes: thin, liquid and frost cards plus three round metaball panes close together."""
 	entries = [
-		{'rect': [40, 48, 216, 156], 'look': 'thin', 'radius': 44.0, 'squircle': True},
-		{'rect': [288, 60, 200, 172], 'look': 'liquid', 'radius': 44.0, 'squircle': True},
+		{'rect': [40, 48, 216, 156], 'look': 'liquid', 'radius': 44.0, 'squircle': True},
+		{'rect': [288, 60, 200, 172], 'look': 'thin', 'radius': 44.0, 'squircle': True},
 		{'rect': [40, 232, 232, 140], 'look': 'frost', 'radius': 32.0, 'squircle': False},
 		{'rect': [296, 288, 320, 150], 'look': 'thin', 'radius': 60.0, 'squircle': True},
 		{'rect': [56, 440, 140, 140], 'look': 'metaball', 'radius': 70.0, 'squircle': True},
@@ -268,6 +406,7 @@ class LabPage(QWidget):
 		self.dark = window.dark
 		self.material = window.material
 		self.field = window.field
+		self.setPalette(make_palette(self.dark))
 		self.state = window.lab_state()
 		self.panes = []
 		self._syncing = False
@@ -275,15 +414,18 @@ class LabPage(QWidget):
 		layout.setContentsMargins(0, 0, 0, 0)
 		layout.setSpacing(12)
 		self.canvas = LabCanvas(use_gpu=window.use_gpu, interactive=True)
+		self.canvas.setPalette(make_palette(self.dark))
 		self.canvas.on_select = self.select_pane
 		layout.addWidget(self.canvas, 1)
 		self.panel_surface = GlassSurface(use_gpu=window.use_gpu)
+		self.panel_surface.setPalette(make_palette(self.dark))
 		self.panel_surface.setFixedWidth(300)
 		panel_layout = QVBoxLayout(self.panel_surface)
 		panel_layout.setContentsMargins(6, 6, 6, 6)
 		panel_layout.setSpacing(0)
 		self.panel = GlassCard(self.panel_surface, title='Glass lab', glass=self.material, radius=22)
-		panel_layout.addWidget(self.panel)
+		self.panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+		panel_layout.addWidget(self.panel, 0, Qt.AlignmentFlag.AlignTop)
 		layout.addWidget(self.panel_surface, 0)
 		self.surface = self.canvas
 		self.extra_surfaces = [self.panel_surface]
@@ -365,9 +507,9 @@ class LabPage(QWidget):
 
 	def _build_panel(self):
 		body = self.panel.body()
-		self.selected_label = make_label(self.panel, 'Click a pane to select it', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark)
+		self.selected_label = make_label(self.panel, 'Click a pane to select it', 11, QFont.Weight.Normal, 'label', dark=self.dark, alpha=0.74)
 		body.addWidget(self.selected_label)
-		body.addWidget(make_label(self.panel, 'LOOK', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		body.addWidget(make_label(self.panel, 'Look', 11, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.72))
 		self.look_seg = GlassSegmentedControl(list(LAB_LOOK_NAMES), 0, self.panel, glass=self.field, size='sm')
 		self.look_seg.setFixedHeight(28)
 		self.look_seg.currentChanged.connect(self._look_changed)
@@ -378,14 +520,14 @@ class LabPage(QWidget):
 			layout = QHBoxLayout(row)
 			layout.setContentsMargins(0, 0, 0, 0)
 			layout.setSpacing(6)
-			name = make_label(row, title, 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+			name = make_label(row, title, 12, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.68)
 			name.setFixedWidth(42)
 			layout.addWidget(name)
 			slider = GlassSlider(Qt.Orientation.Horizontal, row, glass=self.material)
 			slider.setRange(0, int(round((high - low) / step)))
 			slider.setFixedHeight(28)
 			layout.addWidget(slider, 1)
-			value = make_label(row, '', 11, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+			value = make_label(row, '', 11, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.68)
 			value.setFixedWidth(36)
 			value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 			layout.addWidget(value)
@@ -395,14 +537,14 @@ class LabPage(QWidget):
 		self.merge_switch = GlassSwitch(self.panel, checked=False, glass=self.material)
 		self.merge_switch.toggled.connect(self._merge_changed)
 		body.addWidget(hrow(make_label(self.panel, 'Merge nearby', 12, QFont.Weight.Medium, 'label', dark=self.dark), None, self.merge_switch))
-		self.merge_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True)
+		self.merge_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74)
 		body.addWidget(self.merge_note)
-		body.addWidget(make_label(self.panel, 'RENDERER', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		body.addWidget(make_label(self.panel, 'Renderer', 11, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.72))
 		self.renderer_seg = GlassSegmentedControl(['GPU', 'CPU'], 0, self.panel, glass=self.field, size='sm')
 		self.renderer_seg.setFixedHeight(28)
 		self.renderer_seg.currentChanged.connect(self._renderer_changed)
 		body.addWidget(self.renderer_seg)
-		self.renderer_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True)
+		self.renderer_note = make_label(self.panel, '', 11, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74)
 		body.addWidget(self.renderer_note)
 		add_button = GlassPushButton('Add pane', self.panel, glass=self.material, size='sm')
 		remove_button = GlassPushButton('Remove', self.panel, glass=self.material, size='sm')
@@ -413,7 +555,7 @@ class LabPage(QWidget):
 		self.remove_button = remove_button
 		self.reset_button = reset_button
 		body.addWidget(hrow(add_button, remove_button, reset_button, spacing=6))
-		body.addWidget(make_label(self.panel, 'Drag a pane to move it. Click one to select it, then change its look or shape.', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		body.addWidget(make_label(self.panel, 'Drag a pane to move it. Click one to select it, then change its look or shape.', 11, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		body.addStretch(1)
 
 	def _sync_from_state(self):
@@ -568,6 +710,7 @@ class DemoWindow(QWidget):
 	"""The Borosilicate demo window: sidebar navigation, four pages and a status line."""
 
 	def __init__(self, dark=False, use_gpu=True, section='controls', parent=None):
+		_ensure_ui_font()
 		super().__init__(parent)
 		self.dark = bool(dark)
 		self.use_gpu = bool(use_gpu)
@@ -635,18 +778,22 @@ class DemoWindow(QWidget):
 			self._shell = None
 		self._pages = {}
 		self._surfaces = []
-		self.setPalette(make_palette(self.dark))
+		self._sidebar_rows = []
+		palette = make_palette(self.dark)
+		self.setPalette(palette)
 		self._wallpaper = generate_wallpaper(self.width(), self.height(), self.dark)
 		shell = QWidget(self)
 		shell.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 		shell.setAutoFillBackground(False)
+		shell.setPalette(palette)
 		self._shell = shell
 		self._root_layout.addWidget(shell)
 		root = QHBoxLayout(shell)
-		root.setContentsMargins(16, 16, 16, 16)
+		root.setContentsMargins(16, 16, 16, 24)
 		root.setSpacing(16)
 		# sidebar surface + sidebar
 		side_surface = GlassSurface(use_gpu=self.use_gpu)
+		side_surface.setPalette(palette)
 		side_surface.setFixedWidth(SIDEBAR_W)
 		self._side_surface = side_surface
 		self._surfaces.append(side_surface)
@@ -655,24 +802,29 @@ class DemoWindow(QWidget):
 		side_box.setContentsMargins(0, 0, 0, 0)
 		side_box.setSpacing(0)
 		sidebar = GlassSidebar(side_surface, glass=self.material, radius=22)
+		sidebar.setPalette(palette)
 		side_box.addWidget(sidebar)
 		self._sidebar = sidebar
 		sl = sidebar.layout()
-		sl.setContentsMargins(12, 14, 12, 12)
+		sl.setContentsMargins(12, 14, 12, 16)
 		sl.setSpacing(2)
 		sl.addWidget(make_label(sidebar, 'Borosilicate', 18, QFont.Weight.DemiBold, 'label', dark=self.dark))
-		sl.addWidget(make_label(sidebar, 'Glass for Qt', 11, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark))
+		sl.addWidget(make_label(sidebar, 'Glass for Qt', 11, QFont.Weight.Normal, 'label', dark=self.dark, alpha=0.74))
 		sl.addSpacing(16)
 		for key, title, subtitle in SECTIONS:
-			sidebar.addRow(title, subtitle, selected=(key == self.section))
+			row = sidebar.addRow(title, subtitle, selected=(key == self.section))
+			labels = row.findChildren(QLabel)
+			if len(labels) >= 2:
+				self._sidebar_rows.append((row, labels[0], labels[1]))
 		sl.addSpacing(8)
 		sl.addStretch(1)
-		sl.addWidget(make_label(sidebar, 'APPEARANCE', 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark))
+		sl.addWidget(make_label(sidebar, 'Appearance', 11, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.74))
 		theme = GlassSegmentedControl(['Light', 'Dark'], 1 if self.dark else 0, sidebar, glass=self.field, size='sm')
 		theme.setFixedSize(196, 28)
 		theme.currentChanged.connect(self._theme_changed)
 		self._theme_seg = theme
 		sl.addWidget(theme)
+		sl.addSpacing(8)
 		sidebar.currentChanged.connect(self._sidebar_changed)
 		# content column
 		right = QVBoxLayout()
@@ -682,13 +834,14 @@ class DemoWindow(QWidget):
 		titles = QVBoxLayout()
 		titles.setSpacing(0)
 		self._title_label = make_label(shell, '', 26, QFont.Weight.Bold, 'label', dark=self.dark)
-		self._subtitle_label = make_label(shell, '', 13, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark)
+		self._subtitle_label = make_label(shell, '', 13, QFont.Weight.Normal, 'label', dark=self.dark, alpha=0.68)
 		titles.addWidget(self._title_label)
 		titles.addWidget(self._subtitle_label)
 		header.addLayout(titles)
 		header.addStretch(1)
 		right.addLayout(header)
 		stack = QStackedWidget(shell)
+		stack.setPalette(palette)
 		stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 		self._stack = stack
 		right.addWidget(stack, 1)
@@ -713,23 +866,40 @@ class DemoWindow(QWidget):
 		self._sidebar.setCurrentIndex(SECTION_KEYS.index(self.section))
 		self._sidebar.blockSignals(False)
 		self._syncing = False
+		self._style_sidebar_rows()
 		self._update_header()
 		self._update_status()
 		QTimer.singleShot(0, self._sync_backdrops)
 
+	def _style_sidebar_rows(self):
+		"""Selected rows use the full label colour so their subtitle stays legible over the selection pill."""
+		label = role('label', self.dark)
+		quiet = role('label', self.dark)
+		quiet.setAlphaF(0.68)
+		for row, title, detail in self._sidebar_rows:
+			selected = row.isSelected()
+			for widget, color in ((title, label), (detail, label if selected else quiet)):
+				palette = widget.palette()
+				for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+					palette.setColor(part, color)
+				widget.setPalette(palette)
+				widget.update()
+
 	def _page_shell(self, key):
 		page = QWidget()
 		page.section_key = key
+		page.setPalette(make_palette(self.dark))
 		layout = QVBoxLayout(page)
 		layout.setContentsMargins(0, 0, 0, 0)
 		layout.setSpacing(0)
 		surface = GlassSurface(use_gpu=self.use_gpu)
+		surface.setPalette(make_palette(self.dark))
 		layout.addWidget(surface)
 		page.surface = surface
 		return page, surface
 
 	def _section_label(self, parent, text):
-		return make_label(parent, text, 10, QFont.Weight.DemiBold, 'secondaryLabel', dark=self.dark)
+		return make_label(parent, text, 13, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.90)
 
 	def _btn(self, text, parent, **kwargs):
 		kwargs.setdefault('glass', self.material)
@@ -746,112 +916,132 @@ class DemoWindow(QWidget):
 	def _build_controls_page(self):
 		page, surface = self._page_shell('controls')
 		outer = QVBoxLayout(surface)
-		outer.setContentsMargins(18, 10, 18, 10)
-		outer.setSpacing(8)
+		outer.setContentsMargins(SPACE_LG, SPACE_MD, SPACE_LG, SPACE_MD)
+		outer.setSpacing(SPACE_SM)
 		cols = QHBoxLayout()
-		cols.setSpacing(26)
+		cols.setSpacing(SPACE_XL)
 		outer.addLayout(cols, 1)
 		left = QVBoxLayout()
-		left.setSpacing(8)
+		left.setSpacing(SPACE_MD)
 		cols.addLayout(left, 1)
 		right = QVBoxLayout()
-		right.setSpacing(8)
+		right.setSpacing(SPACE_MD)
 		cols.addLayout(right, 1)
 		# buttons
-		left.addWidget(self._section_label(surface, 'BUTTONS'))
-		left.addWidget(hrow(self._btn('Mini', surface, size='mini'), self._btn('Small', surface, size='sm'),
-		                     self._btn('Medium', surface, size='md'), self._btn('Large', surface, size='lg'),
-		                     self._btn('Extra', surface, size='xl')))
-		loading = GlassPushButton('Loading', surface, glass=self.material, loading=True)
-		disabled = self._plain_btn('Disabled', surface)
-		disabled.setEnabled(False)
-		left.addWidget(hrow(self._btn('Glass', surface), self._btn('Filled', surface, variant='filled'),
-		                    self._btn('Destructive', surface, destructive=True), loading, disabled))
-		left.addWidget(hrow(self._btn('Borderless', surface, size='sm', buttonStyle='borderless'),
-		                    self._btn('Plain', surface, size='sm', buttonStyle='plain'),
-		                    self._btn('Link', surface, size='sm', buttonStyle='link'),
-		                    self._btn('Accessory', surface, size='sm', buttonStyle='accessoryBar'),
-		                    self._btn('Toolbar', surface, size='sm', buttonStyle='toolbar')))
+		left.addWidget(self._section_label(surface, 'Buttons'))
+		left.addWidget(form_row(self.dark, 'Sizes',
+		                        self._btn('Mini', surface, size='mini'), self._btn('Small', surface, size='sm'),
+		                        self._btn('Medium', surface, size='md'), self._btn('Large', surface, size='lg'),
+		                        self._btn('Extra', surface, size='xl'), spacing=SPACE_XS + 2))
+		loading = GlassPushButton('Loading', surface, glass=self.material, loading=True, size='sm')
+		left.addWidget(form_row(self.dark, 'Variants',
+		                        self._btn('Glass', surface, size='sm'), self._btn('Filled', surface, size='sm', variant='filled'),
+		                        self._btn('Destructive', surface, size='sm', destructive=True), loading, spacing=SPACE_XS + 2))
+		left.addWidget(form_row(self.dark, 'Styles',
+		                        self._btn('Borderless', surface, size='sm', buttonStyle='borderless'),
+		                        self._btn('Plain', surface, size='sm', buttonStyle='plain'),
+		                        self._btn('Link', surface, size='sm', buttonStyle='link'),
+		                        self._btn('Accessory', surface, size='sm', buttonStyle='accessoryBar'),
+		                        self._btn('Toolbar', surface, size='sm', buttonStyle='toolbar'), spacing=SPACE_XS + 2))
 		help_button = GlassHelpButton(surface, glass=self.material)
 		disclosure = GlassDisclosureButton(surface, glass=self.material)
 		disclosure.setCheckable(True)
+		disclosure.setAccessibleName('Disclosure')
+		disclosure.setToolTip('Disclosure')
 		push_disclosure = GlassPushDisclosureButton(surface, glass=self.material)
+		push_disclosure.setAccessibleName('Push disclosure')
+		push_disclosure.setToolTip('Push disclosure')
 		circle = GlassCircularButton('+', surface, glass=self.material)
 		pair = GlassSmallSquarePair(surface, glass=self.material)
 		flex = GlassFlexiblePushButton('Two-line\nlabel', surface, glass=self.material)
 		for widget, name in ((help_button, 'Help'), (disclosure, 'Disclosure'), (push_disclosure, 'Push disclosure'),
 		                     (circle, 'Circle'), (pair.firstButton, 'Plus'), (pair.secondButton, 'Minus'), (flex, 'Flexible')):
 			widget.clicked.connect(lambda checked=False, label=name: self.notify(f'{label} pressed'))
+		left.addWidget(form_row(self.dark, 'Shapes',
+		                        self._btn('Rounded', surface, size='sm', shape='rounded'),
+		                        self._btn('Capsule', surface, size='sm', shape='capsule'),
+		                        self._btn('Auto', surface, size='lg', shape='automatic'), circle, help_button, spacing=SPACE_XS + 2))
+		left.addWidget(form_row(self.dark, 'Disclosure', disclosure, push_disclosure, pair, spacing=SPACE_SM))
 		tint_button = self._btn('Tinted', surface, size='sm', tint=role('orange', self.dark).name(), tintProminence='secondary')
-		primary_button = self._btn('Primary', surface, size='sm', tint=role('accent', self.dark).name(), tintProminence='primary')
-		left.addWidget(hrow(self._btn('Rounded', surface, size='sm', shape='rounded'), self._btn('Capsule', surface, size='sm', shape='capsule'),
-		                    self._btn('Auto', surface, size='lg', shape='automatic'), circle, help_button))
-		left.addWidget(hrow(disclosure, push_disclosure, pair, flex, tint_button, primary_button, spacing=8))
+		tint_palette = tint_button.palette()
+		for part in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+			tint_palette.setColor(part, role('label', self.dark))
+		tint_button.setPalette(tint_palette)
+		primary_button = self._btn('Primary', surface, size='sm', tint='#0a5fc4' if self.dark else '#004f9e', tintProminence='primary')
+		disabled = self._plain_btn('Disabled', surface, size='sm')
+		disabled.setEnabled(False)
+		left.addWidget(form_row(self.dark, 'Actions', flex, tint_button, primary_button, disabled, spacing=SPACE_XS + 2))
 		cluster = GlassButtonCluster(surface, glass=self.material, radius=18)
 		for text in ('Copy', 'Share', 'More'):
 			button = cluster.addButton(text=text)
 			button.clicked.connect(lambda checked=False, name=text: self.notify(f'{name} pressed'))
-		left.addWidget(hrow(cluster, None))
+		left.addWidget(form_row(self.dark, 'Cluster', cluster))
 		# fields
-		left.addSpacing(4)
-		left.addWidget(self._section_label(surface, 'TEXT & FIELDS'))
-		search = GlassSearchField(surface, glass=self.field, radius=18)
+		left.addSpacing(SPACE_XS)
+		left.addWidget(self._section_label(surface, 'Text & fields'))
+		search = GlassSearchField(surface, glass=self.field, radius=RADIUS_INPUT)
 		search.setPlaceholderText('Search controls')
-		search.setFixedWidth(196)
+		search.setFixedWidth(260)
+		set_placeholder(search, self.dark)
 		search.returnPressed.connect(lambda: self.notify(f'Search: {search.text() or "empty"}'))
-		name = GlassLineEdit(surface, glass=self.field, radius=18)
+		left.addWidget(form_row(self.dark, 'Search', search))
+		name = GlassLineEdit(surface, glass=self.field, radius=RADIUS_INPUT)
 		name.setPlaceholderText('Type a name')
-		name.setFixedWidth(130)
+		name.setFixedWidth(160)
+		set_placeholder(name, self.dark)
 		name.returnPressed.connect(lambda: self.notify(f'Name: {name.text() or "empty"}'))
-		combo = GlassComboBox(surface, glass=self.field, radius=18)
+		combo = GlassComboBox(surface, glass=self.field, radius=RADIUS_INPUT)
 		combo.addItems(['Small', 'Medium', 'Large'])
 		combo.setCurrentIndex(1)
-		combo.setFixedWidth(110)
+		combo.setFixedWidth(120)
 		combo.currentTextChanged.connect(lambda text: self.notify(f'Size: {text}'))
-		left.addWidget(hrow(search, name, combo, spacing=8))
+		left.addWidget(form_row(self.dark, 'Fields', name, combo, spacing=SPACE_SM))
 		left.addStretch(1)
 		# toggles and values
-		right.addWidget(self._section_label(surface, 'TOGGLES'))
+		right.addWidget(self._section_label(surface, 'Toggles & values'))
 		wifi = GlassSwitch(surface, checked=True, glass=self.material)
 		wifi.toggled.connect(lambda on: self.notify(f'Wi-Fi {"on" if on else "off"}'))
 		bluetooth = GlassSwitch(surface, checked=False, glass=self.material)
 		bluetooth.toggled.connect(lambda on: self.notify(f'Bluetooth {"on" if on else "off"}'))
-		right.addWidget(hrow(wifi, make_label(surface, 'Wi-Fi', 13, QFont.Weight.Medium, 'label', dark=self.dark),
-		                     bluetooth, make_label(surface, 'Bluetooth', 13, QFont.Weight.Medium, 'label', dark=self.dark), spacing=10))
+		right.addWidget(form_row(self.dark, 'Switches', wifi,
+		                         make_label(surface, 'Wi-Fi', 13, QFont.Weight.Medium, 'label', dark=self.dark),
+		                         bluetooth, make_label(surface, 'Bluetooth', 13, QFont.Weight.Medium, 'label', dark=self.dark),
+		                         spacing=SPACE_SM))
 		reduce_motion = GlassCheckBox('Reduce motion', surface, glass=self.material)
 		reduce_motion.setChecked(True)
 		reduce_motion.toggled.connect(lambda on: self.notify(f'Reduce motion {"on" if on else "off"}'))
 		show_grid = GlassCheckBox('Show grid', surface, glass=self.material)
 		show_grid.toggled.connect(lambda on: self.notify(f'Show grid {"on" if on else "off"}'))
-		right.addWidget(hrow(reduce_motion, show_grid, spacing=18))
+		right.addWidget(form_row(self.dark, 'Checks', reduce_motion, show_grid, spacing=SPACE_LG))
 		automatic = GlassRadioButton('Automatic', surface, glass=self.material)
 		automatic.setChecked(True)
 		manual = GlassRadioButton('Manual', surface, glass=self.material)
 		automatic.toggled.connect(lambda on: on and self.notify('Mode: Automatic'))
 		manual.toggled.connect(lambda on: on and self.notify('Mode: Manual'))
-		right.addWidget(hrow(automatic, manual, spacing=18))
+		right.addWidget(form_row(self.dark, 'Radios', automatic, manual, spacing=SPACE_LG))
 		volume = GlassSlider(Qt.Orientation.Horizontal, surface, glass=self.material)
 		volume.setRange(0, 100)
 		volume.setValue(64)
-		volume.setFixedWidth(250)
-		volume_value = make_label(surface, '64', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		volume.setFixedWidth(260)
+		volume_value = make_label(surface, '64', 12, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.74)
 		volume_value.setFixedWidth(30)
 		volume.valueChanged.connect(lambda value: volume_value.setText(str(value)))
-		right.addWidget(hrow(make_label(surface, 'Volume', 13, QFont.Weight.Medium, 'label', dark=self.dark), volume, volume_value, spacing=10))
+		right.addWidget(form_row(self.dark, 'Volume', volume, volume_value, spacing=SPACE_SM))
 		stepper = GlassStepper(3, 0, 12, 1, surface, glass=self.material)
 		stepper.setFixedSize(96, 32)
-		stepper_value = make_label(surface, '3 s', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		stepper_value = make_label(surface, '3 s', 12, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.74)
 		stepper.valueChanged.connect(lambda value: stepper_value.setText(f'{int(value)} s'))
-		right.addWidget(hrow(make_label(surface, 'Crossfade', 13, QFont.Weight.Medium, 'label', dark=self.dark), stepper, stepper_value, spacing=10))
+		right.addWidget(form_row(self.dark, 'Stepper', stepper, stepper_value, spacing=SPACE_SM))
 		segments = GlassSegmentedControl(['Day', 'Week', 'Month'], 1, surface, glass=self.material, size='sm')
 		segments.setFixedSize(220, 28)
 		segments.currentChanged.connect(lambda index: self.notify(f'Range: {segments.segments()[index]}'))
-		right.addWidget(hrow(make_label(surface, 'Range', 13, QFont.Weight.Medium, 'label', dark=self.dark), segments, spacing=10))
+		right.addWidget(form_row(self.dark, 'Segments', segments))
 		tabs = GlassTabBar(['Overview', 'Details', 'More'], 0, surface, glass=self.material, size='sm')
 		tabs.setFixedSize(240, 28)
 		tabs.currentChanged.connect(lambda index: self.notify(f'Tab: {tabs.segments()[index]}'))
-		right.addWidget(hrow(make_label(surface, 'Tabs', 13, QFont.Weight.Medium, 'label', dark=self.dark), tabs, spacing=10))
-		right.addWidget(make_label(surface, 'Every control is a live Qt widget: click, type, drag and tab through them.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		right.addWidget(form_row(self.dark, 'Tabs', tabs))
+		right.addSpacing(SPACE_XS)
+		right.addWidget(make_label(surface, 'Every control is a live Qt widget: click, type, drag and tab through them.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		right.addStretch(1)
 		return page
 
@@ -873,11 +1063,11 @@ class DemoWindow(QWidget):
 		cols.addLayout(right, 1)
 		# card
 		card = GlassCard(surface, title='GlassCard', glass=self.material, radius=22)
-		card.add(make_label(card, 'A padded glass card with a title, a body layout and add().', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		card.add(make_label(card, 'A padded glass card with a title, a body layout and add().', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		card.add(hrow(self._btn('Action', card, size='sm'), self._btn('Secondary', card, size='sm')))
 		left.addWidget(card)
 		# list rows
-		left.addWidget(self._section_label(surface, 'LIST ROWS'))
+		left.addWidget(self._section_label(surface, 'List rows'))
 		listing = GlassListWidget(surface, glass=self.material, radius=16)
 		listing.setFixedHeight(126)
 		for text in ('General', 'Appearance', 'Sound', 'Privacy'):
@@ -886,7 +1076,7 @@ class DemoWindow(QWidget):
 		listing.itemClicked.connect(lambda item: self.notify(f'Row: {item.text()}'))
 		left.addWidget(listing)
 		# toolbar
-		left.addWidget(self._section_label(surface, 'TOOLBAR'))
+		left.addWidget(self._section_label(surface, 'Toolbar'))
 		bar = GlassToolBar(surface, glass=self.material, radius=16)
 		bar.setFixedHeight(48)
 		bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -922,7 +1112,7 @@ class DemoWindow(QWidget):
 		bar1.setValue(64)
 		bar1.setTextVisible(False)
 		bar1.setFixedSize(190, 12)
-		progress_card.add(hrow(bar1, make_label(progress_card, '64%', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark), spacing=10))
+		progress_card.add(hrow(bar1, make_label(progress_card, '64%', 12, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.68), spacing=10))
 		bar2 = GlassProgressBar(progress_card, glass=self.material, radius=6)
 		bar2.setRange(0, 0)
 		bar2.setTextVisible(False)
@@ -930,7 +1120,7 @@ class DemoWindow(QWidget):
 		bar2.setIndeterminate(True)
 		spinner = GlassSpinner(progress_card, size=22, glass=self.material)
 		spinner.start()
-		progress_card.add(hrow(bar2, spinner, make_label(progress_card, 'Syncing', 12, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark), spacing=10))
+		progress_card.add(hrow(bar2, spinner, make_label(progress_card, 'Syncing', 12, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.68), spacing=10))
 		swatches = []
 		for index, name in enumerate(('accent', 'purple', 'pink', 'orange', 'green')):
 			swatch = GlassColorSwatch(role(name, self.dark), progress_card, size=22, selected=(index == 0), glass='off')
@@ -943,6 +1133,12 @@ class DemoWindow(QWidget):
 		# notifications
 		note_card = GlassCard(surface, title='Notifications', glass=self.material, radius=22)
 		note = GlassNotification('Backup complete', 'Your files are up to date.', note_card, glass='off', radius=12)
+		message_palette = note.messageLabel.palette()
+		message_color = role('label', self.dark)
+		message_color.setAlphaF(0.66)
+		for part in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+			message_palette.setColor(part, message_color)
+		note.messageLabel.setPalette(message_palette)
 		note_card.add(note)
 		toast_button = self._plain_btn('Show toast', note_card)
 		toast_button.clicked.connect(lambda: self.notify('Toast: everything is up to date'))
@@ -966,7 +1162,7 @@ class DemoWindow(QWidget):
 		layout.setContentsMargins(18, 16, 18, 16)
 		layout.setSpacing(8)
 		layout.addWidget(make_label(pop, 'Quick actions', 14, QFont.Weight.DemiBold, 'label', dark=self.dark))
-		layout.addWidget(make_label(pop, 'A glass popover anchored under its button. Click outside or press Escape to close.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		layout.addWidget(make_label(pop, 'A glass popover anchored under its button. Click outside or press Escape to close.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		layout.addStretch(1)
 		confirm = self._plain_btn('Confirm', pop, size='sm')
 		dismiss = self._plain_btn('Dismiss', pop, size='sm')
@@ -1015,7 +1211,7 @@ class DemoWindow(QWidget):
 		layout.setContentsMargins(24, 22, 24, 20)
 		layout.setSpacing(10)
 		layout.addWidget(make_label(dialog, 'Save changes?', 17, QFont.Weight.DemiBold, 'label', dark=self.dark))
-		layout.addWidget(make_label(dialog, 'A glass dialog swells from 0.92 to 1 with a scrim behind it. Escape or a click outside dismisses it.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		layout.addWidget(make_label(dialog, 'A glass dialog swells from 0.92 to 1 with a scrim behind it. Escape or a click outside dismisses it.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		layout.addStretch(1)
 		cancel = self._plain_btn('Cancel', dialog)
 		save = self._plain_btn('Save', dialog, variant='filled')
@@ -1043,7 +1239,7 @@ class DemoWindow(QWidget):
 		layout.setContentsMargins(22, 18, 22, 18)
 		layout.setSpacing(10)
 		layout.addWidget(make_label(sheet, 'Quick settings', 16, QFont.Weight.DemiBold, 'label', dark=self.dark))
-		layout.addWidget(make_label(sheet, 'Drag the sheet down to dismiss it, or press Escape.', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark, wrap=True))
+		layout.addWidget(make_label(sheet, 'Drag the sheet down to dismiss it, or press Escape.', 12, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.74))
 		sync = GlassSwitch(sheet, checked=True, glass=self.material)
 		sync.toggled.connect(lambda on: self.notify(f'Sync {"on" if on else "off"}'))
 		layout.addWidget(hrow(make_label(sheet, 'Sync automatically', 13, QFont.Weight.Medium, 'label', dark=self.dark), None, sync))
@@ -1091,7 +1287,7 @@ class DemoWindow(QWidget):
 		chart = GlassCard(surface, title='Hourly temperature', glass=self.material, radius=22)
 		shuffle = self._plain_btn('Shuffle', chart, size='sm')
 		shuffle.clicked.connect(self._shuffle_data)
-		chart.add(hrow(make_label(chart, 'Last 12 hours', 12, QFont.Weight.Normal, 'secondaryLabel', dark=self.dark), None, shuffle))
+		chart.add(hrow(make_label(chart, 'Last 12 hours', 12, QFont.Weight.Normal, 'label', dark=self.dark, alpha=0.68), None, shuffle))
 		self._sparkline = GlassSparkline(WEATHER_VALUES, chart, glass='off', radius=0)
 		self._sparkline.setFixedHeight(120)
 		chart.add(self._sparkline)
@@ -1099,14 +1295,19 @@ class DemoWindow(QWidget):
 		media = GlassCard(surface, title='Media', glass=self.material, radius=22)
 		self._track_label = make_label(media, TRACKS[0][0], 14, QFont.Weight.DemiBold, 'label', dark=self.dark)
 		self._media = GlassMediaControls(media, glass='off', radius=18)
-		self._media.setFixedHeight(52)
-		self._time_label = make_label(media, '0:00 / 3:42', 11, QFont.Weight.Medium, 'secondaryLabel', dark=self.dark)
+		self._media.slider.hide()
+		self._media.setFixedSize(156, 48)
+		self._scrubber = GlassSlider(Qt.Orientation.Horizontal, media, glass=self.material)
+		self._scrubber.setRange(0, TRACKS[0][1])
+		self._scrubber.setFixedHeight(28)
+		self._time_label = make_label(media, '0:00 / 3:42', 11, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.68)
 		self._media.playToggled.connect(self._media_play)
 		self._media.previousClicked.connect(lambda: self._media_step(-1))
 		self._media.nextClicked.connect(lambda: self._media_step(1))
-		self._media.positionChanged.connect(self._media_position)
+		self._scrubber.valueChanged.connect(self._media_position)
 		media.add(self._track_label)
-		media.add(self._media)
+		media.add(hrow(None, self._media, None))
+		media.add(self._scrubber)
 		media.add(self._time_label)
 		bottom.addWidget(media, 2)
 		self._media_index = 0
@@ -1138,7 +1339,7 @@ class DemoWindow(QWidget):
 		self._media_index = index
 		title, length = TRACKS[index]
 		self._track_label.setText(title)
-		slider = self._media.slider
+		slider = self._scrubber
 		slider.blockSignals(True)
 		slider.setRange(0, length)
 		slider.setValue(0)
@@ -1146,7 +1347,7 @@ class DemoWindow(QWidget):
 		self._update_media_time()
 
 	def _update_media_time(self):
-		position = self._media.slider.value()
+		position = self._scrubber.value()
 		total = TRACKS[self._media_index][1]
 		self._time_label.setText(f'{position // 60}:{position % 60:02d} / {total // 60}:{total % 60:02d}')
 
@@ -1163,11 +1364,11 @@ class DemoWindow(QWidget):
 	def _media_tick(self):
 		if not self._media_playing:
 			return
-		value = self._media.slider.value() + 1
-		if value >= self._media.slider.maximum():
+		value = self._scrubber.value() + 1
+		if value >= self._scrubber.maximum():
 			self._media_step(1)
 		else:
-			self._media.slider.setValue(value)
+			self._scrubber.setValue(value)
 
 	def _media_step(self, delta):
 		self._set_media_track(self._media_index + delta)
@@ -1203,6 +1404,7 @@ class DemoWindow(QWidget):
 				self._syncing = True
 				self._sidebar.setCurrentIndex(SECTION_KEYS.index(key))
 				self._syncing = False
+		self._style_sidebar_rows()
 		self._clear_toast()
 		self._update_header()
 		self._update_status()
@@ -1247,16 +1449,17 @@ class DemoWindow(QWidget):
 		surface = getattr(page, 'surface', None)
 		tier = getattr(surface, 'gpu_tier', 'cpu')
 		if tier == 'rhi':
-			engine = 'GPU · RHI'
+			engine = ['GPU', 'RHI']
 		elif tier == 'opengl':
-			engine = 'GPU · OpenGL'
+			engine = ['GPU', 'OpenGL']
 		else:
 			kernel = {'rust': 'Rust kernel', 'c': 'C kernel'}.get(model.native.backend(), 'numpy')
-			engine = f'CPU · {kernel}'
+			engine = ['CPU', kernel]
 			if self.use_gpu and self._gpu_available:
-				engine = f'CPU · {kernel} (GPU fallback)'
+				engine[-1] += ' (GPU fallback)'
 		appearance = 'Dark' if self.dark else 'Light'
-		self._status_label.setText(f'Engine: {engine}    ·    Appearance: {appearance}    ·    {HINTS[self.section]}')
+		parts = ['Engine: ' + '  ·  '.join(engine), f'Appearance: {appearance}', HINTS[self.section]]
+		self._status_label.setText('  ·  '.join(parts))
 
 	# --- toast and backdrops --------------------------------------------------------------------------------------
 
