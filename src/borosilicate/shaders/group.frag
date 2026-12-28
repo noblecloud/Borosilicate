@@ -69,6 +69,18 @@ vec3 blur13(vec2 s, float r, float lod) {
     return sum / (W0 + 6.0 * W1 + 6.0 * W2);
 }
 
+// Five-tap tangential fan: bleed gathers a small arc at the rim instead of one ray, so a narrow colour
+// behind the pane spreads smoothly instead of banding across the bleed. Weights sum to one.
+vec3 edgeFan(vec2 edge, vec2 o, float reach, float lod) {
+    vec2 side = vec2(-o.y, o.x);
+    vec3 sum = 0.30 * groundAt(edge + o * (reach * 0.33), lod);
+    sum += 0.19 * (groundAt(edge + o * (reach * 0.60) - side * (reach * 0.16), lod)
+                 + groundAt(edge + o * (reach * 0.60) + side * (reach * 0.16), lod));
+    sum += 0.16 * (groundAt(edge + o * (reach * 0.91) - side * (reach * 0.27), lod)
+                 + groundAt(edge + o * (reach * 0.91) + side * (reach * 0.27), lod));
+    return sum;
+}
+
 // decoupled luma/chroma (Rec.709): the luma takes a gentle S curve, the chroma a gain, so colours get richer without the pane getting brighter
 vec3 vibrant(vec3 c, float v) {
     if (v <= 0.0) return c;
@@ -184,6 +196,34 @@ void main() {
         }
     }
     float shortSide = gu.uShort;
+    // Shadow-only pixels leave before the centre/weight loop: otherwise every pixel in a large shadow pad pays
+    // for all eight member fields and their exponentials just to be discarded below.
+    float sdf = groupField(px, 0);
+    float cover = clamp(0.5 - sdf, 0.0, 1.0);
+    float shadowA = 0.0;
+    float ringW = 0.0;
+    if (gu.uShadow.w > 0.0) {
+        vec2 shOff = vec2(gu.uShadow.x, gu.uShadow.y) * shortSide;
+        float shSdf = groupField(px - shOff, 0);
+        float sizePx = max(gu.uShadow.z * shortSide, 0.5);
+        shadowA = clamp(gu.uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
+    }
+    if (gu.uRingAlpha.x > 0.0) {
+        vec2 rOff = vec2(gu.uRing.z, gu.uRing.w) * shortSide;
+        float rSdf = groupField(px - rOff, 0);
+        float blurPx = max(gu.uRing.y * shortSide, 0.5);
+        float r0 = rSdf / blurPx;
+        float r1 = r0 + gu.uRing.x * shortSide / blurPx;
+        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
+        ringW = clamp(gu.uRingAlpha.x * band, 0.0, 1.0);
+    }
+    if (cover <= 0.0) {
+        float ext = shadowA;
+        if (gu.uRingAlpha.x > 0.0 && gu.uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
+        if (ext <= 0.0) discard;
+        color = vec4(0.0, 0.0, 0.0, ext);
+        return;
+    }
     // Position relative to the pane it belongs to, not to the group's bounding box: zoom, dispersion and the key light
     // are all scaled about a pane's own centre (as in GLASS and the CPU tier). Measured from the box's centre, a pane
     // far from it shifted each colour by a different amount and the card fringed along the line where the nearest
@@ -211,32 +251,6 @@ void main() {
     size /= wsum;
     vec2 half_ = size * 0.5;
     vec2 f = px - cen;
-    float sdf = groupField(px, 0);
-    float cover = clamp(0.5 - sdf, 0.0, 1.0);
-    float shadowA = 0.0;
-    float ringW = 0.0;
-    if (gu.uShadow.w > 0.0) {
-        vec2 shOff = vec2(gu.uShadow.x, gu.uShadow.y) * shortSide;
-        float shSdf = groupField(px - shOff, 0);
-        float sizePx = max(gu.uShadow.z * shortSide, 0.5);
-        shadowA = clamp(gu.uShadow.w * gaussianShadowFalloff(shSdf / sizePx), 0.0, 1.0);
-    }
-    if (gu.uRingAlpha.x > 0.0) {
-        vec2 rOff = vec2(gu.uRing.z, gu.uRing.w) * shortSide;
-        float rSdf = groupField(px - rOff, 0);
-        float blurPx = max(gu.uRing.y * shortSide, 0.5);
-        float r0 = rSdf / blurPx;
-        float r1 = r0 + gu.uRing.x * shortSide / blurPx;
-        float band = clamp(gaussianShadowFalloff(r0 * 0.70710678) - gaussianShadowFalloff(r1 * 0.70710678), 0.0, 1.0);
-        ringW = clamp(gu.uRingAlpha.x * band, 0.0, 1.0);
-    }
-    if (cover <= 0.0) {
-        float ext = shadowA;
-        if (gu.uRingAlpha.x > 0.0 && gu.uRingAlpha.y < 0.5) ext = clamp(ext + ringW * (1.0 - ext), 0.0, 1.0);
-        if (ext <= 0.0) discard;
-        color = vec4(0.0, 0.0, 0.0, ext);
-        return;
-    }
     float sdfN = sdf;
     if (gu.uSquircle > 0.5) {
         vec2 gs = vec2(groupField(px + vec2(1.0, 0.0), 0) - groupField(px - vec2(1.0, 0.0), 0),
@@ -341,7 +355,7 @@ void main() {
     }
     if (gu.uExtra.w > 0.0) {
         float out_ = 0.03 * shortSide + 3.0;
-        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_ * capScale) - 1.0));
+        vec3 beyond = edgeFan(px - o * d0, o, out_, max(0.0, log2(out_ * capScale) - 1.0));
         shown = mix(shown, vibrant(beyond, gu.uExtra.z), clamp(gu.uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
     if (haze > 0.0) {

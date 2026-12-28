@@ -49,6 +49,21 @@ class _Card:
 # --- shaders and layouts (no display needed) ---------------------------------------------------------------
 
 
+def test_group_shadow_early_out_and_edge_fan_sources():
+	from borosilicate import gpu
+	base = rhi.SHADER_DIR
+	group = (base / 'group.frag').read_text()
+	glass = (base / 'glass.frag').read_text()
+	for src in (group, gpu.GLASS_GROUP):
+		assert src.index('if (cover <= 0.0)') < src.index('float dm[8]')
+	for src in (glass, group, gpu.GLASS.replace('//@blur13', gpu.BLUR13), gpu.GLASS_GROUP.replace('//@blur13', gpu.BLUR13)):
+		assert 'vec3 edgeFan(' in src
+		block = src[src.index('vec3 edgeFan('):src.index('vec3 vibrant(')]
+		assert block.count('groundAt(') == 5
+		for weight in ('0.30', '0.19', '0.16'):
+			assert weight in block
+
+
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
 	         'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb']

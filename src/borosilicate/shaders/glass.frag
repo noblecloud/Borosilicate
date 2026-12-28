@@ -68,6 +68,18 @@ vec3 blur13(vec2 s, float r, float lod) {
     return sum / (W0 + 6.0 * W1 + 6.0 * W2);
 }
 
+// Five-tap tangential fan: bleed gathers a small arc at the rim instead of one ray, so a narrow colour
+// behind the pane spreads smoothly instead of banding across the bleed. Weights sum to one.
+vec3 edgeFan(vec2 edge, vec2 o, float reach, float lod) {
+    vec2 side = vec2(-o.y, o.x);
+    vec3 sum = 0.30 * groundAt(edge + o * (reach * 0.33), lod);
+    sum += 0.19 * (groundAt(edge + o * (reach * 0.60) - side * (reach * 0.16), lod)
+                 + groundAt(edge + o * (reach * 0.60) + side * (reach * 0.16), lod));
+    sum += 0.16 * (groundAt(edge + o * (reach * 0.91) - side * (reach * 0.27), lod)
+                 + groundAt(edge + o * (reach * 0.91) + side * (reach * 0.27), lod));
+    return sum;
+}
+
 // decoupled luma/chroma (Rec.709): the luma takes a gentle S curve, the chroma a gain, so colours get richer without the pane getting brighter
 vec3 vibrant(vec3 c, float v) {
     if (v <= 0.0) return c;
@@ -282,7 +294,7 @@ void main() {
     if (gu.uExtra.w > 0.0) {
         // edge bleed: the backdrop just outside the pane (not bent) seeps into the rim
         float out_ = 0.03 * shortSide + 3.0;
-        vec3 beyond = blur13(px + o * (out_ - d0), 0.5 * out_, max(0.0, log2(out_) - 1.0));
+        vec3 beyond = edgeFan(px - o * d0, o, out_, max(0.0, log2(out_) - 1.0));
         shown = mix(shown, vibrant(beyond, gu.uExtra.z), clamp(gu.uExtra.w * 0.75 * exp(min(sdfN, 0.0) / max(2.0, 0.05 * shortSide)), 0.0, 1.0));
     }
     if (haze > 0.0) {

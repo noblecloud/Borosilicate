@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- GPU shadow and rim tuning: the merged-group shader now discards shadow-only pixels before the member-centroid
+  and weight loop, so large shadow pads do not pay for eight member fields and exponentials per discarded pixel.
+  Edge bleed now gathers a five-tap tangential fan around the rim instead of a single ray, spreading narrow
+  background strokes smoothly instead of banding across the bleed. Shader packs rebuilt; add source assertions
+  in `tests/test_rhi.py`.
 - Button parity pass (backwards compatible; the default capsule look and existing variants are unchanged):
   sizes `mini`/`xl` added to `sm`/`md`/`lg` in `motion.SIZES`/`sizeTokens` (24/28/32/40/52 px, aliases for
   small/regular/large/extra-large); opt-in `shape='automatic'|'capsule'|'rounded'|'rounded-4'|'circle'`
