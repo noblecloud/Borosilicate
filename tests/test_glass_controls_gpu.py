@@ -89,6 +89,11 @@ def _surface(app, build=None, *, tier='rhi', use_gpu=True):
 		view.deleteLater()
 		app.processEvents()
 		pytest.skip(f'GPU host tests need the RHI tier: {failure}')
+	if tier == 'rhi' and use_gpu and view.gpu_tier == 'rhi':
+		# A headless Windows session does not deliver a paint event until something asks for pixels;
+		# force one render so the host registers its control faces before the test inspects them.
+		view.grabImage()
+		_pump(app, 2)
 	return view
 
 
@@ -349,6 +354,7 @@ def test_rhi_surface_hosts_control_faces(app, monkeypatch):
 		text_button.setProperty('glass', GLASS)
 		text_button.update()
 		_pump(app)
+		view.grabImage()  # force a paint so the hosted face is registered on headless Windows
 		assert _has_face(view, text_button)
 	finally:
 		_close(app, view)
@@ -398,25 +404,27 @@ def test_rhi_surface_states_sync_and_cleanup(app):
 		app.sendEvent(button, QEnterEvent(QPointF(10.0, 10.0), QPointF(10.0, 10.0), QPointF(10.0, 10.0)))
 		app.sendEvent(button, QEvent(QEvent.Type.HoverEnter))
 		_pump(app)
+		hover_image = _grab(view)  # a paint delivers the state sync; headless Windows delivers none on its own
 		hovered = pane.style.tintAmount
 		assert hovered > base_tint
-		hover_image = _grab(view)
 		assert _changed(base, hover_image, button.x(), button.y(), button.x() + button.width(),
 		                button.y() + button.height()) > 50
 
 		# press deepens the face and release returns to the hover state
 		QTest.mousePress(button, Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
 		_pump(app)
+		pressed_image = _grab(view)
 		pressed = pane.style.tintAmount
 		assert pressed > hovered
-		pressed_image = _grab(view)
 		assert _changed(hover_image, pressed_image) > 100
 		QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
 		_pump(app)
+		view.grabImage()
 		assert pane.style.tintAmount < pressed
 		app.sendEvent(button, QEvent(QEvent.Type.HoverLeave))
 		app.sendEvent(button, QEvent(QEvent.Type.Leave))
 		_pump(app)
+		view.grabImage()
 		assert pane.style.tintAmount == pytest.approx(base_tint)
 
 		# focus ring draws on the widget over the GPU face
@@ -537,6 +545,7 @@ def test_glass_surface_and_plain_glassview_host_controls(app):
 	try:
 		if view2.gpu_tier != 'rhi':
 			pytest.skip(f'RHI tier could not start: {view2._gpu_failure or "unknown"}')
+		view2.grabImage()  # headless Windows does not paint on its own, so host registration waits for this
 		assert view2.gpu_active and _has_face(view2, button2)
 	finally:
 		_close(app, view2)

@@ -412,6 +412,14 @@ def test_dialog_animation_scrim_dismiss_and_escape(app):
 	dialog.setGeometry(100, 80, 300, 180)
 	dialog.show()
 	_pump(app)
+	# Stop the wall-clock timer and reset to the start of the open spring: on a slow platform
+	# real timer ticks can land during _pump and push the spring past 1.0 before the manual
+	# advances below.
+	dialog._dialogClock.stop()
+	dialog._dialogMotion.spring.value = 0.0
+	dialog._dialogMotion.spring.velocity = 0.0
+	dialog._dialogAnimating = True
+	dialog._set_scrim(0.0)
 	try:
 		assert dialog.isDismissible() and dialog.dialogProgress() < 1.0
 		assert dialog.dialogScale() < 1.0

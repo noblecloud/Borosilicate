@@ -198,6 +198,14 @@ def test_card_grows_out_of_the_trigger_capsule(app):
 		menu.addAction(name)
 	menu.popup(parent.mapToGlobal(QPoint(80, 100)))
 	_pump(app)
+	# Reset the wall-clock-started morph to its opening frame: a real timer tick during _pump can
+	# advance it past the trigger capsule on slower platforms.
+	menu._menuClock.stop()
+	menu._menuMotion.spring.value = 0.0
+	menu._menuMotion.spring.velocity = 0.0
+	menu._menuMotion.closed = False
+	menu._menuMotion.leaving = False
+	menu.advanceMenu(0.0)
 	try:
 		start = menu.morphRect()
 		assert start is not None
