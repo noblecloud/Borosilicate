@@ -19,8 +19,10 @@ pip install borosilicate
 
 Optional parts:
 
+- `pip install 'borosilicate[fast]'` adds the prebuilt Rust CPU kernel (`borosilicate-kernel`); see [performance](performance.md).
+- The C CPU kernel ships in the package and compiles on first use with a system C compiler (`cc`); without one it is
+  skipped quietly and numpy is used.
 - `pip install 'borosilicate[native]'` adds PyObjC for the playground's macOS `native` engine. It is not needed for the library.
-- The Rust CPU kernel, see [performance](performance.md).
 - scipy is used if present for one blur; a numpy fallback is used without it.
 
 ## A first window
