@@ -32,8 +32,9 @@ Issues = "https://github.com/noblecloud/Borosilicate/issues"
 Changelog = "https://github.com/noblecloud/Borosilicate/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
+fast = ["borosilicate-kernel==0.1.1"]
 native = ["pyobjc-framework-Cocoa"]
-test = ["pytest"]
+test = ["pytest", "scipy"]
 docs = ["markdown>=3.5", "pygments>=2.15"]
 
 [project.scripts]

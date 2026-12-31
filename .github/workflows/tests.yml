@@ -14,20 +14,21 @@ concurrency:
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} / py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
     env:
       BOROSILICATE_TEST_ARTIFACTS: ${{ github.workspace }}/test-artifacts
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python-version }}
 
       - name: Linux Qt/X11 libraries
         if: runner.os == 'Linux'
@@ -51,8 +52,25 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q -rs
 
+      - name: Rust toolchain
+        if: matrix.python-version == '3.13'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and install the Rust kernel
+        if: matrix.python-version == '3.13'
+        run: |
+          python -m pip install maturin
+          maturin build --release --out dist --manifest-path rust/borosilicate_kernel/Cargo.toml
+          python -c "import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--no-deps', '--force-reinstall', *glob.glob('dist/*.whl')])"
+
+      - name: Rust parity tests
+        if: matrix.python-version == '3.13'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -rs tests/test_glass_rust.py
+
       - name: GPU tests (OpenGL, llvmpipe)
-        if: runner.os == 'Linux'
+        if: matrix.python-version == '3.13' && runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: xcb
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -65,7 +83,7 @@ jobs:
               tests/test_effects.py tests/test_qml.py tests/test_style.py
 
       - name: GPU tests (Vulkan, lavapipe)
-        if: runner.os == 'Linux'
+        if: matrix.python-version == '3.13' && runner.os == 'Linux'
         env:
           QT_QPA_PLATFORM: xcb
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -81,14 +99,14 @@ jobs:
             python -m pytest -q -rs tests/test_gpu_parity.py tests/test_rhi.py tests/test_qml.py -k 'gpu or rhi or parity'
 
       - name: GPU tests (Direct3D 11)
-        if: runner.os == 'Windows'
+        if: matrix.python-version == '3.13' && runner.os == 'Windows'
         env:
           QT_QPA_PLATFORM: windows
           BOROSILICATE_RHI_API: d3d11
         run: python -m pytest -q -rs tests/test_gpu_parity.py tests/test_rhi.py
 
       - name: GPU tests (QML, Direct3D 11)
-        if: always() && runner.os == 'Windows'
+        if: always() && matrix.python-version == '3.13' && runner.os == 'Windows'
         env:
           QT_QPA_PLATFORM: windows
           BOROSILICATE_RHI_API: d3d11
@@ -96,13 +114,13 @@ jobs:
         run: python -m pytest -q -rs tests/test_qml.py -k gpu
 
       - name: GPU tests (Metal)
-        if: runner.os == 'macOS'
+        if: matrix.python-version == '3.13' && runner.os == 'macOS'
         env:
           QT_QPA_PLATFORM: cocoa
         run: python -m pytest -q -rs tests/test_gpu_parity.py tests/test_rhi.py
 
       - name: GPU tests (QML, Metal)
-        if: always() && runner.os == 'macOS'
+        if: always() && matrix.python-version == '3.13' && runner.os == 'macOS'
         env:
           QT_QPA_PLATFORM: cocoa
           QSG_RENDER_LOOP: basic
@@ -112,7 +130,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: gpu-parity-${{ matrix.os }}
+          name: gpu-parity-${{ matrix.os }}-py${{ matrix.python-version }}
           path: test-artifacts
           if-no-files-found: ignore
           retention-days: 14

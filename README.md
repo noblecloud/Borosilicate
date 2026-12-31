@@ -43,11 +43,13 @@ The [getting started guide](docs/getting-started.md) covers virtual environments
 Optional extras:
 
 ```sh
+pip install 'borosilicate[fast]'     # prebuilt Rust CPU kernels (borosilicate-kernel, abi3 wheel)
 pip install 'borosilicate[native]'   # macOS only: the playground's native engine (PyObjC)
-pip install 'borosilicate[test]'     # pytest
+pip install 'borosilicate[test]'     # pytest and scipy (for the Rust kernel parity test)
 ```
 
-The optional Rust kernel speeds up the CPU tier:
+The optional Rust kernel (`borosilicate[fast]`) speeds up the CPU tier with a prebuilt wheel. To build it from this
+checkout instead:
 
 ```sh
 pip install maturin
@@ -109,8 +111,9 @@ regenerates `site/docs/` and `site/index.html` from `docs/*.md` and `tools/index
    `QOpenGLWidget` shader (`borosilicate.gpu`) as fallback. Automatic selection uses RHI on macOS; Windows and Linux
    use the OpenGL fallback until their RHI backends are verified (set `BOROSILICATE_RHI_API` or `gpu_tier='rhi'` to
    opt in).
-2. **CPU, Rust**: the optional `borosilicate_kernel` extension.
-3. **CPU, C**: `native/kernels.c`, compiled on first use with the system C compiler.
+2. **CPU, Rust**: the optional `borosilicate_kernel` extension (the `borosilicate[fast]` extra).
+3. **CPU, C**: `native/kernels.c`, compiled on first use with the system C compiler (`cc`); skipped quietly and
+   numpy is used when no compiler is found.
 4. **CPU, numpy**: always available.
 
 Tiers 2 to 4 compute the same face; the test suite checks the Rust kernel against numpy to within 1/255. Two environment variables change the CPU

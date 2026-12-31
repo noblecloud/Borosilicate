@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Merged groups blend the bevel depth per member by the field weights, so a large pane keeps its bevel when a small
+  pane joins it; blur, rim and shadow sizes still follow the group's smallest member. Joining gains hysteresis: a pair
+  joined last frame stays in one group while both axis gaps are under `1.05 x mergeDistance` (with `k` held at
+  `mergeDistance` across that band) and only leaves past it, so dragging across the threshold does not re-plan every
+  frame. `docs/merging.md` records that macOS's own bridge vanishes abruptly past `M / 2`, so the outline step is kept
+  and not faded. `group.frag` (and the OpenGL group shader) rebuilt into `.qsb`.
+- Packaging: add the `borosilicate[fast]` extra, pinning `borosilicate-kernel==0.1.1` (the Rust kernel's distribution
+  name; its import name stays `borosilicate_kernel`). Align the package `__version__`, crate `Cargo.toml`, crate
+  `pyproject.toml` and `pyproject.toml` at 0.1.1; add `scipy` to the `test` extra for the Rust parity test. The kernel
+  crate keeps `strip = "none"` in its release profile: Rust 1.98 on macOS 27 links Cargo's default `strip=debuginfo`
+  cdylib with a misaligned `__LINKEDIT` string pool that dyld rejects (`mis-aligned LINKEDIT string pool`). CI now
+  runs Python 3.10-3.14 on Linux, macOS and Windows (GPU steps on 3.13) and builds the kernel crate to run
+  `tests/test_glass_rust.py`. Add a `Release` workflow that builds the sdist/wheel and abi3 kernel wheels for macOS
+  arm64/x86_64, manylinux x86_64/aarch64 and Windows x64 and publishes both through PyPI Trusted Publishing on a
+  `v*` tag.
 - GPU shadow and rim tuning: the merged-group shader now discards shadow-only pixels before the member-centroid
   and weight loop, so large shadow pads do not pay for eight member fields and exponentials per discarded pixel.
   Edge bleed now gathers a five-tap tangential fan around the rim instead of a single ray, spreading narrow

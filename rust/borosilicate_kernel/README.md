@@ -1,8 +1,9 @@
-# borosilicate_kernel
+# borosilicate-kernel
 
-Optional Rust CPU kernels for [Borosilicate](../../README.md), as a Python extension (PyO3, abi3, so one wheel per
-platform serves every Python from 3.9). It is a port of the C kernels in `src/borosilicate/native/kernels.c`. Licence:
-GPL-3.0-or-later.
+Optional Rust CPU kernels for [Borosilicate](../../README.md), installed as the `borosilicate[fast]` extra or as the
+standalone `borosilicate-kernel` wheel. It is a Python extension (PyO3, abi3, so one wheel per platform serves every
+Python from 3.9) whose import name is `borosilicate_kernel`. It is a port of the C kernels in
+`src/borosilicate/native/kernels.c`. Licence: GPL-3.0-or-later.
 
 ## What it provides
 

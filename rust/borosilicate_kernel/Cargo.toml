@@ -1,6 +1,6 @@
 [package]
 name = "borosilicate_kernel"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Glass CPU kernels for Borosilicate (Rust port of the C kernels)"
@@ -19,3 +19,6 @@ opt-level = 3
 lto = true
 codegen-units = 1
 # No fast-math: Rust never reassociates floats, so the same source gives the same pixels everywhere.
+# Keep strip off: Cargo's default strip=debuginfo on Rust 1.98 / macOS 27 leaves the linked cdylib with a
+# misaligned __LINKEDIT string pool that dyld rejects ("mis-aligned LINKEDIT string pool").
+strip = "none"

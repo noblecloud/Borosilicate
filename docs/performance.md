@@ -8,18 +8,19 @@
 |---|---|---|
 | GPU | A fragment shader on Qt's RHI, one pass per pane (one per group when merging). `borosilicate.rhi` (`QRhiWidget`). | `use_gpu=True` (the default), `gpu_tier='auto'` or `'rhi'`, and `QRhiWidget` can start on the platform's API. `auto` uses RHI on macOS and when `BOROSILICATE_RHI_API` is set; Windows/Linux stay on the OpenGL fallback until their RHI backends pass CI. |
 | GPU, OpenGL fallback | An OpenGL 4.1 core fragment shader, one pass per pane (one per group when merging). `borosilicate.gpu` (`QOpenGLWidget`). | RHI is unavailable/unverified up front, or `gpu_tier='opengl'`, and a 4.1 core context can be created and GLSL 4.10 compiles. A software renderer on macOS is rejected; an initialization failure logs its reason and falls back to CPU. |
-| CPU, Rust | `borosilicate_kernel`, a PyO3 extension. Rows are spread over every core and the GIL is released. | The extension is installed, and `BOROSILICATE_NATIVE` and `BOROSILICATE_RUST` are not set to off. |
+| CPU, Rust | `borosilicate_kernel`, a PyO3 extension (the `borosilicate[fast]` extra, or `borosilicate-kernel`). Rows are spread over every core and the GIL is released. | The extension is installed, and `BOROSILICATE_NATIVE` and `BOROSILICATE_RUST` are not set to off. |
 | CPU, C | `native/kernels.c`, built once with the system C compiler (`CC`, else `cc`, `clang` or `gcc`) into the user cache folder and loaded with `ctypes`. The call releases the GIL, and rows run on up to 4 threads. | No Rust extension, a C compiler is found, and `BOROSILICATE_NATIVE` is not off. |
 | CPU, numpy | The reference implementation in `model.py`. | Always. |
 
 All CPU tiers compute the same face: the Rust and C code are ports of the numpy `_liquid` function (`box blur`, the
 Snell pull, dispersion, tint, haze, light). The tests check Rust against numpy to within 1/255 of a channel.
 
-The C kernel compiles on a background thread when the first face is requested, so the first face can use numpy
-while the compiler runs. On macOS the build is skipped unless the command line tools are installed
-(`xcode-select -p`), because `cc` would otherwise open an install dialog. The build uses `-O3` and no fast-math, so the
-same source gives the same pixels on every machine. The compiled library is cached under
-`~/.cache/borosilicate/native` (`$XDG_CACHE_HOME`) or `~/Library/Caches/borosilicate/native` on macOS.
+The C kernel source ships inside the package (`native/kernels.c`). It compiles on a background thread when the first
+face is requested, so the first face can use numpy while the compiler runs. Without a system C compiler (`CC`, else
+`cc`, `clang` or `gcc`) it is skipped quietly and numpy is used. On macOS the build is also skipped unless the command
+line tools are installed (`xcode-select -p`), because `cc` would otherwise open an install dialog. The build uses
+`-O3` and no fast-math, so the same source gives the same pixels on every machine. The compiled library is cached
+under `~/.cache/borosilicate/native` (`$XDG_CACHE_HOME`) or `~/Library/Caches/borosilicate/native` on macOS.
 
 To see which kernel is in use:
 
@@ -45,7 +46,10 @@ to `GlassView`. The RHI shaders live in `src/borosilicate/shaders/`; `python too
 
 ## Building the Rust kernel
 
-You need a Rust toolchain (`rustup` is enough).
+The prebuilt kernel wheels are installed by the `fast` extra (`pip install 'borosilicate[fast]'`); the distribution
+is `borosilicate-kernel` and its import name is `borosilicate_kernel`.
+
+To build it from source you need a Rust toolchain (`rustup` is enough).
 
 ```sh
 pip install maturin
