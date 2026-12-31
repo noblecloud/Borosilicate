@@ -64,6 +64,16 @@ def test_group_shadow_early_out_and_edge_fan_sources():
 			assert weight in block
 
 
+def test_group_bevel_depth_is_per_member():
+	from borosilicate import gpu
+	group = (rhi.SHADER_DIR / 'group.frag').read_text()
+	for src in (group, gpu.GLASS_GROUP):
+		assert 'depthSum += w * min(' in src
+		depth_line = next(line for line in src.splitlines() if 'float depth = max(2.0' in line)
+		# the bevel depth is blended from each member's own short side, not the group's smallest
+		assert 'depthSum' in depth_line and 'shortSide' not in depth_line
+
+
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
 	         'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb']

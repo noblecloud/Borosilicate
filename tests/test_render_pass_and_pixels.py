@@ -16,7 +16,7 @@ from PySide6.QtCore import QRectF  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 
 from borosilicate import model, rhi  # noqa: E402
-from render_pass_harness import Card, DrawRecorder, plan_passes  # noqa: E402
+from render_pass_harness import Card, CardRect, DrawRecorder, plan_passes  # noqa: E402
 
 W, H = 120, 80
 CARD_W, CARD_H = 84, 56
@@ -137,6 +137,57 @@ def test_opengl_and_rhi_plan_same_merge_groups_and_counts():
         assert gl.passes == rk.passes and gl.backdrop_copies == rk.backdrop_copies
         assert gl.merged_sizes() == rk.merged_sizes()
         assert gl.unmerged == rk.unmerged
+
+
+def test_merge_links_hysteresis_and_k_across_the_leave_band():
+	from borosilicate import gpu
+
+	M = 80.0
+	near = [(0, 0, 100, 80), (179, 0, 100, 80)]      # gap 79: joins
+	leaving = [(0, 0, 100, 80), (181, 0, 100, 80)]   # gap 81: inside the 5% leave band
+	apart = [(0, 0, 100, 80), (186, 0, 100, 80)]     # gap 86: leaves
+	groups, links = gpu.mergeLinks(near, M, keys=['a', 'b'])
+	assert groups == [[0, 1]] and links == {('a', 'b')}
+	groups, links = gpu.mergeLinks(leaving, M, keys=['a', 'b'], previous=links)
+	assert groups == [[0, 1]] and links == {('a', 'b')}
+	# k holds at M through the band, continuous with the join edge where mergeK is capped at M
+	assert gpu.mergePairs(leaving, [0, 1], M, sticky=links, keys=['a', 'b']) == {(0, 1): pytest.approx(M)}
+	assert gpu.mergeK(M, 79.9) == pytest.approx(M)
+	assert gpu.mergePairs(leaving, [0, 1], M, keys=['a', 'b']) == {}
+	apart_groups, apart_links = gpu.mergeLinks(apart, M, keys=['a', 'b'], previous=links)
+	assert apart_groups == [[0], [1]] and apart_links == set()
+	# after leaving, a pair in the band does not rejoin until it is under M again
+	again, held = gpu.mergeLinks(leaving, M, keys=['a', 'b'], previous=set())
+	assert again == [[0], [1]] and held == set()
+
+
+@pytest.mark.parametrize('backend', ['opengl', 'rhi'])
+def test_merge_planner_keeps_a_pair_joined_through_the_leave_band(backend):
+	import types
+	from types import SimpleNamespace
+
+	from borosilicate import gpu
+
+	cls = gpu.GpuGround if backend == 'opengl' else rhi.RhiGround
+	cards = [Card(20, 20, 100, 80, name='a'), Card(199, 20, 100, 80, name='b')]  # gap 79
+	planner = SimpleNamespace(merge=True, mergeDistance=80.0, _mergeLinks=set())
+	planner._mergeKey = types.MethodType(cls._mergeKey, planner)
+
+	def group(ops):
+		return ops[0][0] if len(ops) == 1 and ops[0][0] is not None else None
+
+	assert group(cls._ops(planner, cards, 1.0)) is not None
+	cards[1].rect = CardRect(201, 20, 100, 80)   # gap 81
+	plan = group(cls._ops(planner, cards, 1.0))
+	assert plan is not None and plan['k'] == pytest.approx(80.0)
+	cards[1].rect = CardRect(206, 20, 100, 80)   # gap 86: leaves
+	ops = cls._ops(planner, cards, 1.0)
+	assert len(ops) == 2 and all(g is None for g, _ in ops)
+	cards[1].rect = CardRect(201, 20, 100, 80)   # gap 81 again: must rejoin under M first
+	ops = cls._ops(planner, cards, 1.0)
+	assert len(ops) == 2 and all(g is None for g, _ in ops)
+	cards[1].rect = CardRect(199, 20, 100, 80)   # gap 79: joins again
+	assert group(cls._ops(planner, cards, 1.0)) is not None
 
 
 # --- CPU shadow draw-count (single pass, fixed nested rects) ----------------------------------------------

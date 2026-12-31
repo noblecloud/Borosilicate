@@ -781,6 +781,7 @@ void main() {
     }
     vec2 cen = vec2(0.0);
     vec2 size = vec2(0.0);
+    float depthSum = 0.0;
     float wsum = 0.0;
     float tau = max(1.0, 0.3 * shortSide);
     for (int i = 0; i < 8; i++) {
@@ -788,6 +789,7 @@ void main() {
         float w = exp(-(dm[i] - dmin) / tau);
         cen += w * (uRects[i].xy + uRects[i].zw * 0.5);
         size += w * uRects[i].zw;
+        depthSum += w * min(uRects[i].z, uRects[i].w);
         wsum += w;
     }
     cen /= wsum;
@@ -801,7 +803,9 @@ void main() {
         sdfN = sdf / max(0.5 * length(gs), 0.5);
     }
 
-    float depth = max(2.0, uLens.x * shortSide);
+    // Bevel depth per member: every member's own short side sets its bevel, blended by the same field
+    // weights as the centre, so a large pane keeps its bevel when a small pane joins the group.
+    float depth = max(2.0, uLens.x * depthSum / max(wsum, 1e-6));
     float d0 = groupField(px, 1);
     vec2 grad = vec2(groupField(px + vec2(1.0, 0.0), 1) - groupField(px - vec2(1.0, 0.0), 1),
                      groupField(px + vec2(0.0, 1.0), 1) - groupField(px - vec2(0.0, 1.0), 1));
@@ -956,10 +960,22 @@ def mergeK(mergeDistance, gap):
 	return min(mergeDistance, 0.5 * mergeDistance * mergeDistance / max(mergeDistance - gap, 1e-3))
 
 
-def mergeGroups(rects, mergeDistance):
-	"""Connected components under a proximity rule measured from macOS's glass containers: both axis gaps below `mergeDistance` (Chebyshev).
-	`rects` are (x, y, w, h) in the same units as `mergeDistance`. Returns lists of member indexes."""
+#: A pair joined last frame stays in one group while both axis gaps are under this share of mergeDistance.
+#: Join happens below mergeDistance, leave above MERGE_LEAVE * mergeDistance, so a pane dragged across the
+#: threshold does not flicker between one group and two draws every frame.
+MERGE_LEAVE = 1.05
+
+
+def mergeLinks(rects, mergeDistance, keys=None, previous=()):
+	"""Connected components with join/leave hysteresis, measured from macOS's glass containers.
+
+	Both axis gaps below `mergeDistance` (Chebyshev) link two panes. A pair joined in the previous frame
+	(`previous`, a set of pair keys) stays linked while both axis gaps are under
+	`MERGE_LEAVE * mergeDistance`. `keys` name the rects (default: their indexes) for the pair keys.
+	`rects` are (x, y, w, h) in the same units as `mergeDistance`. Returns (groups, links): lists of
+	member indexes, and the set of pair keys linked now (pass it back as `previous` next frame)."""
 	n = len(rects)
+	keys = list(range(n)) if keys is None else list(keys)
 	parent = list(range(n))
 
 	def find(i):
@@ -968,27 +984,47 @@ def mergeGroups(rects, mergeDistance):
 			i = parent[i]
 		return i
 
+	leave = mergeDistance * MERGE_LEAVE
+	links = set()
 	for i in range(n):
 		for j in range(i + 1, n):
 			dx, dy = _rectGap(rects[i], rects[j])
-			if dx < mergeDistance and dy < mergeDistance:
+			ka, kb = keys[i], keys[j]
+			pair = (ka, kb) if ka <= kb else (kb, ka)
+			if (dx < mergeDistance and dy < mergeDistance
+			        or pair in previous and dx < leave and dy < leave):
 				ri, rj = find(i), find(j)
 				if ri != rj:
 					parent[rj] = ri
+				links.add(pair)
 	groups = {}
 	for i in range(n):
 		groups.setdefault(find(i), []).append(i)
-	return list(groups.values())
+	return list(groups.values()), links
 
 
-def mergePairs(rects, members, mergeDistance):
-	"""Per-pair kernel for a group: {(a, b): k} for pairs inside the proximity window (0 = plain union)."""
+def mergeGroups(rects, mergeDistance):
+	"""Connected components under a proximity rule measured from macOS's glass containers: both axis gaps below `mergeDistance` (Chebyshev).
+	`rects` are (x, y, w, h) in the same units as `mergeDistance`. Returns lists of member indexes."""
+	return mergeLinks(rects, mergeDistance)[0]
+
+
+def mergePairs(rects, members, mergeDistance, sticky=None, keys=None):
+	"""Per-pair kernel for a group: {(a, b): k} for pairs inside the proximity window (0 = plain union).
+
+	`sticky` is a pair-key set from `mergeLinks`: a pair kept joined by hysteresis gets k = mergeDistance
+	through the leave band (mergeDistance .. MERGE_LEAVE * mergeDistance), continuous with the join edge."""
 	pairs = {}
 	for a in range(len(members)):
 		for b in range(a + 1, len(members)):
 			dx, dy = _rectGap(rects[members[a]], rects[members[b]])
+			gap = max(dx, dy)
 			if dx < mergeDistance and dy < mergeDistance:
-				pairs[(a, b)] = mergeK(mergeDistance, max(dx, dy))
+				pairs[(a, b)] = mergeK(mergeDistance, gap)
+			elif sticky and gap < mergeDistance * MERGE_LEAVE:
+				ka, kb = (keys[a], keys[b]) if keys is not None else (members[a], members[b])
+				if ((ka, kb) if ka <= kb else (kb, ka)) in sticky:
+					pairs[(a, b)] = mergeDistance
 	return pairs
 
 
@@ -1087,6 +1123,7 @@ class GpuGround(QOpenGLWidget):
 		self.faces = {}  # card -> (QImage key, QOpenGLTexture)
 		self.merge = False            # merge nearby liquid cards into one smooth-min pass per group (off by default)
 		self.mergeDistance = 80.0     # proximity / smooth-min distance, logical px (scaled by the device pixel ratio)
+		self._mergeLinks = set()      # pair keys joined last frame (join/leave hysteresis)
 		self._clock = time.perf_counter
 		self.frames = collections.deque(maxlen=240)  # (start, paint ms, gpu cards)
 		# Retained shared backdrop capture for merged groups: one capture per distinct input state,
@@ -1460,16 +1497,25 @@ class GpuGround(QOpenGLWidget):
 		ops = []
 		run = []
 		run_key = None
+		previous = getattr(self, '_mergeLinks', None) or set()
+		joined = set()
 
 		def flush():
 			nonlocal run_key
 			if not run:
 				return
 			rects = []
+			keys = []
 			for c in run:
 				r = c.geometry()
 				rects.append((r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
-			groups = mergeGroups(rects, merge_distance) if len(run) > 1 else [[0]]
+				keys.append(id(c))
+			links = set()
+			if len(run) > 1:
+				groups, links = mergeLinks(rects, merge_distance, keys=keys, previous=previous)
+				joined.update(links)
+			else:
+				groups = [[0]]
 			for g in groups:
 				g.sort()
 				if len(g) > 8:  # GLASS_GROUP holds up to eight members
@@ -1479,7 +1525,8 @@ class GpuGround(QOpenGLWidget):
 					if len(chunk) == 1:
 						ops.append((None, run[chunk[0]]))
 					else:
-						pairs = mergePairs(rects, chunk, merge_distance)
+						pairs = mergePairs(rects, chunk, merge_distance, sticky=links,
+						                   keys=[keys[i] for i in chunk])
 						ops.append(({'members': [run[i] for i in chunk], 'rects': [rects[i] for i in chunk],
 						             'k': max(pairs.values(), default=0.0), 'pairs': pairs}, None))
 			run.clear()
@@ -1497,6 +1544,7 @@ class GpuGround(QOpenGLWidget):
 				flush()
 				ops.append((None, c))
 		flush()
+		self._mergeLinks = joined
 		return ops
 
 	def _capture_group(self, f, entry, plan, vw, vh):

@@ -238,6 +238,7 @@ void main() {
     }
     vec2 cen = vec2(0.0);
     vec2 size = vec2(0.0);
+    float depthSum = 0.0;
     float wsum = 0.0;
     float tau = max(1.0, 0.3 * shortSide);
     for (int i = 0; i < 8; i++) {
@@ -245,6 +246,7 @@ void main() {
         float w = exp(-(dm[i] - dmin) / tau);
         cen += w * (gu.uRects[i].xy + gu.uRects[i].zw * 0.5);
         size += w * gu.uRects[i].zw;
+        depthSum += w * min(gu.uRects[i].z, gu.uRects[i].w);
         wsum += w;
     }
     cen /= wsum;
@@ -258,7 +260,9 @@ void main() {
         sdfN = sdf / max(0.5 * length(gs), 0.5);
     }
 
-    float depth = max(2.0, gu.uLens.x * shortSide);
+    // Bevel depth per member: every member's own short side sets its bevel, blended by the same field
+    // weights as the centre, so a large pane keeps its bevel when a small pane joins the group.
+    float depth = max(2.0, gu.uLens.x * depthSum / max(wsum, 1e-6));
     float d0 = groupField(px, 1);
     vec2 grad = vec2(groupField(px + vec2(1.0, 0.0), 1) - groupField(px - vec2(1.0, 0.0), 1),
                      groupField(px + vec2(0.0, 1.0), 1) - groupField(px - vec2(0.0, 1.0), 1));

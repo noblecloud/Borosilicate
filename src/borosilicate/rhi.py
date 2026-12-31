@@ -34,7 +34,7 @@ from PySide6.QtWidgets import QRhiWidget
 
 from . import capture, model, readability
 from . import telemetry as _telemetry
-from .gpu import mergeGroups, mergePairs
+from .gpu import mergeGroups, mergeLinks, mergePairs
 
 SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
@@ -315,6 +315,7 @@ class RhiGround(QRhiWidget):
 		self.error = ''
 		self.merge = False
 		self.mergeDistance = 80.0
+		self._mergeLinks = set()   # pair keys joined last frame (join/leave hysteresis)
 		self.frames = collections.deque(maxlen=240)
 		self._clock = time.perf_counter
 		self.continuous = False
@@ -1127,16 +1128,25 @@ class RhiGround(QRhiWidget):
 		ops = []
 		run = []
 		run_key = None
+		previous = getattr(self, '_mergeLinks', None) or set()
+		joined = set()
 
 		def flush():
 			nonlocal run_key
 			if not run:
 				return
 			rects = []
+			keys = []
 			for c in run:
 				r = c.geometry()
 				rects.append((r.x() * dpr, r.y() * dpr, r.width() * dpr, r.height() * dpr))
-			groups = mergeGroups(rects, merge_distance) if len(run) > 1 else [[0]]
+				keys.append(id(c))
+			links = set()
+			if len(run) > 1:
+				groups, links = mergeLinks(rects, merge_distance, keys=keys, previous=previous)
+				joined.update(links)
+			else:
+				groups = [[0]]
 			for g in groups:
 				g.sort()
 				if len(g) > 8:  # group shader holds up to eight members
@@ -1147,7 +1157,8 @@ class RhiGround(QRhiWidget):
 					if len(chunk) == 1:
 						ops.append((None, run[chunk[0]]))
 					else:
-						pairs = mergePairs(rects, chunk, merge_distance)
+						pairs = mergePairs(rects, chunk, merge_distance, sticky=links,
+						                   keys=[keys[i] for i in chunk])
 						ops.append(({'members': [run[i] for i in chunk], 'rects': [rects[i] for i in chunk],
 						             'k': max(pairs.values(), default=0.0), 'pairs': pairs}, None))
 			run.clear()
@@ -1165,4 +1176,5 @@ class RhiGround(QRhiWidget):
 				flush()
 				ops.append((None, c))
 		flush()
+		self._mergeLinks = joined
 		return ops

@@ -39,13 +39,21 @@ smoothed. The default is 80. Larger values merge from further away and make a th
 effect (no gap is under 0).
 
 A pair with gap `g` is joined with a smoothing width `k = min(M, M^2 / (2 (M - g)))`, where `M` is `mergeDistance`.
-Panes with a gap under `M / 2` always have a bridge. Between `M / 2` and `M` the width is capped, and at `M` it drops
-to 0, so the outline can pop as a pane crosses that distance. There is no fade or hysteresis yet.
+Panes with a gap under `M / 2` always have a bridge; past `M / 2` the width is capped at `M` and the bridge is
+gone. That is the one abrupt step, and it matches macOS: its bridge also vanishes abruptly as the gap passes
+`M / 2` (gap 50 to 55 at spacing 100), with no fade. Between `M / 2` and `M` the remaining bulge shrinks
+continuously to nothing at `M`.
+
+Joining has hysteresis: a pair that was joined stays in one group while both axis gaps are under `1.05 M` (its
+`k` held at `M` across that band), and only leaves past `1.05 M`. A pane dragged back and forth across `M`
+therefore does not flip between one group and two draws every frame, and once it has left it must come back
+under `M` to join again.
 
 ## Limits
 
-- A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. The
-  smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.
+- A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. Each
+  member's bevel depth follows its own short side and is blended by the field weights, so a large pane keeps its
+  bevel when a small pane joins it; blur, rim and shadow sizes still take the smallest member's short side.
 - Frost panes and CPU faces never merge.
 - Each merged group reads a retained backdrop capture on either GPU tier: limited to the region the group samples,
   kept across frames, shared by groups that read the same scene state and recaptured only when that state changes.
