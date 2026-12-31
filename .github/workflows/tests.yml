@@ -54,7 +54,9 @@ jobs:
 
       - name: Rust toolchain
         if: matrix.python-version == '3.13'
-        uses: dtolnay/rust-toolchain@stable
+        # Pinned: rustc 1.101.0 (stable on 2026-12-31) hits an internal compiler error in codegen while
+        # compiling the `numpy` crate on Windows (rustc_codegen_ssa mir/block.rs); 1.98.1 builds it.
+        uses: dtolnay/rust-toolchain@1.98.1
 
       - name: Build and install the Rust kernel
         if: matrix.python-version == '3.13'
