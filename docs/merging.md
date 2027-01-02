@@ -29,6 +29,12 @@ Panes linked this way, directly or through others, form a group. A group is draw
 union of the member rounded rectangles, and the bevel, refraction, dispersion and rim light follow the merged outline.
 A pane with no neighbour is drawn as before and is unchanged by turning merging on.
 
+Each pair's smooth-union width is scaled by how much the two member outlines face each other. Across a gap the edges
+point at one another and keep the full width; where the edges point the same way the width falls to zero, so a pane
+that overlaps or sits inside another keeps its own outline instead of swelling outward like a metaball. The scale is
+`clamp(0.5 - 0.5 * dot(n_i, n_j), 0, 1)` on the pair's outward edge normals, evaluated per pixel before the pair's
+smooth-min.
+
 A group has up to **8 panes per pass**. A larger group is split into chunks of eight in stacking order, with a
 `RuntimeWarning`, and the join between chunks can show a seam.
 
@@ -51,6 +57,25 @@ to 0, so the outline can pop as a pane crosses that distance. There is no fade o
   kept across frames, shared by groups that read the same scene state and recaptured only when that state changes.
   The CPU tiers never merge and read no capture. See
   [performance.md](performance.md#retained-group-capture-gpu-tiers).
+
+## Design note: per-shape tint (not implemented)
+
+A group takes one tint from its first member, and matching tint is part of the style key that decides which panes
+may join. Letting every member keep its own tint, fading out a fixed distance beyond its own outline, is a useful
+next step, but it needs a uniform-layout change, so it is written down here rather than half-wired:
+
+- Add a per-member tint array of eight `vec4`s (128 bytes) to `GlassUniforms` and a fade distance. Reuse the spare
+  `uAdaptExtra.w` component for the fade share, or add a scalar field; either way `UNIFORM_BLOCK_SIZE` grows from
+  5792 to at least 5920. Update the std140 block in every shader source (all of them repeat it, even when they do
+  not read the tint), `rhi.UNIFORM_OFFSETS`/`UNIFORM_BLOCK_SIZE`, `rhi.pack_group`, and the OpenGL group uniforms
+  together, then rebuild every `.qsb` pack with `tools/build_rhi_shaders.py`.
+- The merged-group shader evaluates each member's own outline and fades its tint over the fade distance outside that
+  outline, replacing the single `uTint` mix in `group.frag` and `gpu.GLASS_GROUP`.
+- Remove `tint` and `tintAmount` from `_mergeKey` so differently tinted liquid panes can share a group; lens, blur,
+  bevel, edge and the other look fields still have to match. Frost never merges, so glass kinds stay separate.
+  The CPU tier never merges and does not need a matching per-member path.
+- Extend `tests/test_rhi.py` packing checks and add a GPU rendering case with two tinted panes melting together
+  without one tint swallowing the other.
 
 ## More
 

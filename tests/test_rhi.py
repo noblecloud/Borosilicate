@@ -64,6 +64,18 @@ def test_group_shadow_early_out_and_edge_fan_sources():
 			assert weight in block
 
 
+def test_group_field_facing_melt_sources():
+	from borosilicate import gpu
+	group = (rhi.SHADER_DIR / 'group.frag').read_text()
+	for src in (group, gpu.GLASS_GROUP):
+		# Each member contributes an outward normal and each pair's smooth-min width is scaled by
+		# how directly the two edges face each other; aligned normals reduce the width to zero.
+		assert 'vec2 boxNormal(' in src and 'vec2 memberNormal(' in src
+		assert 'float facing = k > 0.0 ? clamp(0.5 - 0.5 * dot(n[i], n[j]), 0.0, 1.0) : 0.0;' in src
+		assert 'smin(d[i], d[j], k * facing)' in src
+		assert 'smin(d[i], d[j], gu.uK' not in src and 'smin(d[i], d[j], uK' not in src
+
+
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
 	         'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb']
@@ -644,6 +656,52 @@ def _render(app, panes, gpu, *, tier=None, merge=False):
 	view.deleteLater()
 	app.processEvents()
 	return imageToArray(image) * 255.0, used, failure
+
+
+def _render_merged_flat(app, panes, *, tier='rhi', squircle=True):
+	backdrop = QImage(W, H, QImage.Format.Format_RGBA8888)
+	backdrop.fill(QColor(30, 40, 50, 255))
+	view = GlassView(backdrop, use_gpu=True, merge=True, merge_distance=80, gpu_tier=tier)
+	view.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	if view._gl is not None:
+		view._gl.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+	view.resize(W, H)
+	for rect, radius in panes:
+		view.addPane(QRectF(*rect), STYLE, radius=radius, squircle=squircle)
+	view.show()
+	for _ in range(6):
+		app.processEvents()
+	used, failure = view.gpu_tier, view._gpu_failure
+	image = view.grabImage()
+	image.setDevicePixelRatio(1.0)
+	array = imageToArray(image) * 255.0
+	view.close()
+	view.deleteLater()
+	app.processEvents()
+	return array, used, failure
+
+
+@pytest.mark.parametrize('squircle', [False, True])
+def test_rhi_facing_melt_keeps_overlap_outline_and_bridges_gap(app, squircle):
+	_need_rhi(app)
+	background = np.array((30.0, 40.0, 50.0), np.float32)
+	# A pane contained inside another, and two identical panes: their aligned edge normals give a zero
+	# melt width, so the outline is exactly the union rather than a k/4-smoothed swell above the top edge.
+	for label, panes in (
+		('contained', [((140, 100, 200, 140), 30), ((200, 110, 80, 80), 20)]),
+		('duplicate', [((140, 100, 200, 140), 30), ((140, 100, 200, 140), 30)]),
+	):
+		array, used, failure = _render_merged_flat(app, panes, squircle=squircle)
+		if used != 'rhi':
+			pytest.skip(f'RHI tier could not start: {failure or "unknown"}')
+		assert np.abs(array[96, 240] - background).max() < 1.0, f'{label} swelled past its outline'
+		assert np.abs(array[170, 240] - background).max() > 5.0, f'{label} lost the glass face'
+	# Facing edges still melt: the midpoint of a 20 px gap is covered by the joined outline.
+	array, used, failure = _render_merged_flat(
+		app, [((100, 120, 120, 100), 30), ((240, 120, 120, 100), 30)], squircle=squircle)
+	if used != 'rhi':
+		pytest.skip(f'RHI tier could not start: {failure or "unknown"}')
+	assert np.abs(array[170, 230] - background).max() > 5.0
 
 
 def test_rhi_selected_automatically_and_resizes(app, monkeypatch):

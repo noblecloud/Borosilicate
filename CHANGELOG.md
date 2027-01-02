@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Facing-aware melt in merged liquid groups: the merged-group field (RHI `group.frag` and the OpenGL `GLASS_GROUP`)
+  now scales each pair's smooth-union width by how much the two member outlines face each other, using an analytic
+  outward normal per member: full width across opposed edges, zero when edges face the same way. Overlapping or
+  contained panes keep their own outline instead of swelling by up to `k/4`, while adjacent panes still bridge and
+  keep the measured pair-width fit. Rebuilt `group.frag.qsb`; added shader-source and RHI/OpenGL pixel tests and a
+  design note for per-shape tint in `docs/merging.md`.
 - GPU shadow and rim tuning: the merged-group shader now discards shadow-only pixels before the member-centroid
   and weight loop, so large shadow pads do not pay for eight member fields and exponentials per discarded pixel.
   Edge bleed now gathers a five-tap tangential fan around the rim instead of a single ray, spreading narrow

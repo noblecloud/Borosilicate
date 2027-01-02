@@ -62,6 +62,41 @@ def _check(app, panes, merge=False, tier=None, label='auto'):
 	assert diff < 4.0, f'{used}/CPU mean RGB difference {diff:.2f}/255 ({label})'
 
 
+def test_opengl_facing_melt_keeps_overlap_outline_and_bridges_gap(app):
+	_need_gl()
+	background = np.array((30.0, 40.0, 50.0), np.float32)
+
+	def render(panes):
+		backdrop = QImage(W, H, QImage.Format.Format_RGBA8888)
+		backdrop.fill(QColor(30, 40, 50, 255))
+		view = GlassView(backdrop, use_gpu=True, merge=True, merge_distance=80, gpu_tier='opengl')
+		view.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+		if view._gl is not None:
+			view._gl.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+		view.resize(W, H)
+		for rect, radius in panes:
+			view.addPane(QRectF(*rect), STYLE, radius=radius, squircle=True)
+		view.show()
+		for _ in range(6):
+			app.processEvents()
+		used, failure = view.gpu_tier, view._gpu_failure
+		image = view.grabImage()
+		image.setDevicePixelRatio(1.0)
+		array = imageToArray(image) * 255.0
+		view.close()
+		view.deleteLater()
+		app.processEvents()
+		if used != 'opengl':
+			pytest.skip(f'OpenGL tier could not start: {failure or "unknown"}')
+		return array
+
+	array = render([((140, 100, 200, 140), 30), ((200, 110, 80, 80), 20)])
+	assert np.abs(array[96, 240] - background).max() < 1.0
+	assert np.abs(array[170, 240] - background).max() > 5.0
+	array = render([((100, 120, 120, 100), 30), ((240, 120, 120, 100), 30)])
+	assert np.abs(array[170, 230] - background).max() > 5.0
+
+
 @pytest.mark.parametrize('label,panes,merge', CASES, ids=[case[0] for case in CASES])
 def test_gpu_matches_cpu(app, label, panes, merge):
 	_check(app, panes, merge=merge, label=label)

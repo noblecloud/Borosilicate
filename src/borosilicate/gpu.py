@@ -624,7 +624,7 @@ uniform float uRimGain;    // key rim multiplier (0 for the website base picture
 uniform float uFlip;
 uniform float uSnell[257];
 uniform int uCount;        // members in this group (1..8)
-uniform float uK[64];      // per-pair smooth-min width, device px: uK[i*8+j] (symmetric, 0 = plain union)
+uniform float uK[64];      // per-pair smooth-min width, device px: uK[i*8+j] (symmetric, 0 = plain union); scaled by edge facing in groupField
 uniform float uSquircle;   // 1 when any member uses squircle corners
 uniform vec4 uRects[8];    // member: left, top, width, height, device px
 uniform vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
@@ -679,20 +679,58 @@ float memberField(vec2 px, int i, int bevel) {
     return boxDistance(f, half_, bevel == 1 ? rr.y : rr.x, rr.z);
 }
 
+// Outward unit gradient of boxDistance at the same point and corner settings.
+vec2 boxNormal(vec2 f, vec2 half_, float r, float squircle) {
+    vec2 q = abs(f) - half_ + r;
+    vec2 m = max(q, 0.0);
+    float sq = (squircle > 0.5 && r < min(half_.x, half_.y)) ? 1.0 : 0.0;
+    vec2 sg = vec2(f.x < 0.0 ? -1.0 : 1.0, f.y < 0.0 ? -1.0 : 1.0);
+    vec2 g;
+    if (max(q.x, q.y) > 0.0) {
+        if (sq > 0.5) {
+            float outer = sqrt(sqrt(m.x * m.x * m.x * m.x + m.y * m.y * m.y * m.y));
+            float o3 = outer * outer * outer;
+            g = o3 > 1e-8 ? vec2(m.x * m.x * m.x, m.y * m.y * m.y) / o3 : vec2(0.0);
+        } else {
+            float len = length(m);
+            g = len > 1e-8 ? m / len : vec2(0.0);
+        }
+    } else {
+        g = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    }
+    g *= sg;
+    float len = length(g);
+    return len > 1e-8 ? g / len : vec2(0.0);
+}
+
+vec2 memberNormal(vec2 px, int i, int bevel) {
+    vec4 rc = uRects[i];
+    vec4 rr = uRadii[i];
+    vec2 half_ = rc.zw * 0.5;
+    vec2 f = px - rc.xy - half_;
+    return boxNormal(f, half_, bevel == 1 ? rr.y : rr.x, rr.z);
+}
+
 float groupField(vec2 px, int bevel) {
-    // min over every pair's smooth-min: order-independent, matches the pair fits, and never dips more than k/4
-    // below the nearest member (a chained smin depends on member order and can dip k/2).
+    // Min over every pair's smooth-min: order-independent, matches the pair fits, and never dips more than k/4
+    // below the nearest member (a chained smin depends on member order and can dip k/2). Each pair's width is
+    // scaled by how much its two edges face each other: full for opposed normals across a gap, zero for aligned
+    // normals where one pane lies over another, so overlapping panes keep their own outlines instead of swelling.
     float d[8];
+    vec2 n[8];
     for (int i = 0; i < 8; i++) {
         if (i >= uCount) break;
         d[i] = memberField(px, i, bevel);
+        n[i] = memberNormal(px, i, bevel);
     }
     float v = d[0];
     for (int i = 0; i < 8; i++) {
         if (i >= uCount) break;
         for (int j = i + 1; j < 8; j++) {
             if (j >= uCount) break;
-            v = min(v, smin(d[i], d[j], uK[i * 8 + j]));
+            float k = uK[i * 8 + j];
+            float facing = k > 0.0 ? clamp(0.5 - 0.5 * dot(n[i], n[j]), 0.0, 1.0) : 0.0;
+            v = min(v, smin(d[i], d[j], k * facing));
         }
     }
     return v;

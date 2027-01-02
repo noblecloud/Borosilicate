@@ -255,9 +255,11 @@ launch.
 - **Kernel (`mergeK`, `mergePairs`)**: for each linked pair with `g = max(dx, dy)`,
   `k = min(M, M² / (2·(M − g)))`. The shader evaluates `min_{i<j} smin(d_i, d_j, k_ij)` with a per-pair 8×8 kernel
   matrix (`uK[64]`), order-independent, matches the pair fits, and never dips more than `k_max/4` below the nearest
-  member, so the bbox margin stays `ceil(k_max/4) + 4`. A bridge exists for `g < M/2`, matching Apple's threshold;
-  `k` is capped at `M` for `g ≥ M/2` and jumps to 0 at `g = M` (no fade yet, so the outline can pop crossing that
-  threshold); `k = 0` pairs are a plain `min`.
+  member, so the bbox margin stays `ceil(k_max/4) + 4`. Each pair's `k` is scaled per pixel by
+  `clamp(0.5 - 0.5·dot(n_i, n_j), 0, 1)` on the members' analytic outward normals: full across opposed edges, zero
+  where edges face the same way, so overlapping panes keep their own outline instead of swelling. A bridge exists
+  for `g < M/2`, matching Apple's threshold; `k` is capped at `M` for `g ≥ M/2` and jumps to 0 at `g = M` (no fade
+  yet, so the outline can pop crossing that threshold); `k = 0` pairs are a plain `min`.
 - **One pass per group (`_group`, `GLASS_GROUP`)**: the group's union bbox is scissored (grown by
   `ceil(k_max/4) + 4`). One framebuffer copy + one mip chain for the whole group, then one full-screen quad whose
   fragment shader evaluates the pairwise smooth-min over up to eight member rounded-rect SDFs (uniform
