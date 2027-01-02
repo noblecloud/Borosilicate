@@ -82,11 +82,16 @@ picture.
 
 `borosilicate-demo` (or `python examples/demo.py`) opens a showcase window: a generated wallpaper, a glass sidebar and
 four sections (Controls, Containers, Displays and an interactive Glass lab with draggable panes), a light/dark
-toggle and a status line naming the renderer tier.
+toggle, a rendering-style picker and a `Tune…` panel for the active style, and a status line naming the renderer tier
+and style. The styles are `Borosilicate` (the current demo material, default), `System` (native desktop system glass),
+`LevityDash`, `Bilal`, `Unzoid`, `Prism` and `Frosted`, each with light and dark variants. The Tune panel adjusts the
+active style's blur, bevel, bend, dispersion, middle dispersion, tint amount, haze, shine, saturation and rim frost
+live; values are kept per style across appearance and tier switches, and Reset restores the style defaults.
 
 ```sh
 borosilicate-demo
 borosilicate-demo --dark --section lab
+borosilicate-demo --style system
 borosilicate-demo --cpu --shot demo.png    # 2x PNG offscreen, no window raised
 ```
 

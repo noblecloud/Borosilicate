@@ -6,14 +6,33 @@
     python examples/demo.py --section lab
 
 One window shows a generated wallpaper (no image files), a glass sidebar with four sections and a status line naming
-the renderer tier, the appearance and an interaction hint. `--dark` starts in the dark appearance, `--cpu` forces the
-CPU tier, `--shot PATH` renders a 2x PNG offscreen and exits without raising a window, and `--section NAME` opens one
-section (`controls`, `containers`, `displays` or `lab`).
+the renderer tier, the appearance, the rendering style and an interaction hint. `--dark` starts in the dark
+appearance, `--cpu` forces the CPU tier, `--style NAME` picks a rendering style, `--shot PATH` renders a 2x PNG
+offscreen and exits without raising a window, and `--section NAME` opens one section (`controls`, `containers`,
+`displays` or `lab`).
 
 The Controls, Containers and Displays pages are galleries of the public `borosilicate.controls` widgets over the
 wallpaper; every visible control is live. The Glass lab page is a `GlassView` with draggable panes: pick a look, drag
-panes, and tune blur, bevel, tint and merging from the panel. Panes and the chosen look are kept when the appearance
-or the renderer tier is switched.
+panes, and tune blur, bevel, tint and merging from the panel. Panes and the chosen look are kept when the appearance,
+rendering style or renderer tier is switched.
+
+## Rendering styles
+
+The sidebar's Style control (and `--style`) picks one material preset for both the window's `material` (sidebar,
+cards, buttons) and its `field` (fields and segmented tracks). Every style has light and dark variants:
+
+- **Borosilicate**: the current demo material — frosted light cards, dark lensed glass (the default).
+- **System**: native desktop system glass from the measured regular, field and dark materials.
+- **LevityDash**: the liquid card look LevityDash draws over its dashboards, with daylight and night values.
+- **Bilal**: a tinted hybrid look — soft wash, restrained rim and gentle lensing.
+- **Unzoid**: a clear, strongly lensed look with a wide bevel and lively colour split.
+- **Prism**: a crystal-clear look with a pronounced prismatic fringe.
+- **Frosted**: a soft frosted pane with a light wash and no lens.
+
+The sidebar's `Tune…` button opens a popover with sliders for the active style's blur, bevel, bend, dispersion,
+middle dispersion, tint amount, haze, shine, saturation and rim frost. Changes apply live to every glass control and
+are kept per style across appearance and renderer switches; Reset restores the style's defaults. The lab's own pane
+looks and sliders are separate and untouched by a style reset.
 """
 from __future__ import annotations
 
@@ -55,6 +74,136 @@ DEMO_GLASS_LIGHT = {'style': 'frost', 'blur': 0.02, 'tint': '#ffffff', 'tint-amo
 DEMO_GLASS_DARK = {'style': 'liquid', 'look': 'thin', 'tint': '#0e0e16', 'tint-amount': 0.35, 'blur': 0.0116, 'depth': 0.22,
                    'bend': 0.80, 'dispersion': 0.10, 'middle-dispersion': 0.15, 'saturate': 1.15, 'haze': 0.36, 'shine': 0.44}
 DEMO_FIELD_LIGHT = {'style': 'frost', 'blur': 0.02, 'tint': '#ffffff', 'tint-amount': 0.20}
+
+#: Rendering-style presets. Each entry has a short note and light/dark specs for the `material` (sidebar, cards,
+#: buttons) and `field` (fields, segmented tracks). Keys use the model's spec names (`tint-amount`, `depth`, ...).
+STYLE_PRESETS = {
+	'Borosilicate': {
+		'note': 'Current demo look: frosted light, dark lensed glass',
+		'material': {'light': dict(DEMO_GLASS_LIGHT), 'dark': dict(DEMO_GLASS_DARK)},
+		'field': {'light': dict(DEMO_FIELD_LIGHT), 'dark': dict(DEMO_GLASS_DARK)},
+	},
+	'System': {
+		'note': 'Native desktop system glass from the measured materials',
+		'material': {'light': dict(model.MATERIALS['regular']), 'dark': dict(model.MATERIALS['dark'])},
+		'field': {'light': dict(model.MATERIALS['field']), 'dark': dict(model.MATERIALS['dark'])},
+	},
+	'LevityDash': {
+		'note': 'The liquid card look LevityDash draws, day and night',
+		'material': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#d7dee7', 'tint-amount': 0.45, 'blur': 0.030,
+			          'depth': 0.15, 'bend': 1.0, 'dispersion': 0.45, 'middle-dispersion': 0.30, 'saturate': 1.30,
+			          'haze': 0.45, 'shine': 0.80},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0f131b', 'tint-amount': 0.70, 'blur': 0.007,
+			         'depth': 0.15, 'bend': 1.0, 'dispersion': 0.70, 'middle-dispersion': 0.35, 'saturate': 1.35,
+			         'haze': 0.55, 'shine': 0.55},
+		},
+		'field': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#dfe6ee', 'tint-amount': 0.32, 'blur': 0.026,
+			          'depth': 0.15, 'bend': 1.0, 'dispersion': 0.40, 'middle-dispersion': 0.25, 'saturate': 1.35,
+			          'haze': 0.38, 'shine': 0.80},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#111722', 'tint-amount': 0.60, 'blur': 0.007,
+			         'depth': 0.15, 'bend': 1.0, 'dispersion': 0.60, 'middle-dispersion': 0.30, 'saturate': 1.40,
+			         'haze': 0.45, 'shine': 0.60},
+		},
+	},
+	'Bilal': {
+		'note': 'Tinted hybrid: soft wash, restrained rim and gentle lensing',
+		'material': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#e8eef7', 'tint-amount': 0.24, 'blur': 0.018,
+			          'depth': 0.17, 'bend': 0.85, 'dispersion': 0.42, 'middle-dispersion': 0.30, 'saturate': 1.32,
+			          'haze': 0.24, 'shine': 0.95, 'blur-rim': 0.15},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0d1420', 'tint-amount': 0.44, 'blur': 0.016,
+			         'depth': 0.19, 'bend': 0.90, 'dispersion': 0.50, 'middle-dispersion': 0.30, 'saturate': 1.28,
+			         'haze': 0.34, 'shine': 0.80, 'blur-rim': 0.20},
+		},
+		'field': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#eef3fa', 'tint-amount': 0.26, 'blur': 0.014,
+			         'depth': 0.15, 'bend': 0.80, 'dispersion': 0.35, 'middle-dispersion': 0.20, 'saturate': 1.35,
+			         'haze': 0.20, 'shine': 0.90, 'blur-rim': 0.12},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#101826', 'tint-amount': 0.40, 'blur': 0.014,
+			         'depth': 0.16, 'bend': 0.85, 'dispersion': 0.42, 'middle-dispersion': 0.20, 'saturate': 1.30,
+			         'haze': 0.28, 'shine': 0.75, 'blur-rim': 0.16},
+		},
+	},
+	'Unzoid': {
+		'note': 'Clear, strongly lensed: wide bevel and lively colour split',
+		'material': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.10, 'blur': 0.004,
+			          'depth': 0.28, 'bend': 1.0, 'dispersion': 0.90, 'middle-dispersion': 0.55, 'saturate': 1.50,
+			          'haze': 0.06, 'shine': 1.15},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0c1018', 'tint-amount': 0.18, 'blur': 0.004,
+			         'depth': 0.30, 'bend': 1.0, 'dispersion': 1.00, 'middle-dispersion': 0.60, 'saturate': 1.50,
+			         'haze': 0.12, 'shine': 1.00},
+		},
+		'field': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.12, 'blur': 0.003,
+			          'depth': 0.22, 'bend': 1.0, 'dispersion': 0.75, 'middle-dispersion': 0.45, 'saturate': 1.50,
+			          'haze': 0.05, 'shine': 1.05},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0d111a', 'tint-amount': 0.20, 'blur': 0.003,
+			         'depth': 0.24, 'bend': 1.0, 'dispersion': 0.85, 'middle-dispersion': 0.50, 'saturate': 1.50,
+			         'haze': 0.10, 'shine': 0.95},
+		},
+	},
+	'Prism': {
+		'note': 'Crystal clear with a pronounced prismatic fringe',
+		'material': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#f5f9ff', 'tint-amount': 0.08, 'blur': 0.002,
+			          'depth': 0.22, 'bend': 1.0, 'dispersion': 1.25, 'middle-dispersion': 0.75, 'saturate': 1.35,
+			          'haze': 0.04, 'shine': 1.30},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0b0e16', 'tint-amount': 0.16, 'blur': 0.002,
+			         'depth': 0.24, 'bend': 1.0, 'dispersion': 1.15, 'middle-dispersion': 0.70, 'saturate': 1.35,
+			         'haze': 0.08, 'shine': 1.15},
+		},
+		'field': {
+			'light': {'style': 'liquid', 'look': 'thin', 'tint': '#ffffff', 'tint-amount': 0.10, 'blur': 0.002,
+			          'depth': 0.18, 'bend': 1.0, 'dispersion': 1.00, 'middle-dispersion': 0.55, 'saturate': 1.35,
+			          'haze': 0.04, 'shine': 1.20},
+			'dark': {'style': 'liquid', 'look': 'thin', 'tint': '#0c1019', 'tint-amount': 0.18, 'blur': 0.002,
+			         'depth': 0.20, 'bend': 1.0, 'dispersion': 0.95, 'middle-dispersion': 0.50, 'saturate': 1.35,
+			         'haze': 0.08, 'shine': 1.05},
+		},
+	},
+	'Frosted': {
+		'note': 'Soft frosted pane with a light wash and no lens',
+		'material': {
+			'light': {'style': 'frost', 'blur': 0.055, 'tint': '#ffffff', 'tint-amount': 0.28, 'shine': 0.85},
+			'dark': {'style': 'frost', 'blur': 0.050, 'tint': '#12141c', 'tint-amount': 0.42, 'shine': 0.65},
+		},
+		'field': {
+			'light': {'style': 'frost', 'blur': 0.040, 'tint': '#ffffff', 'tint-amount': 0.24, 'shine': 0.80},
+			'dark': {'style': 'frost', 'blur': 0.038, 'tint': '#12141c', 'tint-amount': 0.38, 'shine': 0.60},
+		},
+	},
+}
+STYLE_NAMES = tuple(STYLE_PRESETS)
+STYLE_ALIASES = {
+	'default': 'Borosilicate', 'current': 'Borosilicate', 'native': 'System', 'system-glass': 'System',
+	'systemglass': 'System', 'desktop': 'System', 'levity': 'LevityDash', 'levity-dash': 'LevityDash',
+	'ld': 'LevityDash', 'bilal-gursen': 'Bilal', 'bilalgursen': 'Bilal', 'unzoid-liquid': 'Unzoid',
+	'prism-clear': 'Prism', 'crystal': 'Prism', 'frost': 'Frosted', 'mr-fruit': 'Frosted',
+	'mrfruitdude': 'Frosted',
+}
+
+#: (spec key, label, low, high, step, format, liquid only) for the Tune popover sliders. Ranges are the model's
+#: accepted values (the lab and playground ranges); every value is clamped to them. `blur-rim` is the GPU rim frost.
+STYLE_PARAMS = (
+	('blur', 'Blur', 0.0, 0.06, 0.001, '{:.3f}', False),
+	('depth', 'Bevel', 0.02, 0.35, 0.01, '{:.2f}', True),
+	('bend', 'Bend', 0.0, 1.0, 0.02, '{:.2f}', True),
+	('dispersion', 'Dispersion', 0.0, 1.5, 0.02, '{:.2f}', True),
+	('middle-dispersion', 'Mid disp', 0.0, 2.0, 0.05, '{:.2f}', True),
+	('tint-amount', 'Tint', 0.0, 1.0, 0.01, '{:.2f}', False),
+	('haze', 'Haze', 0.0, 1.0, 0.01, '{:.2f}', True),
+	('shine', 'Shine', 0.0, 1.5, 0.05, '{:.2f}', False),
+	('saturate', 'Saturate', 0.5, 2.0, 0.05, '{:.2f}', True),
+	('blur-rim', 'Rim frost', 0.0, 1.0, 0.02, '{:.2f}', False),
+)
+STYLE_PARAM_KEYS = tuple(item[0] for item in STYLE_PARAMS)
+STYLE_PARAM_BY_KEY = {item[0]: item for item in STYLE_PARAMS}
+STYLE_PARAM_FIELDS = {'blur': 'blur', 'depth': 'depth', 'bend': 'bend', 'dispersion': 'dispersion',
+                      'middle-dispersion': 'middleDispersion', 'tint-amount': 'tintAmount', 'haze': 'haze',
+                      'shine': 'shine', 'saturate': 'saturate', 'blur-rim': 'blurRim'}
 
 #: (key, title, subtitle) for each section, in sidebar order.
 SECTIONS = (
@@ -108,6 +257,30 @@ def section_arg(value):
 	"""argparse type for `--section`."""
 	try:
 		return normalize_section(value)
+	except ValueError as error:
+		raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def normalize_style(name):
+	"""Map a style name or alias to one of `STYLE_NAMES`; raise ValueError for anything else."""
+	text = str(name or '').strip().casefold().replace('_', '-').replace(' ', '-')
+	for label in STYLE_NAMES:
+		if label.casefold() == text:
+			return label
+	alias = STYLE_ALIASES.get(text)
+	if alias is not None:
+		return alias
+	text = text.replace('-', '')
+	for label in STYLE_NAMES:
+		if label.casefold().replace('-', '') == text:
+			return label
+	raise ValueError(f'unknown style {name!r}; choose one of {", ".join(STYLE_NAMES)}')
+
+
+def style_arg(value):
+	"""argparse type for `--style`."""
+	try:
+		return normalize_style(value)
 	except ValueError as error:
 		raise argparse.ArgumentTypeError(str(error)) from None
 
@@ -651,12 +824,14 @@ class LabPage(QWidget):
 class DemoWindow(QWidget):
 	"""The Borosilicate demo window: sidebar navigation, four pages and a status line."""
 
-	def __init__(self, dark=False, use_gpu=True, section='controls', parent=None):
+	def __init__(self, dark=False, use_gpu=True, section='controls', style='Borosilicate', parent=None):
 		_ensure_ui_font()
 		super().__init__(parent)
 		self.dark = bool(dark)
 		self.use_gpu = bool(use_gpu)
 		self.section = normalize_section(section)
+		self.style = normalize_style(style)
+		self._style_params = {}
 		self._wallpaper = None
 		self._shell = None
 		self._lab_state = None
@@ -665,6 +840,10 @@ class DemoWindow(QWidget):
 		self._syncing = False
 		self._toast = None
 		self._popover = None
+		self._tune_popover = None
+		self._tune_sliders = {}
+		self._glass_bindings = []
+		self._tuning = False
 		self._menu = None
 		self._dialog = None
 		self._sheet = None
@@ -693,11 +872,27 @@ class DemoWindow(QWidget):
 
 	@property
 	def material(self):
-		return DEMO_GLASS_DARK if self.dark else DEMO_GLASS_LIGHT
+		preset = STYLE_PRESETS[self.style]
+		spec = preset['material']['dark' if self.dark else 'light']
+		return self._with_style_params(spec)
 
 	@property
 	def field(self):
-		return DEMO_GLASS_DARK if self.dark else DEMO_FIELD_LIGHT
+		preset = STYLE_PRESETS[self.style]
+		spec = preset['field']['dark' if self.dark else 'light']
+		return self._with_style_params(spec)
+
+	def _with_style_params(self, spec):
+		overrides = self._style_params.get(self.style)
+		result = dict(spec)
+		if overrides:
+			result.update(overrides)
+		return result
+
+	def style_params(self):
+		"""The active style's effective material parameters, keyed by their spec names."""
+		decoded = model.decode(self.material)
+		return {key: getattr(decoded, STYLE_PARAM_FIELDS[key]) for key in STYLE_PARAM_KEYS}
 
 	@property
 	def gpu_available(self):
@@ -760,6 +955,22 @@ class DemoWindow(QWidget):
 				self._sidebar_rows.append((row, labels[0], labels[1]))
 		sl.addSpacing(8)
 		sl.addStretch(1)
+		sl.addWidget(make_label(sidebar, 'Style', 11, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.74))
+		style_combo = GlassComboBox(sidebar, glass=self.field, radius=RADIUS_INPUT, size='sm')
+		style_combo.addItems(list(STYLE_NAMES))
+		style_combo.setCurrentText(self.style)
+		style_combo.setFixedWidth(196)
+		style_combo.setToolTip('Rendering style for the demo glass')
+		style_combo.currentTextChanged.connect(self._style_changed)
+		self._style_combo = style_combo
+		sl.addWidget(style_combo)
+		tune_button = GlassPushButton('Tune…', sidebar, glass=self.material, size='sm')
+		tune_button.setFixedWidth(196)
+		tune_button.setToolTip('Adjust the active style’s material parameters')
+		tune_button.clicked.connect(self._toggle_tune_popover)
+		self._tune_button = tune_button
+		sl.addWidget(tune_button)
+		sl.addSpacing(8)
 		sl.addWidget(make_label(sidebar, 'Appearance', 11, QFont.Weight.DemiBold, 'label', dark=self.dark, alpha=0.74))
 		theme = GlassSegmentedControl(['Light', 'Dark'], 1 if self.dark else 0, sidebar, glass=self.field, size='sm')
 		theme.setFixedSize(196, 28)
@@ -811,6 +1022,7 @@ class DemoWindow(QWidget):
 		self._style_sidebar_rows()
 		self._update_header()
 		self._update_status()
+		self._collect_glass_bindings()
 		QTimer.singleShot(0, self._sync_backdrops)
 
 	def _style_sidebar_rows(self):
@@ -1358,12 +1570,216 @@ class DemoWindow(QWidget):
 		self._activate(normalize_section(name))
 
 	def set_dark(self, dark):
-		"""Switch the light/dark appearance, keeping the section and the lab panes."""
+		"""Switch the light/dark appearance, keeping the section, style and the lab panes."""
 		dark = bool(dark)
 		if dark == self.dark:
 			return
 		self.dark = dark
 		self._build()
+
+	# --- rendering style and tune panel --------------------------------------------------------------------------
+
+	def _style_changed(self, text):
+		if self._syncing:
+			return
+		try:
+			style = normalize_style(text)
+		except ValueError:
+			return
+		if style != self.style:
+			QTimer.singleShot(0, lambda value=style: self.set_style(value))
+
+	def set_style(self, name):
+		"""Switch the rendering style, keeping the section, appearance, renderer tier and lab panes."""
+		style = normalize_style(name)
+		if style == self.style:
+			return
+		self.style = style
+		self._build()
+
+	def _collect_glass_bindings(self):
+		"""Record every glass widget and whether it follows the window's `material` or `field`."""
+		self._glass_bindings = []
+		if self._shell is None:
+			return
+		material, field = self.material, self.field
+		for widget in self._shell.findChildren(QWidget):
+			if not callable(getattr(widget, 'setGlass', None)):
+				continue
+			try:
+				prop = widget.property('glass')
+			except RuntimeError:
+				continue
+			if prop in (None, '', 'off', 'none', 'false', False):
+				continue
+			if isinstance(prop, dict):
+				role = 'field' if prop == field and prop != material else 'material'
+			elif isinstance(prop, str):
+				role = 'field' if prop.casefold() == 'field' else 'material'
+			else:
+				continue
+			self._glass_bindings.append((widget, role))
+
+	def _bind_glass(self, widget, role):
+		self._glass_bindings.append((widget, role))
+
+	def _apply_style_specs(self):
+		"""Push the active style (with tuned parameters) to every bound glass control, live."""
+		material, field = self.material, self.field
+		for widget, role in list(self._glass_bindings):
+			try:
+				spec = field if role == 'field' else material
+				if widget.property('glass') != spec:
+					widget.setGlass(spec)
+			except RuntimeError:
+				continue
+		for surface in self._surfaces:
+			try:
+				surface.update()
+			except RuntimeError:
+				continue
+
+	def set_style_param(self, key, value):
+		"""Set one material parameter on the active style (clamped to its valid range); returns the clamped value."""
+		if key not in STYLE_PARAM_BY_KEY:
+			raise ValueError(f'unknown style parameter {key!r}; choose one of {", ".join(STYLE_PARAM_KEYS)}')
+		_, _, low, high, _, _, _ = STYLE_PARAM_BY_KEY[key]
+		try:
+			number = float(value)
+		except (TypeError, ValueError) as error:
+			raise ValueError(f'style parameter {key!r} must be a number, not {value!r}') from error
+		if not math.isfinite(number):
+			raise ValueError(f'style parameter {key!r} must be finite, not {value!r}')
+		number = max(low, min(high, number))
+		preset = STYLE_PRESETS[self.style]
+		base = preset['material']['dark' if self.dark else 'light']
+		default = getattr(model.decode(base), STYLE_PARAM_FIELDS[key])
+		overrides = self._style_params.setdefault(self.style, {})
+		if abs(number - default) < 1e-9:
+			overrides.pop(key, None)
+		else:
+			overrides[key] = round(number, 4)
+		if not overrides:
+			self._style_params.pop(self.style, None)
+		self._apply_style_specs()
+		return number
+
+	def reset_style_params(self):
+		"""Restore the active style's default material parameters; lab panes and their looks are untouched."""
+		self._style_params.pop(self.style, None)
+		self._apply_style_specs()
+		self._sync_tune_sliders()
+
+	def _toggle_tune_popover(self):
+		pop = getattr(self, '_tune_popover', None)
+		visible = False
+		if pop is not None:
+			try:
+				visible = pop.isVisible()
+			except RuntimeError:
+				visible = False
+			self._close_tune_popover()
+		if visible:
+			return
+		self._show_tune_popover()
+
+	def _show_tune_popover(self):
+		page = self._stack.currentWidget() if getattr(self, '_stack', None) is not None else None
+		surface = getattr(page, 'surface', None)
+		if surface is None:
+			return
+		pop = GlassPopover(surface, glass=self.material, radius=18)
+		pop.setFixedSize(320, 452)
+		layout = QVBoxLayout(pop)
+		layout.setContentsMargins(16, 12, 16, 12)
+		layout.setSpacing(2)
+		layout.addWidget(make_label(pop, f'Tune · {self.style}', 14, QFont.Weight.DemiBold, 'label', dark=self.dark))
+		layout.addWidget(make_label(pop, STYLE_PRESETS[self.style]['note'], 11, QFont.Weight.Normal, 'label',
+		                            dark=self.dark, wrap=True, alpha=0.72))
+		layout.addSpacing(4)
+		liquid = model.decode(self.material).style == 'liquid'
+		self._tune_sliders = {}
+		for key, title, low, high, step, fmt, liquid_only in STYLE_PARAMS:
+			row = QWidget(pop)
+			row_layout = QHBoxLayout(row)
+			row_layout.setContentsMargins(0, 0, 0, 0)
+			row_layout.setSpacing(6)
+			name = make_label(row, title, 11, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.76)
+			name.setFixedWidth(78)
+			row_layout.addWidget(name)
+			slider = GlassSlider(Qt.Orientation.Horizontal, row, glass=self.material)
+			slider.setRange(0, int(round((high - low) / step)))
+			slider.setFixedHeight(24)
+			slider.setAccessibleName(title)
+			row_layout.addWidget(slider, 1)
+			value = make_label(row, '', 10, QFont.Weight.Medium, 'label', dark=self.dark, alpha=0.76)
+			value.setFixedWidth(40)
+			value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+			row_layout.addWidget(value)
+			slider.valueChanged.connect(lambda raw, k=key: self._tune_changed(k, raw))
+			if liquid_only and not liquid:
+				slider.setEnabled(False)
+			self._tune_sliders[key] = (slider, value, low, step, fmt)
+			layout.addWidget(row)
+			self._bind_glass(slider, 'material')
+		if not liquid:
+			layout.addWidget(make_label(pop, 'Liquid-only sliders apply when the active material is liquid.',
+			                            10, QFont.Weight.Normal, 'label', dark=self.dark, wrap=True, alpha=0.66))
+		layout.addSpacing(4)
+		reset = GlassPushButton('Reset', pop, glass=self.material, size='sm')
+		done = GlassPushButton('Done', pop, glass=self.material, size='sm')
+		reset.clicked.connect(self.reset_style_params)
+		done.clicked.connect(pop.hideAnimated)
+		layout.addWidget(hrow(reset, None, done, spacing=6))
+		for widget in (pop, reset, done):
+			self._bind_glass(widget, 'material')
+		self._tune_popover = pop
+		self._sync_tune_sliders()
+		anchor = getattr(self, '_tune_button', None)
+		if anchor is not None:
+			pos = surface.mapFrom(self, anchor.mapTo(self, QPoint(anchor.width() + 8, 0)))
+		else:
+			pos = QPoint(10, 100)
+		x = max(10, min(pos.x(), surface.width() - pop.width() - 10))
+		y = max(10, min(pos.y() - 24, surface.height() - pop.height() - 10))
+		pop.move(x, y)
+		pop.showAnimated()
+
+	def _close_tune_popover(self):
+		pop = getattr(self, '_tune_popover', None)
+		self._tune_popover = None
+		self._tune_sliders = {}
+		if pop is not None:
+			try:
+				pop.hideAnimated()
+				pop.deleteLater()
+			except RuntimeError:
+				pass
+
+	def _sync_tune_sliders(self):
+		if not getattr(self, '_tune_sliders', None):
+			return
+		decoded = model.decode(self.material)
+		self._tuning = True
+		try:
+			for key, (slider, label, low, step, fmt) in self._tune_sliders.items():
+				value = getattr(decoded, STYLE_PARAM_FIELDS[key])
+				slider.blockSignals(True)
+				slider.setValue(max(0, min(slider.maximum(), int(round((value - low) / step)))))
+				slider.blockSignals(False)
+				label.setText(fmt.format(value))
+		finally:
+			self._tuning = False
+
+	def _tune_changed(self, key, raw):
+		if self._tuning:
+			return
+		entry = self._tune_sliders.get(key)
+		if entry is None:
+			return
+		_, label, low, step, fmt = entry
+		value = self.set_style_param(key, low + raw * step)
+		label.setText(fmt.format(value))
 
 	def request_gpu(self, use_gpu):
 		"""Ask for a renderer tier after the current signal handler returns."""
@@ -1401,7 +1817,7 @@ class DemoWindow(QWidget):
 			if self.use_gpu and self._gpu_available:
 				engine[-1] += ' (GPU fallback)'
 		appearance = 'Dark' if self.dark else 'Light'
-		parts = ['Engine: ' + '  ·  '.join(engine), f'Appearance: {appearance}', HINTS[self.section]]
+		parts = ['Engine: ' + '  ·  '.join(engine), f'Appearance: {appearance}', f'Style: {self.style}', HINTS[self.section]]
 		self._status_label.setText('  ·  '.join(parts))
 
 	# --- toast and backdrops --------------------------------------------------------------------------------------
@@ -1438,6 +1854,7 @@ class DemoWindow(QWidget):
 			except RuntimeError:
 				pass
 		self._close_popover()
+		self._close_tune_popover()
 		self._close_dialog()
 		self._close_sheet()
 		if self._menu is not None:
@@ -1524,6 +1941,8 @@ def build_parser():
 	parser.add_argument('--shot', metavar='PATH', help='render a 2x PNG offscreen and exit without raising a window')
 	parser.add_argument('--section', metavar='NAME', type=section_arg, default='controls',
 	                    help='section to open: controls, containers, displays or lab (default: controls)')
+	parser.add_argument('--style', metavar='NAME', type=style_arg, default='Borosilicate',
+	                    help='rendering style: ' + ', '.join(STYLE_NAMES) + ' (default: Borosilicate)')
 	return parser
 
 
@@ -1535,7 +1954,7 @@ def main(argv=None):
 	app = QApplication.instance() or QApplication(sys.argv[:1])
 	from PySide6.QtGui import QGuiApplication
 	use_gpu = (not args.cpu) and QGuiApplication.platformName() not in ('offscreen', 'minimal')
-	window = DemoWindow(dark=args.dark, use_gpu=use_gpu, section=args.section)
+	window = DemoWindow(dark=args.dark, use_gpu=use_gpu, section=args.section, style=args.style)
 	if args.shot:
 		window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
 		window.show()

@@ -11,6 +11,7 @@ quiet wordmark, a glass sidebar and four sections.
 ```sh
 borosilicate-demo                             # the showcase app
 borosilicate-demo --dark --section lab        # dark appearance, open the Glass lab
+borosilicate-demo --style system              # native desktop system glass
 borosilicate-demo --cpu --shot out.png        # render a 2x PNG offscreen and exit
 python -m borosilicate.demo                   # the same, without the script
 python examples/demo.py                       # from a checkout without installing
@@ -21,6 +22,7 @@ python examples/demo.py                       # from a checkout without installi
 | `--dark` | Start in the dark appearance. The sidebar's Light/Dark control switches it live. |
 | `--cpu` | Force the CPU tier. The lab's renderer control switches between GPU and CPU when a GPU tier is available. |
 | `--section NAME` | Open one section: `controls`, `containers`, `displays` or `lab` (default `controls`). |
+| `--style NAME` | Rendering style: `Borosilicate`, `System`, `LevityDash`, `Bilal`, `Unzoid`, `Prism` or `Frosted` (default `Borosilicate`; aliases such as `default`, `native`, `levity` are accepted). |
 | `--shot PATH` | Render the window to a 2x PNG offscreen and exit; the window is never shown or activated. |
 
 - **Controls**: buttons (sizes, variants, styles, shapes, special bezels and a cluster), search and text fields, a
@@ -30,11 +32,24 @@ python examples/demo.py                       # from a checkout without installi
 - **Displays**: a weather tile, stat tiles with sparklines, a chart card with a shuffle button, and media controls.
 - **Glass lab**: draggable glass panes over the wallpaper. Click a pane to select it, pick a look (`Thin`, `Liquid`,
   `Frost` or `Metaball`), tune blur, bevel and tint, toggle merging nearby panes (GPU tier) and switch between the GPU
-  and CPU tiers when the GPU tier is available. Add, remove and reset panes; the panes and look survive a theme or
-  renderer switch.
+  and CPU tiers when the GPU tier is available. Add, remove and reset panes; the panes and look survive a theme,
+  style or renderer switch.
+- **Rendering styles**: the sidebar Style picker (or `--style`) sets both the window material (sidebar, cards,
+  buttons) and field material (inputs, segmented tracks) in light and dark variants:
+  - **Borosilicate** (default): the current demo material — frosted light, dark lensed glass.
+  - **System**: native desktop system glass, built from the measured regular, field and dark materials.
+  - **LevityDash**: the liquid card look LevityDash draws over dashboards, with daylight and night values.
+  - **Bilal**: a tinted hybrid look with a soft wash and restrained rim.
+  - **Unzoid**: a clear, strongly lensed look with a wide bevel and lively colour split.
+  - **Prism**: crystal clear with a pronounced prismatic fringe.
+  - **Frosted**: a soft frosted pane with a light wash and no lens.
+- **Tune…**: a sidebar popover with sliders for the active style's blur, bevel, bend, dispersion, middle dispersion,
+  tint amount, haze, shine, saturation and rim frost. Sliders clamp to the model's valid ranges, update every glass
+  control live, keep values per style across appearance and renderer switches, and Reset restores the style's
+  defaults without touching the lab panes.
 
-Every control is a live widget. The status line names the renderer tier in use, the appearance and a hint for the
-current section. The app uses only the public `borosilicate` API and needs no extra dependencies.
+Every control is a live widget. The status line names the renderer tier in use, the appearance, the current style and
+a hint for the current section. The app uses only the public `borosilicate` API and needs no extra dependencies.
 
 ## Playground
 

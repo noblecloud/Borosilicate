@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Borosilicate demo from a checkout: python examples/demo.py [--dark] [--cpu] [--section NAME] [--shot PATH]"""
+"""Run the Borosilicate demo from a checkout: python examples/demo.py [--dark] [--cpu] [--style NAME] [--section NAME] [--shot PATH]"""
 from pathlib import Path
 import sys
 

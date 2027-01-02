@@ -402,3 +402,156 @@ def test_form_rows_share_a_label_column(window, app):
 	assert len(ys) == 1
 	controls = {widget.mapTo(window, QPoint(0, 0)).x() for widget in (page.findChildren(GlassSlider)[0], page.findChildren(GlassStepper)[0])}
 	assert len(controls) == 1
+
+
+def test_style_catalogue_has_light_and_dark_variants():
+	expected = {'Borosilicate', 'System', 'LevityDash', 'Bilal', 'Unzoid', 'Prism', 'Frosted'}
+	assert expected.issubset(set(demo.STYLE_NAMES))
+	assert demo.STYLE_NAMES[0] == 'Borosilicate'
+	for name in demo.STYLE_NAMES:
+		preset = demo.STYLE_PRESETS[name]
+		assert preset['note']
+		for role in ('material', 'field'):
+			for appearance in ('light', 'dark'):
+				spec = preset[role][appearance]
+				assert isinstance(spec, dict)
+				glass = demo.model.decode(spec)
+				assert glass is not None
+				for key, _, low, high, _, _, _ in demo.STYLE_PARAMS:
+					value = getattr(glass, demo.STYLE_PARAM_FIELDS[key])
+					assert low <= value <= high, f'{name} {role} {appearance} {key}={value}'
+			assert preset[role]['light'] != preset[role]['dark'], f'{name} {role} has no light/dark difference'
+	# The lookup normalizes case, spaces, dashes and aliases.
+	assert demo.normalize_style('default') == 'Borosilicate'
+	assert demo.normalize_style('system glass') == 'System'
+	assert demo.normalize_style('levity-dash') == 'LevityDash'
+	assert demo.normalize_style('unzoid') == 'Unzoid'
+	with pytest.raises(ValueError):
+		demo.normalize_style('not-a-style')
+
+
+def test_set_style_changes_material_and_field_and_keeps_section(window, app):
+	window.set_section('lab')
+	app.processEvents()
+	before_material = dict(window.material)
+	before_field = dict(window.field)
+	before_panes = [dict(entry, rect=list(entry['rect'])) for entry in window._pages['lab'].state['panes']]
+	window.set_style('System')
+	for _ in range(4):
+		app.processEvents()
+	assert window.style == 'System'
+	assert window.material != before_material
+	assert window.field != before_field
+	assert window.section == 'lab'
+	assert window._style_combo.currentText() == 'System'
+	assert 'Style: System' in window._status_label.text()
+	after_panes = [dict(entry, rect=list(entry['rect'])) for entry in window._pages['lab'].state['panes']]
+	assert after_panes == before_panes
+	# The sidebar combo switches style too, deferred to the next event loop turn like the appearance toggle.
+	window._style_combo.setCurrentText('Prism')
+	for _ in range(4):
+		app.processEvents()
+	assert window.style == 'Prism'
+	assert window.section == 'lab'
+	assert 'Style: Prism' in window._status_label.text()
+	# Appearance and tier switches keep the chosen style.
+	window.set_dark(True)
+	app.processEvents()
+	assert window.style == 'Prism'
+	assert 'Style: Prism' in window._status_label.text()
+	assert 'Appearance: Dark' in window._status_label.text()
+
+
+def test_tune_panel_changes_param_live_and_resets(window, app):
+	window.set_section('lab')
+	app.processEvents()
+	lab = window._pages['lab']
+	window._tune_button.click()
+	for _ in range(8):
+		app.processEvents()
+	pop = window._tune_popover
+	assert isinstance(pop, GlassPopover) and pop.isVisible()
+	assert set(window._tune_sliders) == set(demo.STYLE_PARAM_KEYS)
+	# The popover stays inside the window and the tune sliders are compact.
+	geo = pop.geometry()
+	page_surface = window._pages['lab'].surface
+	assert geo.left() >= 0 and geo.top() >= 0
+	assert geo.right() <= page_surface.width() and geo.bottom() <= page_surface.height()
+	base_blur = window.material['blur']
+	slider = window._tune_sliders['blur'][0]
+	slider.setValue(slider.value() + 10)
+	for _ in range(4):
+		app.processEvents()
+	new_blur = round(base_blur + 10 * 0.001, 4)
+	assert window.material['blur'] == pytest.approx(new_blur)
+	assert window.field['blur'] == pytest.approx(new_blur)
+	assert window.style_params()['blur'] == pytest.approx(new_blur)
+	assert window._tune_sliders['blur'][1].text() == f'{new_blur:.3f}'
+	# A control on a page and the lab panel card both follow the parameter live.
+	bound = [(widget, role) for widget, role in window._glass_bindings if role == 'material']
+	assert any(widget.property('glass').get('blur') == pytest.approx(new_blur) for widget, _ in bound)
+	assert lab.panel.property('glass').get('blur') == pytest.approx(new_blur)
+	# Overrides survive an appearance switch and stay per style.
+	window.set_dark(True)
+	for _ in range(4):
+		app.processEvents()
+	assert window.material['blur'] == pytest.approx(new_blur)
+	window.set_style('Unzoid')
+	app.processEvents()
+	assert abs(window.material['blur'] - new_blur) > 1e-6
+	window.set_style('Borosilicate')
+	app.processEvents()
+	window.set_dark(False)
+	for _ in range(4):
+		app.processEvents()
+	assert window.material['blur'] == pytest.approx(new_blur)
+	# Reset restores the style's own material but leaves the lab panes alone.
+	window.set_section('lab')
+	app.processEvents()
+	panes_before = [dict(entry, rect=list(entry['rect'])) for entry in window._pages['lab'].state['panes']]
+	window._toggle_tune_popover()
+	for _ in range(8):
+		app.processEvents()
+	reset = next(button for button in window._tune_popover.findChildren(GlassPushButton) if button.text() == 'Reset')
+	reset.click()
+	for _ in range(4):
+		app.processEvents()
+	assert window.material['blur'] == pytest.approx(base_blur)
+	assert window.field['blur'] == pytest.approx(base_blur)
+	assert 'blur' not in window._style_params.get('Borosilicate', {})
+	assert window._tune_sliders['blur'][1].text() == f'{base_blur:.3f}'
+	panes_after = [dict(entry, rect=list(entry['rect'])) for entry in window._pages['lab'].state['panes']]
+	assert panes_after == panes_before
+
+
+def test_style_param_clamping_and_unknowns(window):
+	assert window.set_style_param('blur', 99.0) == pytest.approx(0.06)
+	assert window.material['blur'] == pytest.approx(0.06)
+	assert window.set_style_param('depth', -5.0) == pytest.approx(0.02)
+	assert window.material['depth'] == pytest.approx(0.02)
+	window.reset_style_params()
+	assert 'Borosilicate' not in window._style_params
+	assert window.material == demo.DEMO_GLASS_LIGHT
+	with pytest.raises(ValueError):
+		window.set_style_param('no-such-param', 1.0)
+	with pytest.raises(ValueError):
+		window.set_style_param('blur', float('nan'))
+	with pytest.raises(ValueError):
+		window.set_style('not-a-style')
+
+
+def test_cli_parses_style_aliases():
+	parser = demo.build_parser()
+	assert parser.parse_args(['--style', 'system']).style == 'System'
+	assert parser.parse_args(['--style', 'default']).style == 'Borosilicate'
+	assert parser.parse_args(['--style', 'levity']).style == 'LevityDash'
+	with pytest.raises(SystemExit):
+		parser.parse_args(['--style', 'not-a-style'])
+
+
+def test_shot_cli_style(tmp_path, app):
+	out = tmp_path / 'frosted.png'
+	done = _run(['-m', 'borosilicate.demo', '--cpu', '--style', 'frosted', '--shot', str(out)])
+	assert done.returncode == 0, done.stderr
+	assert out.exists() and out.stat().st_size > 100_000
+	_assert_not_blank(QImage(str(out)))

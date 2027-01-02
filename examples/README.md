@@ -6,7 +6,7 @@ backdrops are generated with QPainter in `_common.py`, so there are no image fil
 
 | Example | What it shows |
 | --- | --- |
-| `demo.py` | The showcase app: glass sidebar, Controls, Containers, Displays and an interactive Glass lab over a generated wallpaper, with light/dark and GPU/CPU switches. |
+| `demo.py` | The showcase app: glass sidebar, Controls, Containers, Displays and an interactive Glass lab over a generated wallpaper, with light/dark, rendering-style and GPU/CPU switches plus a live style Tune panel. |
 | `calculator.py` | A simple working calculator: glass display and 4x5 keypad, keyboard input and button press physics. |
 | `todo.py` | A simple to-do app: add tasks, tick them off, filter All/Open/Done and clear finished items. |
 | `music.py` | A small music player: album art, transport buttons, seek and volume sliders, shuffle/repeat and a playlist. |
@@ -29,8 +29,9 @@ python examples/demo.py --cpu --shot demo.png         # 2x PNG, no window raised
 ```
 
 `demo.py` is the showcase app: a generated wallpaper, a glass sidebar and four sections (Controls, Containers, Displays
-and an interactive Glass lab), a light/dark toggle, a status line with the renderer tier, and `--dark`, `--cpu`,
-`--section NAME` and `--shot PATH`. See [Tools](../docs/tools.md#demo-app) for the options.
+and an interactive Glass lab), a light/dark toggle, a rendering-style picker and `Tune…` panel for the active style,
+a status line with the renderer tier and style, and `--dark`, `--cpu`, `--style NAME`, `--section NAME` and
+`--shot PATH`. See [Tools](../docs/tools.md#demo-app) for the options.
 
 `media_player`, `weather`, `settings` and `photo_viewer` use the CPU tier (`use_gpu=False`) so their screenshots match
 anywhere; drop that argument to draw them on the GPU. `calculator`, `todo` and `music` use `GlassSurface` and run on
