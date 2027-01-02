@@ -231,11 +231,15 @@ def test_pack_group_sweep_members_pairs_radii_and_bounds(member_count):
     style = model.Glass(style='liquid', tint=(0.2, 0.4, 0.6), tintAmount=0.3, depth=0.35)
     cards = []
     rects = []
+    styles = []
     for i in range(member_count):
         x, y = 10 + i * 40, 15 + (i % 2) * 30
         radius = 10 + i * 7
         squircle = i % 2 == 0
-        cards.append(Card(x, y, 90 - i * 4, 70 - i * 3, style=style, radius=radius, squircle=squircle))
+        member_style = model.Glass(style='liquid', tint=(0.1 + 0.1 * i, 0.4, 0.9 - 0.1 * i),
+                                   tintAmount=0.2 + 0.05 * i, depth=style.depth)
+        styles.append(member_style)
+        cards.append(Card(x, y, 90 - i * 4, 70 - i * 3, style=member_style, radius=radius, squircle=squircle))
         rects.append((x * 2.0, y * 2.0, (90 - i * 4) * 2.0, (70 - i * 3) * 2.0))
     pairs = {(i, i + 1): float(10 + i) for i in range(member_count - 1)}
     group = {'members': cards, 'rects': rects, 'k': max(pairs.values()), 'pairs': pairs}
@@ -269,9 +273,15 @@ def test_pack_group_sweep_members_pairs_radii_and_bounds(member_count):
         sharp = min(rad * 1.25, side * 0.5) if sq > 0.5 else rad
         turn = min(max(rad, depth), side * 0.5)
         assert _vec4(buf, radii_off + i * 16) == pytest.approx((sharp, turn, sq, 0.0))
+    tints_off = rhi.UNIFORM_OFFSETS['uTints']
+    for i, member_style in enumerate(styles):
+        assert _vec4(buf, tints_off + i * 16) == pytest.approx((*member_style.tint, member_style.tintAmount))
     for i in range(member_count, 8):
         assert _vec4(buf, rects_off + i * 16) == pytest.approx((0.0, 0.0, 0.0, 0.0))
         assert _vec4(buf, radii_off + i * 16) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+        assert _vec4(buf, tints_off + i * 16) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+    # group tint fades in device pixels: logical fade × dpr
+    assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra'])[3] == pytest.approx(model.MERGE_TINT_FADE * 2.0)
 
 
 # --- offscreen CPU pixel / parameter sweep ----------------------------------------------------------------

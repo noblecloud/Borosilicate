@@ -76,6 +76,22 @@ def test_group_field_facing_melt_sources():
 		assert 'smin(d[i], d[j], gu.uK' not in src and 'smin(d[i], d[j], uK' not in src
 
 
+def test_group_per_shape_tint_sources():
+	from borosilicate import gpu
+	group = (rhi.SHADER_DIR / 'group.frag').read_text()
+	for src in (group, gpu.GLASS_GROUP):
+		assert 'vec4 uTints[8];' in src
+		assert 'void adaptGroupTint(' in src
+		# each member's own outline weights its tint, fading out over the fade distance from uAdaptExtra.w
+		assert 'float tintFade = max(' in src and 'uAdaptExtra.w, 1.0);' in src
+		assert 'float w = clamp(1.0 - max(dm[i], 0.0) / tintFade, 0.0, 1.0);' in src
+		assert 'uTints[i].rgb' in src and 'uTints[i].a' in src
+		assert 'adaptGroupTint(ti, ai, toneMix, labels, veil, dim, clearKind);' in src
+	# every RHI shader repeats the uniform block, including those that do not read the tints
+	for path in sorted((rhi.SHADER_DIR).glob('*.frag')) + sorted((rhi.SHADER_DIR).glob('*.vert')):
+		assert 'vec4 uTints[8];' in path.read_text(), path.name
+
+
 def test_shader_packs_are_portable():
 	files = ['glass.vert.qsb', 'ground.frag.qsb', 'glass.frag.qsb', 'group.frag.qsb', 'frost.frag.qsb',
 	         'image.frag.qsb', 'capture.frag.qsb', 'measure.frag.qsb']
@@ -98,21 +114,22 @@ def test_shader_packs_are_portable():
 
 
 def test_uniform_layout_matches_qsb_reflection():
-	assert rhi.UNIFORM_BLOCK_SIZE == 5792
+	assert rhi.UNIFORM_BLOCK_SIZE == 5920
 	assert rhi.UNIFORM_OFFSETS == {
 		'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 		'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
 		'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
 		'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
 		'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368,
-		'uK': 4480, 'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776,
+		'uK': 4480, 'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776, 'uTints': 5792,
 	}
 	# std140 pads scalar array elements to 16 bytes; 257 Snell entries end at uK, 64 K entries at uRects.
 	assert rhi.UNIFORM_OFFSETS['uSnell'] + 257 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uK']
 	assert rhi.UNIFORM_OFFSETS['uK'] + 64 * rhi.SCALAR_ARRAY_STRIDE == rhi.UNIFORM_OFFSETS['uRects']
 	assert rhi.UNIFORM_OFFSETS['uRadii'] + 8 * 16 == rhi.UNIFORM_OFFSETS['uAdapt']
 	assert rhi.UNIFORM_OFFSETS['uAdapt'] + 16 == rhi.UNIFORM_OFFSETS['uAdaptExtra']
-	assert rhi.UNIFORM_OFFSETS['uAdaptExtra'] + 16 == rhi.UNIFORM_BLOCK_SIZE
+	assert rhi.UNIFORM_OFFSETS['uAdaptExtra'] + 16 == rhi.UNIFORM_OFFSETS['uTints']
+	assert rhi.UNIFORM_OFFSETS['uTints'] + 8 * 16 == rhi.UNIFORM_BLOCK_SIZE
 
 
 def _vec4(buf, offset):
@@ -162,10 +179,20 @@ def test_pack_glass_frost_ground_and_image():
 def test_pack_group():
 	buf = bytearray(rhi.UNIFORM_BLOCK_SIZE)
 	card = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
+	other = _Card(QRectF(10, 20, 100, 80), {'style': 'liquid', 'look': 'thin', 'tint': (0.2, 0.5, 0.9),
+	                                        'tint-amount': 0.55}, radius=20, squircle=True)
 	rects = [(20.0, 40.0, 200.0, 160.0), (260.0, 60.0, 120.0, 120.0)]
-	group = {'members': [card, card], 'rects': rects, 'k': 12.0, 'pairs': {(0, 1): 12.0}}
+	group = {'members': [card, other], 'rects': rects, 'k': 12.0, 'pairs': {(0, 1): 12.0}}
 	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uCard']) == pytest.approx((20.0, 40.0, 360.0, 160.0))
+	# the singular tint stays the first member's; per-member tints pack as eight vec4s (unused slots zero)
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uTint']) == pytest.approx((*card.style.tint, card.style.tintAmount))
+	tints_off = rhi.UNIFORM_OFFSETS['uTints']
+	assert _vec4(buf, tints_off) == pytest.approx((*card.style.tint, card.style.tintAmount))
+	assert _vec4(buf, tints_off + 16) == pytest.approx((*other.style.tint, other.style.tintAmount))
+	for slot in range(2, 8):
+		assert _vec4(buf, tints_off + slot * 16) == pytest.approx((0.0, 0.0, 0.0, 0.0))
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra'])[3] == pytest.approx(model.MERGE_TINT_FADE * 2.0)
 	# without a capture the group maps the full viewport at full resolution, as before
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uShape']) == pytest.approx((0.0, 0.0, 1.0 / W, 1.0 / H))
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uLens']) == pytest.approx((card.style.depth, card.style.bend, card.style.zoom, 1.0))
@@ -334,7 +361,8 @@ def test_pack_adaptive_uniforms_for_glass_frost_and_group():
 	         'k': 12.0, 'pairs': {(0, 1): 12.0}}
 	rhi.pack_group(buf, 0, group, 2.0, W, H, 0.0, 0.0)
 	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdapt']) == pytest.approx((0.5, 1.0, 0.25, 0.0))
-	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((1.0, 0.0, 0.0, 0.0))
+	# the group packs its tint fade in the spare uAdaptExtra.w slot, scaled by the device pixel ratio
+	assert _vec4(buf, rhi.UNIFORM_OFFSETS['uAdaptExtra']) == pytest.approx((1.0, 0.0, 0.0, model.MERGE_TINT_FADE * 2.0))
 	# no look packs zeros, so the default render path is unchanged
 	plain = _Card(QRectF(10, 20, 100, 80), STYLE, radius=20, squircle=True)
 	rhi.pack_glass(buf, 0, plain, 2.0, W, H, 1.0, 0.0)
@@ -414,6 +442,34 @@ def test_merge_key_includes_adaptive_look(app):
 	card.look = None
 	card.adaptiveKind = 'clear'
 	assert widget._mergeKey(card) != widget._mergeKey(cards[1])
+	widget.deleteLater()
+
+
+def test_merge_key_ignores_tint_but_not_other_style_fields(app):
+	from dataclasses import replace
+	from borosilicate import gpu
+	from render_pass_harness import Card, plan_passes
+	base = model.decode(STYLE)
+	red = replace(base, tint=(1.0, 0.1, 0.1), tintAmount=0.5)
+	blue = replace(base, tint=(0.1, 0.1, 1.0), tintAmount=0.2)
+	cards = [Card(20, 20, 80, 60, style=red), Card(110, 30, 70, 60, style=blue)]
+	for backend in ('rhi', 'opengl'):
+		plan = plan_passes(backend, cards, merge=True)
+		assert plan.merged_groups == 1 and plan.merged_members == 2, backend
+		# a non-tint style field still splits the run
+		split = plan_passes(backend, [cards[0], Card(110, 30, 70, 60, style=replace(blue, depth=blue.depth + 0.1))], merge=True)
+		assert split.merged_groups == 0 and split.unmerged == 2, backend
+	# both implementations key on Glass.mergeKey(), which drops tint and tint amount only
+	assert red.mergeKey() == blue.mergeKey()
+	assert red.mergeKey() == red.key()[:1] + red.key()[3:]
+	assert red.key() != blue.key()
+	red_spec = {'style': 'liquid', 'look': 'thin', 'tint': (1.0, 0.1, 0.1), 'tint-amount': 0.5}
+	blue_spec = {'style': 'liquid', 'look': 'thin', 'tint': (0.1, 0.1, 1.0), 'tint-amount': 0.2}
+	widget, widget_cards = _rhi_ground([((20, 20, 80, 60), 20, red_spec), ((110, 30, 70, 60), 20, blue_spec)])
+	assert widget._mergeKey(widget_cards[0]) == widget._mergeKey(widget_cards[1])
+	widget.merge = True
+	planner = type('P', (), {'merge': True, 'mergeDistance': 80.0})()
+	assert gpu.GpuGround._mergeKey(planner, widget_cards[0]) == gpu.GpuGround._mergeKey(planner, widget_cards[1])
 	widget.deleteLater()
 
 
@@ -666,8 +722,10 @@ def _render_merged_flat(app, panes, *, tier='rhi', squircle=True):
 	if view._gl is not None:
 		view._gl.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
 	view.resize(W, H)
-	for rect, radius in panes:
-		view.addPane(QRectF(*rect), STYLE, radius=radius, squircle=squircle)
+	for entry in panes:
+		rect, radius = entry[0], entry[1]
+		style = entry[2] if len(entry) > 2 else STYLE
+		view.addPane(QRectF(*rect), style, radius=radius, squircle=squircle)
 	view.show()
 	for _ in range(6):
 		app.processEvents()
@@ -702,6 +760,36 @@ def test_rhi_facing_melt_keeps_overlap_outline_and_bridges_gap(app, squircle):
 	if used != 'rhi':
 		pytest.skip(f'RHI tier could not start: {failure or "unknown"}')
 	assert np.abs(array[170, 230] - background).max() > 5.0
+
+
+@pytest.mark.parametrize('tier', ['rhi', 'opengl'])
+def test_merged_group_per_shape_tint_and_fade(app, tier):
+	if tier == 'rhi':
+		_need_rhi(app)
+	else:
+		_need_gl()
+	red = {'style': 'liquid', 'look': 'thin', 'tint': (1.0, 0.15, 0.15), 'tint-amount': 0.75}
+	blue = {'style': 'liquid', 'look': 'thin', 'tint': (0.15, 0.3, 1.0), 'tint-amount': 0.75}
+	panes = [((80, 120, 140, 100), 30, red), ((250, 120, 140, 100), 30, blue)]
+	array, used, failure = _render_merged_flat(app, panes, tier=tier)
+	if used != tier:
+		pytest.skip(f'{tier} tier could not start: {failure or "unknown"}')
+	y = 170
+	redness = lambda x: float(array[y, x, 0] - array[y, x, 2])
+	blueness = lambda x: float(array[y, x, 2] - array[y, x, 0])
+	# each pane keeps its own tint across its face, including next to the melted seam
+	assert redness(150) > 80.0
+	assert blueness(330) > 80.0
+	assert redness(218) > 80.0
+	assert blueness(252) > 80.0
+	# the tint fades out over its fade distance beyond its own outline: still present 5 px out,
+	# gone ~12 px out, so the other pane's colour owns the far side of the gap
+	assert redness(225) > 15.0 and redness(225) < redness(150) * 0.75
+	assert redness(232) < 15.0
+	assert blueness(245) > 15.0 and blueness(245) < blueness(330) * 0.9
+	assert blueness(238) < 35.0
+	# the gap itself is bridged (the merged outline covers the midpoint)
+	assert float(np.abs(array[y, 233] - np.array((30.0, 40.0, 50.0))).max()) > 5.0
 
 
 def test_rhi_selected_automatically_and_resizes(app, monkeypatch):

@@ -31,7 +31,8 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uRects[8];    // member: left, top, width, height (device px)
     vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
     vec4 uAdapt;      // adaptive look: tone mix (0 light, 1 dark), labels (0 dark, 1 light), veil, clear dim
-    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, unused
+    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, group tint fade (device px)
+    vec4 uTints[8];   // member tint: rgb, amount (merged groups)
 } gu;
 layout(binding = 1) uniform sampler2D uGround;
 layout(location = 0) in vec2 vPx;
@@ -152,6 +153,28 @@ vec2 memberNormal(vec2 px, int i, int bevel) {
     return boxNormal(f, half_, bevel == 1 ? rr.y : rr.x, rr.z);
 }
 
+// The adaptive look's tint transform (same rules as the single-pane shaders), applied per member.
+void adaptGroupTint(inout vec3 tint, inout float amount, float toneMix, float labels, float veil, float dim, float clearKind) {
+    vec3 darkTint = vec3(0.055, 0.055, 0.086);
+    vec3 lightTint = vec3(0.94, 0.95, 0.97);
+    if (clearKind > 0.5) {
+        if (dim > 0.0) {
+            tint *= 1.0 - dim;
+            amount = min(1.0, amount + dim);
+        }
+    } else {
+        if (toneMix > 0.0) {
+            tint = mix(tint, darkTint, toneMix);
+            amount = amount + toneMix * max(0.0, 0.30 - amount);
+        }
+        if (veil > 0.0) {
+            vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+            tint = mix(tint, pole, veil);
+            amount = min(1.0, amount + 0.5 * veil);
+        }
+    }
+}
+
 float groupField(vec2 px, int bevel) {
     // Min over every pair's smooth-min: order-independent, matches the pair fits, and never dips more than k/4
     // below the nearest member (a chained smin depends on member order and can dip k/2). Each pair's width is
@@ -201,33 +224,20 @@ float depthBlurWidth(float d) {
 
 void main() {
     vec2 px = vPx;
-    vec3 tint = gu.uTint.rgb;
-    float tintAmount = gu.uTint.a;
     float saturate = gu.uSplit.z;
     float haze = gu.uLook.x;
     float blurShare = gu.uSplit.w;
+    float toneMix = 0.0, labels = 0.0, veil = 0.0, dim = 0.0, clearKind = 0.0;
     if (gu.uAdaptExtra.x > 0.5) {
-        float toneMix = clamp(gu.uAdapt.x, 0.0, 1.0);
-        float labels = clamp(gu.uAdapt.y, 0.0, 1.0);
-        float veil = clamp(gu.uAdapt.z, 0.0, 1.0);
-        float dim = clamp(gu.uAdapt.w, 0.0, 1.0);
-        vec3 darkTint = vec3(0.055, 0.055, 0.086);
-        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        toneMix = clamp(gu.uAdapt.x, 0.0, 1.0);
+        labels = clamp(gu.uAdapt.y, 0.0, 1.0);
+        veil = clamp(gu.uAdapt.z, 0.0, 1.0);
+        dim = clamp(gu.uAdapt.w, 0.0, 1.0);
         if (gu.uAdaptExtra.y > 0.5) {
-            if (dim > 0.0) {
-                tint = tint * (1.0 - dim);
-                tintAmount = min(1.0, tintAmount + dim);
-            }
+            clearKind = 1.0;
             blurShare = max(blurShare, gu.uAdaptExtra.z);
         } else {
-            if (toneMix > 0.0) {
-                tint = mix(tint, darkTint, toneMix);
-                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
-            }
             if (veil > 0.0) {
-                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
-                tint = mix(tint, pole, veil);
-                tintAmount = min(1.0, tintAmount + 0.5 * veil);
                 haze = min(1.0, haze + 0.5 * veil);
                 saturate = saturate * (1.0 - veil);
             }
@@ -368,6 +378,29 @@ void main() {
         if (gu.uFace.w > 0.0) shown = mix(shown, gu.uFaceFill.rgb, clamp(gu.uFace.w, 0.0, 1.0));
     }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
+    vec3 tint = gu.uTint.rgb;
+    float tintAmount = gu.uTint.a;
+    float tintFade = max(gu.uAdaptExtra.w, 1.0);
+    vec3 tintAcc = vec3(0.0);
+    float amtAcc = 0.0;
+    float tintSum = 0.0;
+    for (int i = 0; i < 8; i++) {
+        if (i >= gu.uCount) break;
+        float w = clamp(1.0 - max(dm[i], 0.0) / tintFade, 0.0, 1.0);
+        if (w <= 0.0) continue;
+        vec3 ti = gu.uTints[i].rgb;
+        float ai = gu.uTints[i].a;
+        adaptGroupTint(ti, ai, toneMix, labels, veil, dim, clearKind);
+        tintAcc += w * ti;
+        amtAcc += w * ai;
+        tintSum += w;
+    }
+    if (tintSum > 1e-5) {
+        tint = tintAcc / tintSum;
+        tintAmount = (amtAcc / tintSum) * clamp(tintSum, 0.0, 1.0);
+    } else {
+        tintAmount = 0.0;
+    }
     shown = mix(shown, tint, tintAmount * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     if (gu.uFaceFill.a > 0.0) {
         float y = dot(shown, LUMA);

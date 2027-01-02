@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Per-shape tint in merged liquid groups: each merged member now keeps its own `tint`/`tintAmount` instead of the
+  group using its first member's tint, blending per member over that member's own outline and fading linearly to
+  zero over `MERGE_TINT_FADE` (10 logical px, scaled by dpr) beyond it. `Glass.mergeKey()` drops tint and tint
+  amount from the merge style key on both the RHI and OpenGL tiers (lens, blur, bevel, edge, look, adaptive kind
+  and the rest still must match; radius and squircle stay per member). Add `vec4 uTints[8]` to the end of the
+  `GlassUniforms` std140 block in every RHI shader source (used or not) and pack it in `rhi.pack_group` and the
+  OpenGL group draw; the fade distance rides in `uAdaptExtra.w`. `UNIFORM_BLOCK_SIZE` grows 5792 -> 5920 with
+  `uTints` at offset 5792; all `.qsb` packs rebuilt. Adaptive-look tint transforms apply per member in both group
+  shaders; single-pane paths are unchanged. Added packing/layout assertions, merge-key tests for both tiers, and
+  RHI/OpenGL rendering tests with two differently tinted panes melting while keeping their own tints and fading at
+  their own edges; docs updated (`docs/merging.md`, `docs/glass-merge.md`, `docs/performance.md`).
 - Facing-aware melt in merged liquid groups: the merged-group field (RHI `group.frag` and the OpenGL `GLASS_GROUP`)
   now scales each pair's smooth-union width by how much the two member outlines face each other, using an analytic
   outward normal per member: full width across opposed edges, zero when edges face the same way. Overlapping or

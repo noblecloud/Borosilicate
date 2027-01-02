@@ -218,6 +218,11 @@ class Glass:
 	def key(self) -> tuple:
 		return (self.style, self.tint, self.tintAmount, self.blur, self.refraction, self.shine, self.depth, self.bend, self.dispersion, self.saturate, self.zoom, self.haze, self.light, self.color, self.middleDispersion, self.edge, self.blurRim, self.blurFalloff, self.fill, self.vibrancy, self.edgeBleed, self.faceWhite, self.faceBlack, self.faceSaturation, self.faceFill, self.faceFillAlpha, self.faceMaxLuminance, self.blurFill, self.blurFillLighten, self.blurFillDarken, self.blurFillNormal, self.highlightAmount, self.highlightSpread, self.highlightHeight, self.highlightOffset, self.highlightBias, self.highlightAngle, self.shadowOffset, self.shadowSize, self.shadowHeight, self.shadowAlpha, self.ringShadowWidth, self.ringShadowBlur, self.ringShadowOffset, self.ringShadowAlpha, self.ringShadowMask, self.depthBlur, self.depthBlurKnots, self.depthBlurWidths, self.rimDispersion, self.rimDispersionWidth)
 
+	def mergeKey(self) -> tuple:
+		"""Style key for merging: like `key()`, but without tint and tint amount, which are per member."""
+		key = self.key()
+		return key[:1] + key[3:]
+
 
 SNELL_INDEX = 1.5   # glass
 SNELL_BASE = 0.3    # the slab under the bevel, in bevel widths
@@ -961,6 +966,8 @@ KEY = np.array((-0.7071, -0.7071), np.float32)
 #: Multiplier for the moving key rim (the hairline and fill rim are not affected); the website light-map exporter sets
 #: it to 0 to render the base picture. 1.0 is the normal look.
 RIM_GAIN = 1.0
+#: How far past its own outline a merged pane's tint fades out, in logical pixels (scaled by the device pixel ratio).
+MERGE_TINT_FADE = 10.0
 
 
 _GEOMETRY: dict = {}

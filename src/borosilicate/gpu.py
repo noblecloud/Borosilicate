@@ -602,7 +602,8 @@ uniform vec4 uShape;       // capture rect origin xy, inverse size zw
 uniform float uShort;      // shortest side of the smallest member, device px
 uniform vec4 uLens;        // depth share, bend, zoom, highlight colour bias
 uniform vec4 uSplit;       // dispersion, middle dispersion, saturate, blur share
-uniform vec4 uTint;        // rgb, amount
+uniform vec4 uTint;        // rgb, amount (first member fallback)
+uniform vec4 uTints[8];    // per-member tint: rgb, amount
 uniform vec4 uLook;        // haze, shine, light x, light y
 uniform vec4 uExtra;       // blur-rim, blur-falloff, vibrancy, edge-bleed
 uniform vec4 uFill;        // fill rim colour rgb, amount
@@ -619,7 +620,7 @@ uniform vec4 uDepthC;      // depth blur: width 3, unused, unused, unused
 uniform vec4 uRimDisp;     // rim-only dispersion: displacement share, band width share, unused, unused
 uniform vec4 uHighlightAngle; // highlight direction x, y, 1 when an explicit angle is set, unused
 uniform vec4 uAdapt;       // adaptive look: mix, labels, veil, dim
-uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, unused
+uniform vec4 uAdaptExtra;  // active, clear kind, clear frost blur share, group tint fade px
 uniform float uRimGain;    // key rim multiplier (0 for the website base picture)
 uniform float uFlip;
 uniform float uSnell[257];
@@ -711,6 +712,28 @@ vec2 memberNormal(vec2 px, int i, int bevel) {
     return boxNormal(f, half_, bevel == 1 ? rr.y : rr.x, rr.z);
 }
 
+// The adaptive look's tint transform (same rules as the single-pane shaders), applied per member.
+void adaptGroupTint(inout vec3 tint, inout float amount, float toneMix, float labels, float veil, float dim, float clearKind) {
+    vec3 darkTint = vec3(0.055, 0.055, 0.086);
+    vec3 lightTint = vec3(0.94, 0.95, 0.97);
+    if (clearKind > 0.5) {
+        if (dim > 0.0) {
+            tint *= 1.0 - dim;
+            amount = min(1.0, amount + dim);
+        }
+    } else {
+        if (toneMix > 0.0) {
+            tint = mix(tint, darkTint, toneMix);
+            amount = amount + toneMix * max(0.0, 0.30 - amount);
+        }
+        if (veil > 0.0) {
+            vec3 pole = labels >= 0.5 ? darkTint : lightTint;
+            tint = mix(tint, pole, veil);
+            amount = min(1.0, amount + 0.5 * veil);
+        }
+    }
+}
+
 float groupField(vec2 px, int bevel) {
     // Min over every pair's smooth-min: order-independent, matches the pair fits, and never dips more than k/4
     // below the nearest member (a chained smin depends on member order and can dip k/2). Each pair's width is
@@ -744,33 +767,20 @@ float snell(float x) {
 
 void main() {
     vec2 px = vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y);
-    vec3 tint = uTint.rgb;
-    float tintAmount = uTint.a;
     float saturate = uSplit.z;
     float haze = uLook.x;
     float blurShare = uSplit.w;
+    float toneMix = 0.0, labels = 0.0, veil = 0.0, dim = 0.0, clearKind = 0.0;
     if (uAdaptExtra.x > 0.5) {
-        float toneMix = clamp(uAdapt.x, 0.0, 1.0);
-        float labels = clamp(uAdapt.y, 0.0, 1.0);
-        float veil = clamp(uAdapt.z, 0.0, 1.0);
-        float dim = clamp(uAdapt.w, 0.0, 1.0);
-        vec3 darkTint = vec3(0.055, 0.055, 0.086);
-        vec3 lightTint = vec3(0.94, 0.95, 0.97);
+        toneMix = clamp(uAdapt.x, 0.0, 1.0);
+        labels = clamp(uAdapt.y, 0.0, 1.0);
+        veil = clamp(uAdapt.z, 0.0, 1.0);
+        dim = clamp(uAdapt.w, 0.0, 1.0);
         if (uAdaptExtra.y > 0.5) {
-            if (dim > 0.0) {
-                tint = tint * (1.0 - dim);
-                tintAmount = min(1.0, tintAmount + dim);
-            }
+            clearKind = 1.0;
             blurShare = max(blurShare, uAdaptExtra.z);
         } else {
-            if (toneMix > 0.0) {
-                tint = mix(tint, darkTint, toneMix);
-                tintAmount = tintAmount + toneMix * max(0.0, 0.30 - tintAmount);
-            }
             if (veil > 0.0) {
-                vec3 pole = labels >= 0.5 ? darkTint : lightTint;
-                tint = mix(tint, pole, veil);
-                tintAmount = min(1.0, tintAmount + 0.5 * veil);
                 haze = min(1.0, haze + 0.5 * veil);
                 saturate = saturate * (1.0 - veil);
             }
@@ -909,6 +919,29 @@ void main() {
         if (uFace.w > 0.0) shown = mix(shown, uFaceFill.rgb, clamp(uFace.w, 0.0, 1.0));
     }
     float inner = exp(min(sdfN, 0.0) / (0.18 * shortSide));
+    vec3 tint = uTint.rgb;
+    float tintAmount = uTint.a;
+    float tintFade = max(uAdaptExtra.w, 1.0);
+    vec3 tintAcc = vec3(0.0);
+    float amtAcc = 0.0;
+    float tintSum = 0.0;
+    for (int i = 0; i < 8; i++) {
+        if (i >= uCount) break;
+        float w = clamp(1.0 - max(dm[i], 0.0) / tintFade, 0.0, 1.0);
+        if (w <= 0.0) continue;
+        vec3 ti = uTints[i].rgb;
+        float ai = uTints[i].a;
+        adaptGroupTint(ti, ai, toneMix, labels, veil, dim, clearKind);
+        tintAcc += w * ti;
+        amtAcc += w * ai;
+        tintSum += w;
+    }
+    if (tintSum > 1e-5) {
+        tint = tintAcc / tintSum;
+        tintAmount = (amtAcc / tintSum) * clamp(tintSum, 0.0, 1.0);
+    } else {
+        tintAmount = 0.0;
+    }
     shown = mix(shown, tint, tintAmount * ((1.0 - x) * 0.85 + x * (0.85 + 0.15 * inner)));
     if (uFaceFill.a > 0.0) {
         float y = dot(shown, LUMA);
@@ -1088,11 +1121,13 @@ def _set_layers(p, s, *, rim_dispersion=True, highlight_angle=True):
 		p.setUniformValue(loc('uHighlightAngle'), float(dx), float(dy), float(use), 0.0)
 
 
-def _setAdaptUniforms(program, loc, card, short_side):
+def _setAdaptUniforms(program, loc, card, short_side, fade=None):
 	"""Set the two adaptive-look uniform vectors for `card` (zeros when it has no look)."""
 	look = getattr(card, 'look', None)
 	kind = getattr(card, 'adaptiveKind', 'regular') or 'regular'
 	adapt, extra = readability.adapt_uniforms(look, kind, short_side)
+	if fade is not None:
+		extra = (*extra[:3], float(fade))
 	program.setUniformValue(loc('uAdapt'), *(float(v) for v in adapt))
 	program.setUniformValue(loc('uAdaptExtra'), *(float(v) for v in extra))
 
@@ -1482,12 +1517,11 @@ class GpuGround(QOpenGLWidget):
 		return self._mergeKey(card) is not None
 
 	def _mergeKey(self, card):
-		"""Cards merge only when they share a whole glass style (tint, lens, bevel, edge...). macOS also merges
-		differing tints, but our group shader takes the look from one member, so keep it to matching looks; radius
-		and squircle are per member and may differ."""
+		"""Cards merge when they share the glass style apart from tint (lens, blur, bevel, edge...); the group
+		shader blends each member's own tint. Radius and squircle are per member and may differ too."""
 		if (self.merge and getattr(card, 'face', None) is None and hasattr(card, 'style') and hasattr(card, 'gl')
 		        and card.style.style == 'liquid'):
-			return (card.style.key(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
+			return (card.style.mergeKey(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
 		return None
 
 	def _ops(self, cards, dpr):
@@ -1610,7 +1644,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValue(loc('uBlurFill'), float(s.blurFill), float(s.blurFillLighten), float(s.blurFillDarken), float(s.blurFillNormal))
 		p.setUniformValue(loc('uHighlight'), float(s.highlightAmount), float(s.highlightSpread), float(s.highlightHeight), float(s.highlightOffset))
 		_set_layers(p, s)
-		_setAdaptUniforms(p, loc, cards[0], short / max(dpr, 1e-6))
+		_setAdaptUniforms(p, loc, cards[0], short / max(dpr, 1e-6), fade=model.MERGE_TINT_FADE * dpr)
 		p.setUniformValue1f(loc('uRimGain'), float(model.RIM_GAIN))
 		table = np.ascontiguousarray(_edgeTable(s.edge), dtype=np.float32)
 		p.setUniformValueArray(loc('uSnell'), table, len(table), 1)
@@ -1622,6 +1656,7 @@ class GpuGround(QOpenGLWidget):
 		p.setUniformValueArray(loc('uK'), k_arr, 64, 1)
 		rect_arr = np.zeros(32, dtype=np.float32)
 		rad_arr = np.zeros(32, dtype=np.float32)
+		tint_arr = np.zeros(32, dtype=np.float32)
 		any_sq = 0.0
 		for i, (card, r) in enumerate(zip(cards, rects)):
 			sq = 1.0 if card.squircle else 0.0
@@ -1632,9 +1667,12 @@ class GpuGround(QOpenGLWidget):
 			turn = min(max(rad, depth), side * 0.5)
 			rect_arr[i * 4:i * 4 + 4] = r
 			rad_arr[i * 4:i * 4 + 4] = (sharp, turn, sq, 0.0)
+			cs = card.style
+			tint_arr[i * 4:i * 4 + 4] = (*cs.tint, cs.tintAmount)
 		p.setUniformValue1f(loc('uSquircle'), any_sq)
 		p.setUniformValueArray(loc('uRects'), rect_arr, 8, 4)
 		p.setUniformValueArray(loc('uRadii'), rad_arr, 8, 4)
+		p.setUniformValueArray(loc('uTints'), tint_arr, 8, 4)
 		f.glEnable(GL_BLEND)
 		f.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 		f.glDrawArrays(GL_TRIANGLES, 0, 3)

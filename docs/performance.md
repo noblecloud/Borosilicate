@@ -219,7 +219,8 @@ with `grabFramebuffer()` under `WA_DontShowOnScreen`. Counts come from `GpuGroun
 Adaptive readability is opt-in (`adaptive=True`, off by default) and default rendering is unchanged: with no look
 packed, the two adaptive uniform vectors are zero and the shaders take the unchanged path. When enabled, the RHI
 and OpenGL glass/group/frost shaders apply the resolved tone mix, veil, clear dim and clear frost from the packed
-uniform block (`UNIFORM_BLOCK_SIZE` 5792 with the material layers; `uAdapt` at 5760, `uAdaptExtra` at 5776), matching
+uniform block (`UNIFORM_BLOCK_SIZE` 5920 with the material layers and per-member tints; `uAdapt` at 5760,
+`uAdaptExtra` at 5776, `uTints` at 5792), matching
 `readability.adapt_glass`. Merged panes only group when their adaptive look and kind also match, so a group has one
 look.
 

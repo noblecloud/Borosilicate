@@ -246,11 +246,11 @@ layout/state has metaball cards) and slider **merge distance** (0-160 px). The d
 cluster (three round liquid cards 8 px apart, add look `metaball` adds another trio) so the demo shows the merge on
 launch.
 
-- **Grouping (CPU, `mergeGroups`)**: only consecutive liquid GPU cards with the same whole style (`Glass.key()`:
-  style, tint, lens, bevel, edge, …) group; a frost card, a CPU-face card or a differently-styled card breaks the
-  run, keeping z-order safe. Two rects are linked when `dx < M` and `dy < M` for the axis gaps; connected components
-  (union-find) are the groups. This matches the measured Chebyshev window; note Apple also merges differing tints
-  (and our shader does not blend them yet, so we group only matching looks). A group larger than 8 is chunked with a
+- **Grouping (CPU, `mergeGroups`)**: only consecutive liquid GPU cards with the same style apart from tint
+  (`Glass.mergeKey()`: style, lens, bevel, edge, …; tint and tint amount are per member) group; a frost card, a
+  CPU-face card or a differently-styled card breaks the run, keeping z-order safe. Two rects are linked when
+  `dx < M` and `dy < M` for the axis gaps; connected components (union-find) are the groups. This matches the
+  measured Chebyshev window, including merging differing tints. A group larger than 8 is chunked with a
   `RuntimeWarning` (chunks may show a seam; see limits).
 - **Kernel (`mergeK`, `mergePairs`)**: for each linked pair with `g = max(dx, dy)`,
   `k = min(M, M² / (2·(M − g)))`. The shader evaluates `min_{i<j} smin(d_i, d_j, k_ij)` with a per-pair 8×8 kernel
@@ -264,16 +264,17 @@ launch.
   `ceil(k_max/4) + 4`). One framebuffer copy + one mip chain for the whole group, then one full-screen quad whose
   fragment shader evaluates the pairwise smooth-min over up to eight member rounded-rect SDFs (uniform
   `uRects[8]`, `uRadii[8]`, `uK[64]`, `uCount`). Silhouette, bevel field (`turn` radius per member), gradient,
-  `into` corner damping and rim normal all read the merged field; the Snell table, lens, tint, rims, vibrancy and
-  edge bleed come from the group's first member. Singleton groups and `merge == False` take the original per-card
-  path unchanged; verified byte-identical output for far-apart cards with merge on vs off.
+  `into` corner damping and rim normal all read the merged field; the Snell table, lens, rims, vibrancy and edge
+  bleed come from the group's first member, while each member carries its own tint (fading out over a short fixed
+  distance past its own outline, see [merging.md](merging.md#per-shape-tint)). Singleton groups and `merge == False`
+  take the original per-card path unchanged; verified byte-identical output for far-apart cards with merge on vs off.
 - **Panning apart**: with `M = 80`, a pair at gap 38 merges, at 42 does not; the neck narrows continuously to the
   parity limit and then the `k` cap leaves a lean that holds until just inside `g = M`, where `k` jumps from `M` to 0
   (no fade yet, so the outline can pop). Dragging a card in the playground updates the group on every frame (pure CPU
   grouping, no cached state). There is no join/leave hysteresis; we have not recorded whether Apple's outline steps
   or fades crossing `spacing`.
 - **Limits**: 8 members per pass (larger groups chunk in stacking order and warn); frost cards and CPU faces never
-  merge; a group uses the first member's lens/tint/Snell and the smallest member's short side for depth (a large
+  merge; a group uses the first member's lens/Snell and the smallest member's short side for depth (a large
   card's bevel thins when a small card joins); the rim normal uses the merged field gradient rather than the
   single-card corner normal; no baked SDF cache; each group used to copy/mip the whole viewport (changed on both GPU
   tiers: merged groups read a retained region capture, see [performance.md](performance.md#retained-group-capture-gpu-tiers));

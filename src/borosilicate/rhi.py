@@ -40,14 +40,14 @@ SHADER_DIR = Path(__file__).resolve().parent / 'shaders'
 
 #: std140 layout of GlassUniforms, as compiled into the shaders (see the qsb reflection).
 #: Scalars occupy one 16-byte slot each in arrays (std140 array stride rule).
-UNIFORM_BLOCK_SIZE = 5792
+UNIFORM_BLOCK_SIZE = 5920
 UNIFORM_OFFSETS = {
 	'uView': 0, 'uCard': 16, 'uShape': 32, 'uLens': 48, 'uSplit': 64, 'uTint': 80,
 	'uLook': 96, 'uExtra': 112, 'uFill': 128, 'uFrost': 144, 'uFace': 160, 'uFaceFill': 176,
 	'uBlurFill': 192, 'uHighlight': 208, 'uShadow': 224, 'uRing': 240, 'uRingAlpha': 256,
 	'uDepthA': 272, 'uDepthB': 288, 'uDepthC': 304, 'uRimDisp': 320, 'uHighlightAngle': 336,
 	'uFlip': 352, 'uShort': 356, 'uCount': 360, 'uSquircle': 364, 'uSnell': 368, 'uK': 4480,
-	'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776,
+	'uRects': 5504, 'uRadii': 5632, 'uAdapt': 5760, 'uAdaptExtra': 5776, 'uTints': 5792,
 }
 SCALAR_ARRAY_STRIDE = 16
 
@@ -94,8 +94,10 @@ def _adaptVectors(card, short_side=None):
 	return readability.adapt_uniforms(look, kind, short_side)
 
 
-def _pack_adapt(buf, base, card, short_side=None):
+def _pack_adapt(buf, base, card, short_side=None, fade=None):
 	adapt, extra = _adaptVectors(card, short_side)
+	if fade is not None:
+		extra = (*extra[:3], float(fade))
 	_pack_vec4(buf, base, 'uAdapt', adapt)
 	_pack_vec4(buf, base, 'uAdaptExtra', extra)
 
@@ -216,7 +218,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 	_pack_vec4(buf, base, 'uBlurFill', (s.blurFill, s.blurFillLighten, s.blurFillDarken, s.blurFillNormal))
 	_pack_vec4(buf, base, 'uHighlight', (s.highlightAmount, s.highlightSpread, s.highlightHeight, s.highlightOffset))
 	_pack_layers(buf, base, s)
-	_pack_adapt(buf, base, cards[0], short / max(dpr, 1e-6))
+	_pack_adapt(buf, base, cards[0], short / max(dpr, 1e-6), fade=model.MERGE_TINT_FADE * dpr)
 	_pack_strided(buf, base, 'uSnell', _snellTable(s))
 	_pack_int(buf, base, 'uCount', len(cards))
 	k_arr = np.zeros(64, dtype=np.float32)
@@ -226,6 +228,7 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 	_pack_strided(buf, base, 'uK', k_arr)
 	rect_arr = np.zeros(32, dtype=np.float32)
 	rad_arr = np.zeros(32, dtype=np.float32)
+	tint_arr = np.zeros(32, dtype=np.float32)
 	any_sq = 0.0
 	for i, (card, r) in enumerate(zip(cards, rects)):
 		sq = 1.0 if card.squircle else 0.0
@@ -236,9 +239,12 @@ def pack_group(buf, base, group, dpr, vw, vh, ydown, flip, capture=None):
 		turn = min(max(rad, depth), side * 0.5)
 		rect_arr[i * 4:i * 4 + 4] = r
 		rad_arr[i * 4:i * 4 + 4] = (sharp, turn, sq, 0.0)
+		cs = card.style
+		tint_arr[i * 4:i * 4 + 4] = (*cs.tint, cs.tintAmount)
 	_pack_float(buf, base, 'uSquircle', any_sq)
 	struct.pack_into('<32f', buf, base + UNIFORM_OFFSETS['uRects'], *rect_arr)
 	struct.pack_into('<32f', buf, base + UNIFORM_OFFSETS['uRadii'], *rad_arr)
+	struct.pack_into('<32f', buf, base + UNIFORM_OFFSETS['uTints'], *tint_arr)
 
 
 def pack_capture(buf, base, x0, y0, w, h, cw, ch, vw, vh, ydown, flip, taps):
@@ -1119,7 +1125,7 @@ class RhiGround(QRhiWidget):
 	def _mergeKey(self, card):
 		if (self.merge and getattr(card, 'face', None) is None and hasattr(card, 'style')
 		        and hasattr(card, 'gl') and card.style.style == 'liquid'):
-			return (card.style.key(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
+			return (card.style.mergeKey(), getattr(card, 'look', None), getattr(card, 'adaptiveKind', 'regular'))
 		return None
 
 	def _ops(self, cards, dpr):

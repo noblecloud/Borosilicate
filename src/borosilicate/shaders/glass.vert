@@ -32,7 +32,8 @@ layout(std140, binding = 0) uniform GlassUniforms {
     vec4 uRects[8];    // member: left, top, width, height (device px)
     vec4 uRadii[8];    // member: sharp radius, bevel turn radius, squircle flag, unused
     vec4 uAdapt;      // adaptive look: tone mix (0 light, 1 dark), labels (0 dark, 1 light), veil, clear dim
-    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, unused
+    vec4 uAdaptExtra; // adaptive flags: active, clear kind, clear frost blur share, group tint fade (device px)
+    vec4 uTints[8];   // member tint: rgb, amount (merged groups)
 } gu;
 layout(binding = 1) uniform sampler2D uGround;
 void main() {

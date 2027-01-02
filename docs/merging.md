@@ -18,8 +18,9 @@ Merging is **off by default** and works on the **GPU tiers only** (both the RHI 
 Panes merge when all of these hold:
 
 - They are `liquid` panes. Frost panes never merge.
-- They share the same style, down to every field of `Glass` (`Glass.key()`: tint, lens, bevel, edge and the rest).
-  Radius and `squircle` can differ between panes.
+- They share the same style apart from tint: lens, blur, bevel, edge, look and the rest must match
+  (`Glass.mergeKey()` is `Glass.key()` without `tint` and `tintAmount`). Tint and tint amount may differ, and each
+  pane keeps its own colour in the merged shape. Radius and `squircle` can differ between panes.
 - They are next to each other in stacking order. A pane of another style between them breaks the run, so the
   stacking order is kept.
 - Both gaps between their rectangles, horizontal and vertical, are under `mergeDistance` (in logical pixels). Panes
@@ -50,32 +51,34 @@ to 0, so the outline can pop as a pane crosses that distance. There is no fade o
 
 ## Limits
 
-- A group takes its lens, tint and Snell table from its first member, so the style must match for panes to join. The
-  smallest member's short side sets the bevel depth, so a large pane's bevel gets thinner when a small pane joins it.
+- A group takes its lens and Snell table from its first member, so those style fields must match for panes to join;
+  each member contributes its own tint. The smallest member's short side sets the bevel depth, so a large pane's
+  bevel gets thinner when a small pane joins it.
 - Frost panes and CPU faces never merge.
 - Each merged group reads a retained backdrop capture on either GPU tier: limited to the region the group samples,
   kept across frames, shared by groups that read the same scene state and recaptured only when that state changes.
   The CPU tiers never merge and read no capture. See
   [performance.md](performance.md#retained-group-capture-gpu-tiers).
 
-## Design note: per-shape tint (not implemented)
+## Per-shape tint
 
-A group takes one tint from its first member, and matching tint is part of the style key that decides which panes
-may join. Letting every member keep its own tint, fading out a fixed distance beyond its own outline, is a useful
-next step, but it needs a uniform-layout change, so it is written down here rather than half-wired:
+Each merged member keeps its own tint (`tint` and `tintAmount`) instead of the group using one tint from its first
+member. The merged-group shader evaluates every member's own outline and blends the member tints, weighting each by
+how far inside or outside its own outline the pixel lies:
 
-- Add a per-member tint array of eight `vec4`s (128 bytes) to `GlassUniforms` and a fade distance. Reuse the spare
-  `uAdaptExtra.w` component for the fade share, or add a scalar field; either way `UNIFORM_BLOCK_SIZE` grows from
-  5792 to at least 5920. Update the std140 block in every shader source (all of them repeat it, even when they do
-  not read the tint), `rhi.UNIFORM_OFFSETS`/`UNIFORM_BLOCK_SIZE`, `rhi.pack_group`, and the OpenGL group uniforms
-  together, then rebuild every `.qsb` pack with `tools/build_rhi_shaders.py`.
-- The merged-group shader evaluates each member's own outline and fades its tint over the fade distance outside that
-  outline, replacing the single `uTint` mix in `group.frag` and `gpu.GLASS_GROUP`.
-- Remove `tint` and `tintAmount` from `_mergeKey` so differently tinted liquid panes can share a group; lens, blur,
-  bevel, edge and the other look fields still have to match. Frost never merges, so glass kinds stay separate.
-  The CPU tier never merges and does not need a matching per-member path.
-- Extend `tests/test_rhi.py` packing checks and add a GPU rendering case with two tinted panes melting together
-  without one tint swallowing the other.
+- Inside a member's outline the member's tint has full weight; outside it fades linearly to zero over
+  `MERGE_TINT_FADE` (`10` logical pixels, scaled by the device pixel ratio) beyond that member's own outline.
+- The blended tint colour is the weight average of the members' tints; the blended amount is the weighted average
+  amount times the covered weight (`min(1, sum of weights)`), so a lone member's tint fades to nothing past its
+  fade distance while overlapping or closely melted members with the same tint keep the previous look.
+- Adaptive-look tint transforms (tone mix, veil, clear dim) are applied to each member's tint before blending, and
+  the other adaptive fields stay group-wide.
+- A pixel inside the merged outline but beyond every member's fade distance gets no tint.
+
+The uniform block carries the per-member tints as `vec4 uTints[8]` (rgb, amount) after `uAdaptExtra`; the fade
+distance in device pixels rides in the spare `uAdaptExtra.w` slot. `UNIFORM_BLOCK_SIZE` is 5920 with `uTints` at
+offset 5792, repeated in every shader's std140 block and in `rhi.UNIFORM_OFFSETS`. The single-pane paths still use
+the scalar `uTint`.
 
 ## More
 
